@@ -3,7 +3,7 @@
 The update window shows the section of the version it offers. Every release
 needs a `## <version>` section here, or its build fails.
 
-## Unreleased
+## 0.1.2
 
 - Fix settings groups so disabling Agent capabilities hides only the Agent section.
 - Agent chat, roundtable, settings and plugin ACP capabilities are disabled by default while saved configuration is preserved; use the `fiveleaf_agents` build tag to restore them.
