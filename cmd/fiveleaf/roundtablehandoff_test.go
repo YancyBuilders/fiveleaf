@@ -1,3 +1,5 @@
+//go:build fiveleaf_agents
+
 package main
 
 import (
@@ -69,7 +71,7 @@ func TestRoundtableConclusionHandoffUsesSelectedRoundAndRole(t *testing.T) {
 	if err := hs.tt.Click(locales.RoundtableContinueWith()); err != nil {
 		t.Fatal(err)
 	}
-	if err := hs.tt.ChooseMenuItem(locales.AgentRoles(), locales.AgentRoleImplementer()); err != nil {
+	if err := hs.tt.ChooseMenuItem(locales.AgentRoles(), "工程·实现·中立"); err != nil {
 		t.Fatal(err)
 	}
 	hs.until("archived conclusion continuation", func() bool { return a.agent != originalChat && !a.agent.connecting })

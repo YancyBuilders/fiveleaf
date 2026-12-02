@@ -2,7 +2,10 @@ package roundtable
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"sync/atomic"
@@ -366,6 +369,108 @@ func TestRoomHistorySystemAndLimits(t *testing.T) {
 	room.mu.Unlock()
 	if bytes > MaxHistoryBytes {
 		t.Fatalf("history bytes = %d", bytes)
+	}
+}
+
+func TestFullInputsReadsArchivedBrief(t *testing.T) {
+	lib, err := ProjectLibrary(t.TempDir(), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	group, err := lib.Create("Inputs", []Participant{{ID: "role_product_draft_neutral_v1", Name: "Draft", Provider: "local"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	room, err := lib.OpenRoom(group, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer room.Close()
+	brief := strings.Repeat("injected ", 1200)
+	message := Message{ID: "task-one", Role: "task", Time: time.Now(), Task: &Task{Input: brief, Status: Completed}}
+	room.mu.Lock()
+	err = room.recordLocked(message)
+	archived := room.messages[len(room.messages)-1]
+	room.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	inputs := room.FullInputs([]Message{{ID: archived.ID, Role: archived.Role, Time: archived.Time, Task: &Task{Input: "bounded"}}})
+	if inputs[archived.ID] != brief {
+		t.Fatalf("full input = %d bytes", len(inputs[archived.ID]))
+	}
+	raw, err := os.ReadFile(filepath.Join(lib.dir, group.ID, "messages", messageFile(archived)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stored Message
+	if err := json.Unmarshal(raw, &stored); err != nil {
+		t.Fatal(err)
+	}
+	if stored.Task == nil || stored.Task.Input != "" || stored.Task.InputRef == "" {
+		t.Fatalf("the archived task kept the full brief inline: %+v", stored.Task)
+	}
+	info, err := os.Stat(filepath.Join(lib.dir, group.ID, "inputs", stored.Task.InputRef))
+	if err != nil || info.Mode().Perm() != 0600 {
+		t.Fatalf("brief sidecar permissions = %v, %v", info, err)
+	}
+}
+
+func TestLegacyDiscussionWritesStructuredFindings(t *testing.T) {
+	lib, err := ProjectLibrary(t.TempDir(), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	group, err := lib.Create("Legacy board", []Participant{{ID: "agent", Name: "Agent", Provider: "local"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	room, err := lib.OpenRoom(group, []Member{{ID: "agent", Name: "Agent", Enabled: true, Adapter: answer("Conflict: local index\nPosition: local index is faster | evidence: bench.md")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer room.Close()
+	if err := room.Discuss("Legacy", "Check the index", "agent"); err != nil {
+		t.Fatal(err)
+	}
+	snapshot := awaitRoom(t, room, func(snapshot Snapshot) bool { return !snapshot.Busy })
+	if len(snapshot.Blackboard) == 0 {
+		t.Fatal("legacy discussion did not persist a structured finding")
+	}
+	board := BuildBlackboard(snapshot)
+	if len(board.Rows) != 1 || board.Rows[0].RoleID != "agent" || len(board.Conflicts) != 1 {
+		t.Fatalf("legacy board = %+v", board)
+	}
+	if len(board.Conflicts[0].Positions) != 1 || board.Conflicts[0].Positions[0].Evidence != "bench.md" {
+		t.Fatalf("legacy conflict = %+v", board.Conflicts)
+	}
+}
+
+func TestFullInputsSkipsActiveAndLegacyTasks(t *testing.T) {
+	lib, err := ProjectLibrary(t.TempDir(), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	group, err := lib.Create("Inputs", []Participant{{ID: "agent", Name: "Agent", Provider: "local"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	room, err := lib.OpenRoom(group, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer room.Close()
+	active := Message{ID: "active", Role: "task", Time: time.Now(), Task: &Task{Input: "not finalized", Status: Running}}
+	if inputs := room.FullInputs([]Message{active}); len(inputs) != 0 {
+		t.Fatalf("active task input was treated as archived: %+v", inputs)
+	}
+	legacy := Message{ID: "legacy", Role: "assistant", Time: time.Now(), Task: &Task{Input: "old task"}}
+	if inputs := room.FullInputs([]Message{legacy}); len(inputs) != 0 {
+		t.Fatalf("legacy assistant message was treated as an archived task: %+v", inputs)
+	}
+	missing := Message{ID: "missing", Role: "task", Time: time.Now(), Task: &Task{Input: "never written"}}
+	if inputs := room.FullInputs([]Message{missing}); len(inputs) != 0 {
+		t.Fatalf("missing archive file was treated as a full input: %+v", inputs)
 	}
 }
 

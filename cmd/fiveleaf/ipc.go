@@ -272,6 +272,9 @@ func (a *app) commandList() string {
 // cliCommands are what runs the commands the ff command names, checked
 // first: an unknown command, or an argument one does not take, runs none.
 func (a *app) cliCommands(want []cli.Command, cwd string) ([]func(), error) {
+	if !agentCapabilityEnabled {
+		want = slices.DeleteFunc(want, func(cmd cli.Command) bool { return !agentCommand(cmd.ID) })
+	}
 	cmds := a.commands()
 	var runs []func()
 	for _, c := range want {

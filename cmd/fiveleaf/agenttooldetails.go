@@ -19,6 +19,77 @@ var agentToolInputFields = []struct {
 	{keys: []string{"url", "uri", "service", "serviceName", "service_name", "environment", "project", "namespace"}},
 }
 
+// agentToolTarget picks the one fact worth reading at a glance. Tool titles
+// often repeat the verb ("Run command"), while the command or file is what
+// tells two calls apart.
+func agentToolTarget(raw json.RawMessage) (string, string) {
+	if len(raw) == 0 || len(raw) > 8*1024 {
+		return "", ""
+	}
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(raw, &fields) != nil {
+		return "", ""
+	}
+	for _, key := range []string{"command", "cmd"} {
+		if value := agentToolInputValues(fields[key]); len(value) > 0 {
+			return strings.Join(value, " "), "command"
+		}
+	}
+	for _, key := range []string{"path", "file", "filepath", "file_path", "filePath", "filename", "fileName"} {
+		if value := agentToolInputValues(fields[key]); len(value) > 0 && strings.TrimSpace(value[0]) != "" {
+			return value[0], "path"
+		}
+	}
+	for _, key := range []string{"pattern", "query", "searchQuery", "search_query", "regex"} {
+		if value := agentToolInputValues(fields[key]); len(value) > 0 && strings.TrimSpace(value[0]) != "" {
+			return value[0], "query"
+		}
+	}
+	return "", ""
+}
+
+func agentToolPathTarget(locations []agentLocation) (string, string) {
+	if len(locations) == 0 || locations[0].Path == "" {
+		return "", ""
+	}
+	location := locations[0]
+	if location.Line == nil {
+		return location.Path, "path"
+	}
+	return location.Path + ":" + strconv.Itoa(*location.Line), "path"
+}
+
+func agentToolInputValue(raw json.RawMessage, key string) (string, bool) {
+	if len(raw) == 0 || len(raw) > 8*1024 {
+		return "", false
+	}
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(raw, &fields) != nil {
+		return "", false
+	}
+	var text string
+	if json.Unmarshal(fields[key], &text) == nil && strings.TrimSpace(text) != "" {
+		return text, true
+	}
+	var values []string
+	if json.Unmarshal(fields[key], &values) == nil && len(values) > 0 {
+		return strings.Join(values, " "), true
+	}
+	var nested struct {
+		Arguments map[string]json.RawMessage `json:"arguments"`
+	}
+	if json.Unmarshal(raw, &nested) == nil {
+		if json.Unmarshal(nested.Arguments[key], &text) == nil && strings.TrimSpace(text) != "" {
+			return text, true
+		}
+		var nestedValues []string
+		if json.Unmarshal(nested.Arguments[key], &nestedValues) == nil && len(nestedValues) > 0 {
+			return strings.Join(nestedValues, " "), true
+		}
+	}
+	return "", false
+}
+
 func (a *app) agentToolInputSummary(tool *agentTool) string {
 	const maxLines = 12
 	var lines []string

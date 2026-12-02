@@ -20,12 +20,30 @@ func (c *Client) handle(ctx context.Context, method string, raw json.RawMessage)
 	var err error
 	switch method {
 	case "session/update":
+		var tagged struct {
+			SessionID string `json:"sessionId"`
+			Update    struct {
+				Type string `json:"sessionUpdate"`
+			} `json:"update"`
+		}
 		var legacy struct {
 			SessionID string `json:"sessionId"`
 			Update    struct {
 				Type           string `json:"sessionUpdate"`
 				CurrentModelID string `json:"currentModelId"`
 			} `json:"update"`
+		}
+		if json.Unmarshal(raw, &tagged) == nil && tagged.Update.Type == "subagent_update" {
+			err = c.subagent(tagged.SessionID, raw)
+			if err == nil {
+				break
+			}
+		}
+		if json.Unmarshal(raw, &tagged) == nil && tagged.Update.Type == "session_message" {
+			err = c.sessionMessage(tagged.SessionID, raw)
+			if err == nil {
+				break
+			}
 		}
 		if json.Unmarshal(raw, &legacy) == nil && legacy.Update.Type == "current_model_update" {
 			err = c.updateLegacyModel(legacyModelUpdate{legacy.SessionID, legacy.Update.CurrentModelID})
@@ -83,11 +101,36 @@ func (c *Client) update(p Update) error {
 	if c.ctx.Err() != nil {
 		return nil
 	}
+	sessionID := string(p.SessionId)
 	c.mu.Lock()
-	_, known := c.sessions[string(p.SessionId)]
+	_, known := c.sessions[sessionID]
+	parent := c.parentSessionLocked(sessionID)
 	c.mu.Unlock()
 	if !known {
-		if c.loading != "" && c.loading == string(p.SessionId) && p.Update.ConfigOptionUpdate == nil && p.Update.CurrentModeUpdate == nil && p.Update.UsageUpdate == nil && p.Update.AvailableCommandsUpdate == nil {
+		if parent != "" {
+			if p.Meta == nil {
+				p.Meta = map[string]any{}
+			}
+			p.Meta["fiveleaf_subagent"] = sessionID
+			if p.Update.ToolCall != nil || p.Update.ToolCallUpdate != nil {
+				if updateMeta := p.Update.ToolCall; updateMeta != nil {
+					if updateMeta.Meta == nil {
+						updateMeta.Meta = map[string]any{}
+					}
+					updateMeta.Meta["fiveleaf_subagent"] = sessionID
+				}
+				if updateMeta := p.Update.ToolCallUpdate; updateMeta != nil {
+					if updateMeta.Meta == nil {
+						updateMeta.Meta = map[string]any{}
+					}
+					updateMeta.Meta["fiveleaf_subagent"] = sessionID
+				}
+			}
+			p.SessionId = sdk.SessionId(parent)
+			c.handler.Update(p)
+			return nil
+		}
+		if c.loading != "" && c.loading == sessionID && p.Update.ConfigOptionUpdate == nil && p.Update.CurrentModeUpdate == nil && p.Update.UsageUpdate == nil && p.Update.AvailableCommandsUpdate == nil {
 			if c.replay != nil {
 				c.replay.record(p.Update)
 			}
@@ -97,10 +140,139 @@ func (c *Client) update(p Update) error {
 			c.early = append(c.early, earlySessionUpdate{update: p})
 			return nil
 		}
+		if c.creating {
+			return ErrUnknownSession
+		}
+		if strings.Contains(sessionID, ":subagent:") && len(c.pendingChildren) < 32 && len(c.pendingChildren[sessionID]) < 128 {
+			c.pendingChildren[sessionID] = append(c.pendingChildren[sessionID], p)
+			return nil
+		}
 		return ErrUnknownSession
 	}
 	if c.cacheSessionUpdate(p) {
 		c.handler.Update(p)
+	}
+	return nil
+}
+
+// parentSessionLocked finds the top-level session whose announcement names
+// sessionID. c.mu must be held.
+// Codex sends a child's updates over the parent's connection; the child keeps
+// its own payload, while the UI applies it to the conversation that owns it.
+func (c *Client) parentSessionLocked(sessionID string) string {
+	for parent, state := range c.sessions {
+		if state.children[sessionID] != nil {
+			return parent
+		}
+	}
+	return ""
+}
+
+type subagentUpdate struct {
+	SessionUpdate string `json:"sessionUpdate"`
+	SessionID     string `json:"sessionId"`
+	Title         string `json:"title"`
+	Description   string `json:"description"`
+	State         struct {
+		State string `json:"state"`
+	} `json:"state"`
+}
+
+func (c *Client) subagent(parent string, raw json.RawMessage) error {
+	var envelope struct {
+		Update subagentUpdate `json:"update"`
+	}
+	if err := json.Unmarshal(raw, &envelope); err != nil {
+		return err
+	}
+	p := envelope.Update
+	if parent == "" || p.SessionID == "" || p.SessionID == parent {
+		return nil
+	}
+	c.mu.Lock()
+	state := c.sessions[parent]
+	if state != nil {
+		if state.children == nil {
+			state.children = make(map[string]*sessionState)
+		}
+		child := state.children[p.SessionID]
+		if child == nil {
+			child = &sessionState{context: subagentContextPrefix + p.SessionID}
+			state.children[p.SessionID] = child
+		}
+	}
+	pendingChild := c.pendingChildren[p.SessionID]
+	delete(c.pendingChildren, p.SessionID)
+	c.mu.Unlock()
+	if state == nil {
+		return nil
+	}
+	var update Update
+	update.SessionId = sdk.SessionId(parent)
+	var decoded struct {
+		Update map[string]any `json:"update"`
+	}
+	if json.Unmarshal(raw, &decoded) == nil && decoded.Update != nil {
+		if decoded.Update["sessionId"] == parent {
+			decoded.Update["sessionId"] = p.SessionID
+		}
+		update.Meta = map[string]any{"update": decoded.Update}
+	} else {
+		update.Meta = map[string]any{"update": raw}
+	}
+	c.handler.Update(update)
+	for _, childUpdate := range pendingChild {
+		if childUpdate.Meta == nil {
+			childUpdate.Meta = map[string]any{}
+		}
+		childUpdate.Meta["fiveleaf_subagent"] = p.SessionID
+		childUpdate.SessionId = sdk.SessionId(parent)
+		c.handler.Update(childUpdate)
+	}
+	return nil
+}
+
+func (c *Client) childSession(sessionID string) (string, *sessionState) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for parent, state := range c.sessions {
+		if child := state.children[sessionID]; child != nil {
+			return parent, child
+		}
+	}
+	return "", nil
+}
+
+func (c *Client) sessionMessage(session string, raw json.RawMessage) error {
+	var p struct {
+		Update struct {
+			Content []struct {
+				Type string `json:"type"`
+				Text string `json:"text"`
+			} `json:"content"`
+		} `json:"update"`
+	}
+	if err := json.Unmarshal(raw, &p); err != nil {
+		return err
+	}
+	var text strings.Builder
+	for _, block := range p.Update.Content {
+		if block.Type == "text" {
+			text.WriteString(block.Text)
+		}
+	}
+	parent, child := c.childSession(session)
+	if child == nil {
+		return nil
+	}
+	if text.Len() > 0 {
+		message := Update{SessionId: sdk.SessionId(parent), Update: sdk.SessionUpdate{
+			AgentMessageChunk: &sdk.SessionUpdateAgentMessageChunk{
+				Content: sdk.TextBlock(text.String()),
+			},
+		}}
+		message.Meta = map[string]any{"fiveleaf_subagent": session}
+		c.handler.Update(message)
 	}
 	return nil
 }

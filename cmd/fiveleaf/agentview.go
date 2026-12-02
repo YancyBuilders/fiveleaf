@@ -1,8 +1,10 @@
 package main
 
 import (
+	"math"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -45,14 +47,14 @@ func (a *app) agentConversationBody(c *ui.Context, r *agentChat, p *palette, hei
 	if a.hasChatProject() {
 		m := p.metricsOr()
 		a.agentLatestButton(c, r)
+		if len(r.permissions) > 0 {
+			a.agentPermissionDock(c, r, p, height < 10*m.control)
+		}
 		if len(r.plan) > 0 {
 			ui.Column(c.Key("agent-plan-slot")).FillWidth().MaxWidth(agentConversationWidth).AlignSelf(ui.Center).
 				MinWidth(0).MinHeight(0).MaxHeightPercent(30).Padding(0, m.inset).Clip().Children(func() {
 				a.agentPlanView(c, r, height >= 10*m.control)
 			})
-		}
-		if len(r.permissions) > 0 {
-			a.agentPermissionDock(c, r, p, height < 10*m.control)
 		}
 		a.agentComposer(c, r)
 	}
@@ -80,6 +82,13 @@ func (a *app) agentTranscript(c *ui.Context, r *agentChat, p *palette) {
 		transcript.Padding(0)
 	}
 	var turns []agentTurnAnchor
+	seenSubagents := renderedSubagentMessages(r)
+	shownTools := map[*agentTool]bool{}
+	for _, message := range r.messages {
+		if message != nil && message.tool != nil {
+			shownTools[message.tool] = true
+		}
+	}
 	transcript.Children(func() {
 		if empty && needsSetup {
 			a.agentSetupWelcome(c, transcript.Bounds().H, &r.transcriptContent)
@@ -101,17 +110,9 @@ func (a *app) agentTranscript(c *ui.Context, r *agentChat, p *palette) {
 				ui.Text(c, locales.AgentNoProviders()).FontSize(12).TextColor(p.muted)
 				a.agentSetupActions(c, ui.Start)
 			}
-			shownTools := make(map[*agentTool]bool)
 			codex := r.usesCodexThread()
 			hasActivity := false
 			var thought *agentMessage
-			var turnStart int
-			var hadReply bool
-			reviewReasoning := func(turnEnd int) {
-				if thought != nil && hadReply {
-					a.agentReasoningLink(c.Key(struct{ reasoning *agentMessage }{thought}), r, thought, r.messages[turnStart:turnEnd])
-				}
-			}
 			var tools []*agentTool
 			for i := 0; i <= last; {
 				msg := r.messages[i]
@@ -120,23 +121,36 @@ func (a *app) agentTranscript(c *ui.Context, r *agentChat, p *palette) {
 					continue
 				}
 				if msg.role == "user" {
-					reviewReasoning(i)
-					thought, hadReply, turnStart = nil, false, i+1
+					thought = nil
+				}
+				if msg.subagent != nil && msg.role == "assistant" {
+					a.agentSubagentRun(c, r, []*agentSubagent{msg.subagent}, p, false)
+					i++
+					continue
 				}
 				if msg.tool != nil {
 					hasActivity = hasActivity || codex
 					tools = tools[:0]
-					for ; i <= last; i++ {
-						next := r.messages[i]
-						if !agentMessageVisible(next) {
-							continue
-						}
-						if next.tool == nil {
+					end, more := i, false
+					for j := i; j <= last; j++ {
+						next := r.messages[j]
+						if next.role == "user" || next.role == "assistant" && strings.TrimSpace(next.text) != "" {
 							break
 						}
-						if !shownTools[next.tool] {
-							shownTools[next.tool] = true
-							tools = append(tools, next.tool)
+						if next.tool != nil && agentMessageVisible(next) {
+							end, more = j, more || j > i
+						}
+					}
+					if more {
+						for j := i; j <= end; j++ {
+							if next := r.messages[j]; next.tool != nil && agentMessageVisible(next) {
+								tools = append(tools, next.tool)
+							}
+						}
+						i = end + 1
+					} else {
+						for ; i <= last && r.messages[i].tool != nil; i++ {
+							tools = append(tools, r.messages[i].tool)
 						}
 					}
 					a.agentToolRun(c, tools, p, r.busy && i > last, reading)
@@ -156,8 +170,10 @@ func (a *app) agentTranscript(c *ui.Context, r *agentChat, p *palette) {
 					}
 					hasActivity = hasActivity || codex
 				case "assistant":
+					if thought != nil && thought.finishedAt.IsZero() {
+						thought.finishedAt = time.Now()
+					}
 					if strings.TrimSpace(msg.text) != "" {
-						hadReply = true
 						finalLabel, hasActivity = hasActivity, false
 						if len(turns) > 0 {
 							turns[len(turns)-1].reply = msg
@@ -174,33 +190,26 @@ func (a *app) agentTranscript(c *ui.Context, r *agentChat, p *palette) {
 				})
 				i++
 			}
+			a.agentSubagentRun(c, r, unrenderedSubagents(r, seenSubagents), p, false)
 			if !r.busy {
-				reviewReasoning(len(r.messages))
+				if thought != nil && thought.finishedAt.IsZero() {
+					thought.finishedAt = time.Now()
+				}
+			}
+			shown := make(map[*agentTool]bool, len(r.tools))
+			for _, message := range r.messages {
+				if message != nil && message.tool != nil {
+					shown[message.tool] = true
+				}
 			}
 			tools = tools[:0]
 			for _, tool := range r.tools {
-				if tool != nil && !shownTools[tool] {
+				if tool != nil && !shown[tool] {
 					tools = append(tools, tool)
 				}
 			}
 			a.agentToolRun(c, tools, p, r.busy, reading)
 			a.agentRecovery(c, r, p)
-			if r.connecting || r.contextLoading > 0 || r.busy && (len(r.permissions) == 0 || r.stopping) {
-				ui.Row(c.Key("agent-progress")).Gap(7).AlignItems(ui.Center).Children(func() {
-					ui.Spinner(c).Size(12, 12)
-					status := locales.AgentWorking()
-					if r.connecting {
-						status = locales.AgentConnecting()
-					}
-					if r.contextLoading > 0 {
-						status = locales.AgentLoadingContext()
-					}
-					if r.stopping {
-						status = locales.AgentStopping()
-					}
-					ui.Text(c, status).FontSize(12).TextColor(p.muted)
-				})
-			}
 		})
 		if len(turns) > 1 {
 			margin := max(0, (transcript.Bounds().W-agentConversationWidth)/2)
@@ -212,31 +221,6 @@ func (a *app) agentTranscript(c *ui.Context, r *agentChat, p *palette) {
 	}
 }
 
-func (a *app) agentReasoningLink(c *ui.Context, chat *agentChat, first *agentMessage, messages []*agentMessage) {
-	palette := a.pal
-	metrics := palette.metricsOr()
-	label := locales.AgentReviewReasoning()
-	ink := agentThoughtColor(palette)
-	button := ui.ButtonBase(c).AlignSelf(ui.Start).AlignItems(ui.Center).Gap(metrics.gap).Padding(metrics.gap).
-		Label(label).Radius(metrics.radius).Cursor(ui.CursorPointer)
-	if button.Hovered() || button.FocusVisible() {
-		button.Background(palette.hover)
-	}
-	button.Children(func() {
-		ui.Icon(c, uiicons.ChevronUp()).FontSize(metrics.textSmall).TextColor(ink)
-		ui.Text(c, label).FontSize(metrics.textSmall).TextColor(ink)
-	})
-	if button.Clicked() {
-		for _, message := range messages {
-			if message != nil && (message.role == "thought" || message.role == "thinking") {
-				message.expanded, message.expansionSet = true, true
-			}
-		}
-		chat.readingPrompt, chat.focusThought = nil, first
-		a.invalidate()
-	}
-}
-
 func (a *app) agentRecovery(c *ui.Context, chat *agentChat, p *palette) {
 	authenticate := chat.authRequired && len(chat.authMethods) > 0
 	if chat.err == "" && !authenticate {
@@ -244,7 +228,18 @@ func (a *app) agentRecovery(c *ui.Context, chat *agentChat, p *palette) {
 	}
 	ui.Column(c.Key("agent-recovery")).MinWidth(0).Gap(p.metricsOr().pad).Children(func() {
 		if chat.err != "" {
-			ui.Text(c.Key("agent-error"), chat.err).FontSize(12).TextColor(p.dangerFg).Selectable()
+			m := p.metricsOr()
+			ui.Column(c.Key("agent-error-card")).FillWidth().MinWidth(0).Gap(m.gap).
+				Padding(m.inset, m.inset).Radius(m.radiusCard).
+				Background(p.dangerFg.Alpha(0.07)).Border(1, p.dangerFg.Alpha(0.45)).Children(func() {
+				ui.Row(c.Key("error-head")).Gap(m.gap).AlignItems(ui.Center).Children(func() {
+					ui.Icon(c, uiicons.TriangleAlert()).FontSize(14).TextColor(p.dangerFg).Shrink(0)
+					ui.Text(c.Key("error-label"), locales.AgentConnectionFailed()).FontSize(m.textSmall).
+						FontWeight(m.weightMedium).TextColor(p.text).SingleLine().Grow(1).MinWidth(0)
+				})
+				ui.Text(c.Key("agent-error"), chat.err).FontSize(m.textSmall).LineHeight(1.45).
+					TextColor(p.muted).Selectable().MinWidth(0)
+			})
 		}
 		if chat.sessionInUse {
 			compactActionRow(c.Key("session-in-use-actions"), ui.Start).Children(func() {
@@ -390,20 +385,32 @@ func (a *app) agentPlanView(c *ui.Context, chat *agentChat, open bool) {
 		open = chat.planExpanded
 	}
 	p, m := a.pal, a.pal.metricsOr()
-	completed := 0
+	completed, current := 0, ""
 	for _, entry := range chat.plan {
-		if entry.status == "completed" {
+		switch entry.status {
+		case "completed":
 			completed++
+		case "in_progress":
+			if current == "" {
+				current = entry.content
+			}
 		}
 	}
 	done, total := strconv.Itoa(completed), strconv.Itoa(len(chat.plan))
 	progress := locales.AgentPlanProgress(done, total)
+	if current != "" {
+		progress += "\n" + current
+	}
 	label := locales.AgentPlan()
-	ui.Column(c.Key("agent-plan")).FillWidth().MinWidth(0).MinHeight(0).Radius(m.radiusCard).
-		Background(p.surface).Border(1, p.border).Clip().Children(func() {
-		toggle := ui.ButtonBase(c.Key("toggle")).FillWidth().MinWidth(0).Height(m.control+m.gap).Shrink(0).
-			Padding(0, m.inset).Gap(m.pad).AlignItems(ui.Center).Label(label).Description(progress).
-			Tooltip(progress).Cursor(ui.CursorPointer).KeepFocus().Transition(hoverFade)
+	fraction := float32(0)
+	if len(chat.plan) > 0 {
+		fraction = float32(completed) / float32(len(chat.plan))
+	}
+	ui.Column(c.Key("agent-plan")).FillWidth().MinWidth(0).MinHeight(0).Shrink(0).Children(func() {
+		toggle := ui.ButtonBase(c.Key("toggle")).FillWidth().MinWidth(0).Height(m.control).Shrink(0).
+			Padding(0, m.pad).Gap(m.gap).Radius(m.radiusFull).AlignItems(ui.Center).
+			Label(label).Description(progress).Tooltip(progress).
+			Cursor(ui.CursorPointer).KeepFocus().Transition(hoverFade).Expanded(open)
 		if toggle.Hovered() || toggle.FocusVisible() {
 			toggle.Background(p.hover)
 		}
@@ -412,38 +419,79 @@ func (a *app) agentPlanView(c *ui.Context, chat *agentChat, open bool) {
 			chat.planExpanded, chat.planExpansionSet = open, true
 			chat.keepLatestInView()
 		}
-		toggle.Expanded(open).Children(func() {
-			ui.Icon(c, uiicons.ListChecks()).FontSize(14).TextColor(p.muted).Shrink(0)
-			ui.Text(c, label).FontSize(m.textSmall).FontWeight(m.weightBold).TextColor(p.text).SingleLine().Grow(1).MinWidth(0)
-			ui.Text(c, done+"/"+total).FontSize(m.textSmall).FontFeatures("tnum").TextColor(p.muted).SingleLine().Shrink(0)
+		toggle.Children(func() {
+			ink := p.accent
+			if completed == len(chat.plan) {
+				ink = p.addedFg
+			}
+			ui.Box(c.Key("ring")).Size(12, 12).MinWidth(12).MinHeight(12).Shrink(0).Draw(func(pt *ui.Painter, r ui.Rect) {
+				paintAgentPlanRing(pt, r, fraction, p.border, ink)
+			})
+			ui.Text(c, label).FontSize(m.textSmall).TextColor(p.muted).SingleLine().Shrink(1)
+			ui.Text(c, done+"/"+total).FontSize(m.textSmall).TextColor(p.faint).
+				FontFeatures("tnum").SingleLine().Shrink(0)
+			if current != "" {
+				ui.Text(c, current).FontSize(m.textSmall).TextColor(p.text).SingleLine().
+					Grow(1).MinWidth(0).Margin(0, 0, 0, m.gap).Tooltip(current)
+			} else {
+				ui.Spacer(c).Grow(1)
+			}
 			chevron := iconChevronDown
 			if !open {
 				chevron = iconChevronRight
 			}
-			ui.Icon(c, chevron).FontSize(12).TextColor(p.muted).Shrink(0)
+			ui.Icon(c, chevron).FontSize(12).TextColor(p.faint).Shrink(0)
 		})
 		if !open {
 			return
 		}
-		ui.Scroll(c.Key("entries")).FillWidth().MinWidth(0).MinHeight(0).MaxHeight(5*m.control).Focusable().Label(label).
-			Padding(0, m.inset, m.gap, m.inset).Children(func() {
+		ui.Scroll(c.Key("entries")).FillWidth().MinWidth(0).MinHeight(0).MaxHeight(5*m.control).
+			Focusable().Label(label).Padding(m.gap/2, m.pad, m.gap, m.inset).Children(func() {
 			for index, entry := range chat.plan {
 				status := agentStatusLabel(entry.status)
+				icon, ink, text := uiicons.Circle(), p.faint, p.muted
+				switch entry.status {
+				case "completed":
+					icon, ink, text = iconCircleCheck, p.addedFg, p.faint
+				case "in_progress":
+					icon, ink, text = uiicons.CircleDot(), p.accent, p.text
+				}
 				ui.Row(c.Key(index)).FillWidth().MinWidth(0).Padding(m.gap/2, 0).Gap(m.pad).
 					AlignItems(ui.Start).Role(ui.RoleGroup).Description(status).Tooltip(status).Children(func() {
-					icon, ink, text := uiicons.Circle(), p.muted, p.text
-					switch entry.status {
-					case "completed":
-						icon, ink, text = iconCircleCheck, p.addedFg, p.muted
-					case "in_progress":
-						icon, ink = uiicons.CircleDot(), p.accent
-					}
 					ui.Icon(c, icon).FontSize(14).TextColor(ink).Margin(1, 0, 0, 0).Shrink(0)
 					ui.Text(c, entry.content).FontSize(m.textBody).TextColor(text).Grow(1).MinWidth(0)
 				})
 			}
 		})
 	})
+}
+
+// paintAgentPlanRing draws the plan's progress: a track circle with the done
+// share inked over it, starting at the top and going clockwise.
+func paintAgentPlanRing(pt *ui.Painter, r ui.Rect, fraction float32, track, ink ui.Color) {
+	radius := min(r.W, r.H)/2 - 1
+	if radius <= 0 {
+		return
+	}
+	cx, cy := r.X+r.W/2, r.Y+r.H/2
+	pt.Stroke(ui.Rect{X: cx - radius, Y: cy - radius, W: 2 * radius, H: 2 * radius}, track, radius, 1.5)
+	share := max(0, min(fraction, 1))
+	if share <= 0 {
+		return
+	}
+	steps := max(2, int(share*40))
+	var path ui.Path
+	for index := 0; index <= steps; index++ {
+		angle := -math.Pi/2 + 2*math.Pi*float64(share)*float64(index)/float64(steps)
+		x := cx + radius*float32(math.Cos(angle))
+		y := cy + radius*float32(math.Sin(angle))
+		if index == 0 {
+			path.MoveTo(x, y)
+		} else {
+			path.LineTo(x, y)
+		}
+	}
+	pt.StrokePath(&path, 1.5, ink)
 }
 
 func agentStatusLabel(status string) string {

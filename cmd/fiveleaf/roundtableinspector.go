@@ -14,10 +14,18 @@ import (
 
 type meetingInspector struct {
 	meetingPanelVisibility
-	chatVisibility meetingPanelVisibility
-	inviting       bool
-	query          string
-	memory         meetingMemoryEditor
+	chatVisibility   meetingPanelVisibility
+	inviting         bool
+	query            string
+	memory           meetingMemoryEditor
+	planDepends      []string
+	planDeliverables []string
+	planChecks       []string
+	planCommands     []string
+	planFiles        []string
+	planChecksSeen   []string
+	planCommandsSeen []string
+	planFilesSeen    []string
 }
 
 type meetingPanelVisibility struct{ open, hidden bool }
@@ -99,28 +107,88 @@ func (w *roundtableWindow) memberInspector(c *ui.Context, snapshot roundtable.Sn
 }
 
 func (w *roundtableWindow) collaborationSettings(c *ui.Context, snapshot roundtable.Snapshot) {
+	ui.Scroll(c.Key("collaboration")).Grow(1).MinHeight(0).Padding(14).Children(func() { w.collaborationContent(c, snapshot) })
+}
+
+func (w *roundtableWindow) collaborationContent(c *ui.Context, snapshot roundtable.Snapshot) {
 	p := w.pal
-	ui.Scroll(c.Key("collaboration")).Grow(1).MinHeight(0).Padding(14).Children(func() {
-		ui.Column(c).FillWidth().Gap(12).Children(func() {
-			w.chairSettings(c, snapshot)
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
-				if ui.Text(c, locales.RoundtableExpandReplies()).FontSize(12.5).TextColor(p.text).Grow(1).MinWidth(0).Cursor(ui.CursorPointer).Clicked() {
-					w.showFullReplies = !w.showFullReplies
-				}
-				ui.Switch(c, &w.showFullReplies).Label(locales.RoundtableExpandReplies())
-			})
-			if w.meeting.readOnly {
-				return
+	ui.Column(c.Key("collaboration-column")).FillWidth().Gap(12).Children(func() {
+		w.chairSettings(c, snapshot)
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+			if ui.Text(c, locales.RoundtableExpandReplies()).FontSize(12.5).TextColor(p.text).Grow(1).MinWidth(0).Cursor(ui.CursorPointer).Clicked() {
+				w.showFullReplies = !w.showFullReplies
 			}
-			if w.confirmClear {
-				w.confirmClearMeeting(c)
-			} else if actionButton(c.Key("clear"), locales.AgentClearChat(), iconTrash).AlignSelf(ui.Start).Clicked() {
-				w.confirmClear = true
-			}
-			if w.err != "" {
-				ui.Text(c, w.err).FontSize(12).TextColor(p.dangerFg).Selectable()
+			ui.Switch(c, &w.showFullReplies).Label(locales.RoundtableExpandReplies())
+		})
+		if w.meeting.readOnly {
+			return
+		}
+		if w.confirmClear {
+			w.confirmClearMeeting(c)
+		} else if actionButton(c.Key("clear"), locales.AgentClearChat(), iconTrash).AlignSelf(ui.Start).Clicked() {
+			w.confirmClear = true
+		}
+		if w.err != "" {
+			ui.Text(c, w.err).FontSize(12).TextColor(p.dangerFg).Selectable()
+		}
+	})
+}
+
+// groupSettings edits the announcement and automatic round limit of an open
+// meeting. They are separate from memory and from the system prompt.
+func (w *roundtableWindow) groupSettings(c *ui.Context, snapshot roundtable.Snapshot) {
+	ui.Scroll(c.Key("group-settings")).Grow(1).FillWidth().MinHeight(0).Padding(14).Children(func() { w.groupSettingsContent(c, snapshot) })
+}
+
+func (w *roundtableWindow) groupSettingsContent(c *ui.Context, snapshot roundtable.Snapshot) {
+	p := w.pal
+	editable := !w.meeting.readOnly && !snapshot.Busy && w.meeting.changing == nil
+	announcement := snapshot.Announcement
+	limit := float64(snapshot.AutoRoundLimit)
+	if limit < 1 {
+		limit = roundtable.DefaultAutoRoundLimit
+	}
+	ui.Column(c.Key("group-settings-column")).FillWidth().Gap(10).Children(func() {
+		ui.Text(c, locales.RoundtableAnnouncement()).FontSize(12.5).FontWeight(600).TextColor(p.text)
+		ui.Text(c, locales.RoundtableAnnouncementHint()).FontSize(11.5).TextColor(p.muted).LineHeight(1.4)
+		ui.TextArea(c.Key("announcement"), &announcement).Label(locales.RoundtableAnnouncement()).
+			FillWidth().Height(110).FontSize(12.5).Disabled(!editable)
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+			ui.Text(c, locales.RoundtableAutoRoundLimit()).FontSize(12.5).TextColor(p.text).Grow(1).MinWidth(0)
+			if ui.Stepper(c, &limit, 1, roundtable.MaxAutoRoundLimit, 1).Label(locales.RoundtableAutoRoundLimit()).Disabled(!editable).Changed() && editable {
+				w.saveGroupSettings(announcement, int(limit))
 			}
 		})
+		if !editable {
+			ui.Text(c, locales.RoundtableGroupSettingsBusy()).FontSize(11.5).TextColor(p.muted)
+		}
+		if editable && announcement != snapshot.Announcement && !snapshot.Busy {
+			if actionButton(c.Key("save-group"), locales.ButtonSave(), nil).Clicked() {
+				w.saveGroupSettings(announcement, int(limit))
+			}
+		}
+		if w.err != "" {
+			ui.Text(c, w.err).FontSize(12).TextColor(p.dangerFg).Selectable()
+		}
+	})
+}
+
+func (w *roundtableWindow) saveGroupSettings(announcement string, limit int) {
+	w.changeMeeting(meetingMemoryChange, func(room *roundtable.Room) error {
+		group, err := room.SetRoomSettings(announcement, limit)
+		if err == nil {
+			w.meeting.group = group
+		}
+		return err
+	}, func(meeting *agentMeeting, err error) {
+		if w.closed || w.meeting != meeting {
+			return
+		}
+		if err != nil {
+			w.err = err.Error()
+		} else {
+			w.err = ""
+		}
 	})
 }
 
@@ -185,7 +253,8 @@ func (w *roundtableWindow) addParticipant(ref roundtable.Participant) {
 		w.err = candidate.problem
 		return
 	}
-	group, err := meeting.room.InviteParticipant(ref)
+	binding := w.a.memberBinding(ref, providers)
+	group, err := meeting.room.InviteParticipantWithBinding(ref, binding)
 	if err != nil {
 		w.err = err.Error()
 		return

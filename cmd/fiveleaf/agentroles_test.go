@@ -285,6 +285,19 @@ func TestAgentRoleRuntimeProcess(t *testing.T) {
 			logEvent(roleRuntimeEvent{Kind: "mode", Session: request.Params.SessionID, Model: "default", Mode: request.Params.ModeID})
 			respond(request.ID, map[string]any{})
 		case "session/prompt":
+			if scenario == "usage-cumulative-prompt" {
+				encoder.Encode(map[string]any{"jsonrpc": "2.0", "method": "session/update", "params": map[string]any{
+					"sessionId": request.Params.SessionID, "update": map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]string{"type": "text", "text": "working"}},
+				}})
+				encoder.Encode(map[string]any{"jsonrpc": "2.0", "method": "session/update", "params": map[string]any{
+					"sessionId": request.Params.SessionID, "update": map[string]any{"sessionUpdate": "usage_update", "used": 17234, "size": 128000},
+				}})
+				respond(request.ID, map[string]any{
+					"stopReason": "end_turn",
+					"usage":      map[string]any{"inputTokens": 90000, "outputTokens": 1000, "totalTokens": 91000},
+				})
+				continue
+			}
 			if scenario == "usage-after-reply" || scenario == "pi-usage-after-reply" {
 				encoder.Encode(map[string]any{"jsonrpc": "2.0", "method": "session/update", "params": map[string]any{
 					"sessionId": request.Params.SessionID, "update": map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]string{"type": "text", "text": "reporting context"}},

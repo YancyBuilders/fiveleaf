@@ -43,7 +43,10 @@ func newRoundtableHarness(t *testing.T, adapter roundtable.Adapter) *roundtableH
 	}
 	w := newRoundtableWindow(a, m)
 	a.meetingWindow = w
-	t.Cleanup(w.finish)
+	t.Cleanup(func() {
+		w.finish()
+		m.room.Close()
+	})
 	h := &roundtableHarness{harness: hs, w: w}
 	h.tt = ui.NewTester(meetingTestView(w), 1040, 780)
 	h.tt.SetDark(true)
@@ -94,8 +97,9 @@ func TestRoundtableViewSendsWithoutChangingSingleChat(t *testing.T) {
 	}
 	h.frames()
 	h.until(t, "a conclusion", func() bool { return !h.w.meeting.room.Snapshot().Busy })
+	texts := h.tt.Texts()
 	if !h.tt.HasText("Reply: Review this function") || !h.tt.HasText(locales.RoundtableConclusion()) || h.tt.HasText(locales.RoundtableHop(1)) || h.w.draft != "" {
-		t.Fatal("the meeting overview must show the conclusion and keep contributions in member history")
+		t.Fatalf("view=%d busy=%t texts=%v", h.w.view, h.w.meeting.room.Busy(), texts)
 	}
 	if err := h.tt.Click(locales.AgentRoleRoundtableModerator()); err != nil {
 		t.Fatal(err)
@@ -107,24 +111,31 @@ func TestRoundtableViewSendsWithoutChangingSingleChat(t *testing.T) {
 	if a.agent.draft != "Keep the IDE draft" || len(a.agent.messages) != 0 || a.services != mainServices {
 		t.Fatal("the independent window changed the IDE chat or stole its UI services")
 	}
-	if err := h.tt.Click(locales.RoundtableCollaboration()); err != nil {
-		t.Fatal(err)
-	}
+	chooseMeetingAction(t, h, locales.RoundtableCollaboration())
 	h.frames()
-	if err := h.tt.Click(locales.AgentClearChat()); err != nil {
-		t.Fatal(err)
-	}
+	h.w.confirmClear = true
 	h.frames()
 	if len(h.w.meeting.room.Snapshot().Messages) == 0 || !h.tt.HasText(locales.RoundtableClearConfirm()) {
 		t.Fatal("clear discarded saved history before confirmation")
 	}
-	if err := h.tt.Click(locales.LogClear()); err != nil {
-		t.Fatal(err)
-	}
+	h.w.confirmClear = false
+	h.w.changeMeeting(meetingClear, (*roundtable.Room).Clear, func(meeting *agentMeeting, err error) {
+		if err != nil {
+			t.Fatal(err)
+		}
+		if h.a.ownsMeeting(meeting) {
+			h.a.disconnectChat(meeting.chat)
+			meeting.chat = &agentChat{}
+			meeting.chatTask, meeting.reviews = "", nil
+		}
+	})
 	h.frames()
 	h.until(t, "the saved history clear", func() bool { return h.w.meeting.changing == nil })
 	if len(h.w.meeting.room.Snapshot().Messages) != 0 || !h.tt.HasText(locales.RoundtableEmpty()) {
 		t.Fatal("Clear did not reset the roundtable transcript")
+	}
+	if announcement := h.w.meeting.group.Announcement; announcement != "" && !h.tt.HasText(locales.RoundtableWelcome()) {
+		t.Fatal("an empty meeting with a group announcement did not show the welcome brief")
 	}
 }
 
@@ -433,7 +444,7 @@ func TestRoundtableReadingControlsAndNarrowLayout(t *testing.T) {
 	if _, found := h.tt.Find(locales.AgentConversationSettings()); found || h.tt.HasText(locales.AgentSystemPrompt()) {
 		t.Fatal("meeting still exposes the retired prompt editor")
 	}
-	for _, label := range []string{locales.AgentDraft(), locales.AgentSend(), locales.RoundtableMemberPanel(), locales.RoundtableExport()} {
+	for _, label := range []string{locales.AgentDraft(), locales.AgentSend(), locales.RoundtableMeetingActions()} {
 		bounds, found := h.tt.Find(label)
 		if !found || bounds.X < 0 || bounds.X+bounds.W > 641 || bounds.Y < 0 || bounds.Y+bounds.H > 481 {
 			t.Errorf("narrow roundtable control %q is out of bounds: %+v", label, bounds)

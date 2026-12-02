@@ -4,10 +4,12 @@ package main
 
 import (
 	"cmp"
+	"encoding/json"
 	"errors"
 	"fiveleaf/internal/cli"
 	"fiveleaf/internal/keymap"
 	"fiveleaf/internal/remote"
+	"fiveleaf/internal/roundtable"
 	"fiveleaf/internal/settings"
 	"fiveleaf/locales"
 	"fmt"
@@ -425,6 +427,7 @@ func main() {
 		}
 		mygo.BindAs("Toolbox", toolboxService{m})
 		m.s = settings.Load(settingsPath())
+		syncRoleCatalog(m.s.Prefs)
 		if p := settingsPath(); p != "" {
 			m.icons = filepath.Join(filepath.Dir(p), "project-icons")
 		}
@@ -454,6 +457,11 @@ func main() {
 		m.ready = true
 		m.launch(append(m.pending, argPaths(os.Args[1:], wd)...))
 		m.pending = nil
+		if slices.Contains(os.Args[1:], "--preview-role-matrix") && len(m.wins) > 0 {
+			if agentCapabilityEnabled {
+				m.showPrefs(settings.CatAgent, "agentRolePresets", m.wins[0])
+			}
+		}
 		for _, t := range m.pendingTargets {
 			m.openURL(t)
 		}
@@ -795,6 +803,7 @@ func (m *fiveleaf) reload(p settings.Prefs) {
 	if p.Locale != old.Locale {
 		applyLocale(p.Locale)
 	}
+	syncRoleCatalog(p)
 	for _, w := range m.wins {
 		if p.AutoSave && !old.AutoSave {
 			w.a.autoSaveAll()
@@ -829,6 +838,43 @@ func (m *fiveleaf) reload(p settings.Prefs) {
 		}
 		m.refreshMenu()
 	}
+}
+
+// syncRoleCatalog publishes installed role templates to the roundtable
+// package. Built-in roles remain the fallback, and a failed template is
+// ignored by the catalog rather than removing another installed role.
+func syncRoleCatalog(p settings.Prefs) {
+	var roles []roundtable.Role
+	for _, template := range p.RoleTemplateHistory() {
+		roles = append(roles, roundtable.Role{
+			ID: template.ID, Name: template.Name, Identity: template.Identity, Version: template.Version, Status: template.Status,
+			Phase: template.Phase, Capabilities: slices.Clone(template.Capabilities),
+			Modes: slices.Clone(template.Modes), Stance: template.Stance, StanceChoices: slices.Clone(template.StanceChoices), Norms: template.Norms,
+			ParallelSafe: template.ParallelSafe,
+			MultiSeat:    template.MultiSeat, ClosesTurn: template.ClosesTurn,
+			Limits: template.Limits, Expects: slices.Clone(template.Expects), Requires: slices.Clone(template.Requires),
+			Forbidden: slices.Clone(template.Forbidden), MaxInput: template.MaxInput,
+			Output: slices.Clone(template.Output), OutputFormat: template.OutputFormat, OutputSchema: template.OutputSchema,
+			Examples: roleExamplesFromSettings(template.Examples),
+		})
+		if strings.TrimSpace(template.OutputSchema) != "" {
+			if fields, err := settings.ParseRoleOutputSchema(template.OutputSchema); err == nil {
+				roles[len(roles)-1].OutputSchema = ""
+				if raw, err := json.Marshal(fields); err == nil {
+					roles[len(roles)-1].OutputSchema = string(raw)
+				}
+			}
+		}
+	}
+	roundtable.SetInstalledRoles(roles)
+}
+
+func roleExamplesFromSettings(examples []settings.RoleExample) []roundtable.RoleExample {
+	out := make([]roundtable.RoleExample, 0, len(examples))
+	for _, example := range examples {
+		out = append(out, roundtable.RoleExample{Input: example.Input, Output: example.Output})
+	}
+	return out
 }
 
 // applyWindowOpacity shows the desktop through the windows as

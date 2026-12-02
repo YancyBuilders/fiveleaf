@@ -43,7 +43,9 @@ func (w *prefsWindow) conversationPane(c *ui.Context, target *prefsConversation)
 					ui.Text(c, chat.roleLabel()+" · "+target.project.agentRoleDetail(role)).FontSize(12).TextColor(p.text)
 					if role.Prompt != "" {
 						text, clipped := agentVisibleText(role.Prompt, 32*1024)
-						ui.Text(c, text).FontSize(12).TextColor(p.text).Selectable()
+						ui.Scroll(c.Key("prompt-preview")).MaxHeight(160).Children(func() {
+							ui.Text(c, text).FontSize(12).TextColor(p.text).Selectable()
+						})
 						if clipped {
 							ui.Text(c, locales.AgentMoreOutput()).FontSize(12).TextColor(p.muted)
 						}

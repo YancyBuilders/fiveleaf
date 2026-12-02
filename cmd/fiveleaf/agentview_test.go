@@ -719,7 +719,8 @@ func TestAgentPlanPanelFitsShortDetachedChat(t *testing.T) {
 	label := locales.AgentPlan()
 	header, _ := dst.tt.Find(label)
 	working, _ := dst.tt.Find(locales.AgentWorking())
-	if header.H == 0 || working.H != workingBefore.H || working.Y+working.H > header.Y || dst.tt.HasText(entries[0]["content"]) {
+	draft, _ := dst.tt.Find(locales.AgentDraft())
+	if header.H == 0 || working.H != workingBefore.H || working.Y <= header.Y || working.Y+working.H > draft.Y || dst.tt.HasText(entries[0]["content"]) {
 		t.Fatalf("the short chat should fold its plan and keep the live transcript visible: header=%+v working=%+v", header, working)
 	}
 	if err := dst.tt.Click(label); err != nil {
@@ -730,6 +731,25 @@ func TestAgentPlanPanelFitsShortDetachedChat(t *testing.T) {
 	first, _ := dst.tt.Find(entries[0]["content"])
 	if stopAfter != stopBefore || first.H == 0 {
 		t.Fatalf("the expanded plan displaced chat controls or clipped its first entry: stop=%+v (was %+v), first=%+v", stopAfter, stopBefore, first)
+	}
+}
+
+func TestAgentActivityLineStaysAboveComposer(t *testing.T) {
+	hs := newHarness(t, true)
+	agentViewFixture(hs)
+	chat := hs.a.agent
+	chat.busy = true
+	chat.turnStarted = time.Now().Add(-3 * time.Second)
+	hs.settle()
+	working := hs.detailBounds(locales.AgentWorking())
+	draft := hs.detailBounds(locales.AgentDraft())
+	if working.H == 0 || draft.H == 0 || working.Y+working.H > draft.Y {
+		t.Fatalf("activity line should sit above the composer: working=%+v draft=%+v", working, draft)
+	}
+	chat.busy, chat.turnStarted = false, time.Time{}
+	hs.settle()
+	if hs.tt.HasText(locales.AgentWorking()) {
+		t.Fatal("finished chat kept its live activity line")
 	}
 }
 
@@ -768,7 +788,19 @@ func TestShotAgentView(t *testing.T) {
 				{content: "Review the greeting and its output", status: "in_progress"},
 				{content: "Run focused tests", status: "pending"},
 			}
-			r.tools = []*agentTool{{id: "edit", title: "Update main.go", status: "completed", changes: []agentChange{{path: hs.path("main.go"), existed: true, oldText: "hello", newText: "hello, fiveleaf"}}}}
+			agentOutputUpdate(t, hs, map[string]any{
+				"sessionUpdate": "tool_call", "toolCallId": "edit", "title": "Update main.go", "kind": "edit", "status": "completed",
+				"rawInput": map[string]string{"path": hs.path("main.go")},
+				"content":  []any{map[string]any{"type": "diff", "path": hs.path("main.go"), "oldText": "hello", "newText": "hello, fiveleaf"}},
+			})
+			agentOutputUpdate(t, hs, map[string]any{
+				"sessionUpdate": "tool_call", "toolCallId": "run", "title": "Run focused tests", "kind": "execute", "status": "completed",
+				"rawInput": map[string]any{"command": "go test ./cmd/fiveleaf -run TestAgentView"},
+			})
+			r.tools[len(r.tools)-1].terminalOutput.WriteString("ok fiveleaf/cmd/fiveleaf 2.4s\n")
+			r.subagents = []*agentSubagent{{id: "preview:subagent:review", title: "Review chat layout",
+				description: "Check tool rows and subagent output in a narrow pane", status: "running",
+				startedAt: time.Now().Add(-12 * time.Second), messages: []*agentMessage{{role: "assistant", text: "Comparing the tool row with the execution rail."}}}}
 			if state.permission {
 				r.permissions = []*agentPermission{{
 					title:   "Run focused Go checks",

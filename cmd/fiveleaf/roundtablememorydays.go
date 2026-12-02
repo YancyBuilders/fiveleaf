@@ -58,7 +58,7 @@ func (w *roundtableWindow) loadMemoryDays(snapshot roundtable.Snapshot, memory r
 				return
 			}
 			archive.loading = false
-			if w.meeting != request.meeting || w.viewGeneration != request.generation || w.drawer != meetingDrawerMemory {
+			if w.meeting != request.meeting || w.viewGeneration != request.generation || !w.showingMeetingMemory() {
 				return
 			}
 			archive.days, archive.err = days, err
@@ -102,7 +102,7 @@ func (w *roundtableWindow) memoryDayList(c *ui.Context, snapshot roundtable.Snap
 			})
 			if row.Clicked() {
 				w.post(func() {
-					if w.drawer == meetingDrawerMemory {
+					if w.showingMeetingMemory() {
 						w.closeDrawer()
 						w.a.openFile(day.Path, true)
 					}

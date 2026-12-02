@@ -258,7 +258,9 @@ type markdownBlock struct {
 	formula *mathFormula
 }
 
-func isMarkdown(d *document) bool { return isMarkdownPath(d.path) }
+func isMarkdown(d *document) bool {
+	return isMarkdownPath(d.path) || (d.path == "" && isMarkdownPath(d.title))
+}
 
 func isMarkdownPath(path string) bool {
 	ext := filepath.Ext(path)

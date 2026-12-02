@@ -17,6 +17,8 @@ const (
 	meetingDrawerNode
 	meetingDrawerMemory
 	meetingDrawerCollaboration
+	meetingDrawerGroup
+	meetingDrawerActions
 )
 
 func (w *roundtableWindow) openDrawer(kind meetingDrawerKind) {
@@ -47,7 +49,7 @@ func meetingDrawerWidth(width float32) float32 {
 	}
 }
 
-func (w *roundtableWindow) meetingDrawer(c *ui.Context, snapshot roundtable.Snapshot, graph roundtable.Graph) {
+func (w *roundtableWindow) meetingDrawer(c *ui.Context, snapshot roundtable.Snapshot, graph roundtable.Graph, memberPanel bool) {
 	if w.drawer == meetingDrawerClosed {
 		return
 	}
@@ -74,11 +76,8 @@ func (w *roundtableWindow) meetingDrawer(c *ui.Context, snapshot roundtable.Snap
 			start = node.Start.Local().Format("15:04:05")
 		}
 		subtitle = strings.Join([]string{locales.RoundtableNodeNumber(position + 1), start, meetingElapsed(node.Start, node.End), meetingNodeType(graph, node)}, " · ")
-	case meetingDrawerMemory:
-		title = locales.RoundtableGroupMemory()
-		label = title
-	case meetingDrawerCollaboration:
-		title = locales.RoundtableCollaboration()
+	case meetingDrawerActions:
+		title = locales.RoundtableMeetingActions()
 		label = title
 	}
 	pal := w.pal
@@ -129,10 +128,8 @@ func (w *roundtableWindow) meetingDrawer(c *ui.Context, snapshot roundtable.Snap
 						ui.Column(c).FillWidth().MinWidth(0).Gap(6).Children(func() { w.nodeDrawerBody(c, graph, node) })
 					})
 					w.nodeNavigation(c, graph.Order, position)
-				case meetingDrawerMemory:
-					w.memoryPanel(c, snapshot)
-				case meetingDrawerCollaboration:
-					w.collaborationSettings(c, snapshot)
+				case meetingDrawerActions:
+					w.meetingActionsPanel(c, snapshot, graph, memberPanel)
 				}
 			})
 			if dismiss.Clicked() || back.OverlayShortcut(0, ui.KeyEscape) {

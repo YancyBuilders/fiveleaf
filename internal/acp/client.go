@@ -42,29 +42,31 @@ var (
 )
 
 type sessionState struct {
-	active                bool
-	cancelled             bool
-	interrupted           bool
-	promptIdle            *promptIdleWatch
-	promptStop            *stoppablePrompt
-	permissions           map[*permissionWait]struct{}
-	modes                 []ModeChoice
-	currentMode           string
-	settingMode           bool
-	modeRevision          uint64
-	legacyModeRevision    uint64
-	configOptions         []sdk.SessionConfigOption
-	legacyModels          map[string]bool
-	legacyChoices         []ModelChoice
-	currentModel          string
-	settingModel          bool
-	modelRevision         uint64
-	usage                 *UsageState
-	promptTokens          promptUsage
-	promptTokensAvailable bool
-	usageRevision         uint64
-	commands              []Command
+	active             bool
+	context            string
+	cancelled          bool
+	interrupted        bool
+	promptIdle         *promptIdleWatch
+	promptStop         *stoppablePrompt
+	permissions        map[*permissionWait]struct{}
+	modes              []ModeChoice
+	currentMode        string
+	settingMode        bool
+	modeRevision       uint64
+	legacyModeRevision uint64
+	configOptions      []sdk.SessionConfigOption
+	legacyModels       map[string]bool
+	legacyChoices      []ModelChoice
+	currentModel       string
+	settingModel       bool
+	modelRevision      uint64
+	usage              *UsageState
+	usageRevision      uint64
+	commands           []Command
+	children           map[string]*sessionState
 }
+
+const subagentContextPrefix = "subagent:"
 
 type permissionWait struct{ cancel context.CancelFunc }
 
@@ -93,11 +95,12 @@ type Client struct {
 
 	setupMu sync.Mutex
 	// updateMu preserves order while initial updates wait for session/new.
-	updateMu sync.Mutex
-	creating bool
-	loading  string
-	replay   *sessionReplay
-	early    []earlySessionUpdate
+	updateMu        sync.Mutex
+	creating        bool
+	loading         string
+	replay          *sessionReplay
+	early           []earlySessionUpdate
+	pendingChildren map[string][]Update
 }
 
 func Start(ctx context.Context, config Config, cwd string, handler Handler) (*Client, error) {
@@ -120,7 +123,7 @@ func Start(ctx context.Context, config Config, cwd string, handler Handler) (*Cl
 	}
 	life, cancel := context.WithCancel(ctx)
 	c := &Client{root: root, handler: handler, ctx: life, cancel: cancel,
-		done: make(chan struct{}), sessions: make(map[string]*sessionState)}
+		done: make(chan struct{}), sessions: make(map[string]*sessionState), pendingChildren: make(map[string][]Update)}
 	c.cmd = exec.Command(config.Command, config.Args...)
 	c.cmd.Dir = root
 	if config.WorkingDirectory != "" {
@@ -302,7 +305,9 @@ func (c *Client) checkReady() error {
 }
 
 func (c *Client) Initialize(ctx context.Context) (InitializeResult, error) {
-	return c.initialize(ctx, sdk.ClientCapabilities{Fs: sdk.FileSystemCapabilities{ReadTextFile: true, WriteTextFile: true}})
+	return c.initialize(ctx, sdk.ClientCapabilities{
+		Fs: sdk.FileSystemCapabilities{ReadTextFile: true, WriteTextFile: true},
+	})
 }
 
 func (c *Client) initialize(ctx context.Context, capabilities sdk.ClientCapabilities) (InitializeResult, error) {
@@ -315,11 +320,20 @@ func (c *Client) initialize(ctx context.Context, capabilities sdk.ClientCapabili
 		return result, nil
 	}
 	c.mu.Unlock()
-	result, err := request[InitializeResult](c, ctx, "initialize", sdk.InitializeRequest{
-		ProtocolVersion:    sdk.ProtocolVersionNumber,
-		ClientInfo:         &sdk.Implementation{Name: "fiveleaf", Version: "1"},
-		ClientCapabilities: capabilities,
-	})
+	// The generated SDK does not model ACP v1's subagent opt-in yet. Marshal
+	// the request through a small extension map so Codex can announce child
+	// sessions while the stable ACP fields remain unchanged.
+	params := map[string]any{
+		"protocolVersion": sdk.ProtocolVersionNumber,
+		"clientInfo":      sdk.Implementation{Name: "fiveleaf", Version: "1"},
+		"clientCapabilities": map[string]any{
+			"fs":        capabilities.Fs,
+			"terminal":  capabilities.Terminal,
+			"subagents": map[string]any{},
+			"auth":      capabilities.Auth,
+		},
+	}
+	result, err := request[InitializeResult](c, ctx, "initialize", params)
 	if err != nil {
 		return result, err
 	}
@@ -618,7 +632,6 @@ func (c *Client) reservePrompt(sessionID string, blocks []ContentBlock) (sdk.Pro
 		return sdk.PromptRequest{}, nil, errors.New("ACP turn was interrupted without acknowledgement; start a new session")
 	}
 	s.active, s.cancelled = true, false
-	s.promptTokensAvailable = false
 	return params, s, nil
 }
 
@@ -661,12 +674,6 @@ func (c *Client) prompt(ctx context.Context, sessionID string, blocks []ContentB
 		}
 	}()
 	result, err := request[PromptResult](c, ctx, "session/prompt", params)
-	if err == nil {
-		result = capturePromptUsage(sessionID, result)
-		c.mu.Lock()
-		s.promptTokens, s.promptTokensAvailable = result.tokens, result.tokens.Input+result.tokens.CachedInput > 0
-		c.mu.Unlock()
-	}
 	if ctx.Err() != nil && err != nil {
 		// Without the prompt response the old turn may still be running. Do
 		// not silently send a concurrent prompt into the same agent session.

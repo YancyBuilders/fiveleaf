@@ -407,7 +407,7 @@ func pluginStateOf(p *palette, st plugin.Stats) (string, ui.Color) {
 }
 
 func (w *prefsWindow) pluginToggle(c *ui.Context, pl *plugin.Plugin, on bool) ui.Element {
-	switchControl := w.toggle(c, &on).Label(locales.PluginsEnable(pl.Title())).Disabled(pl.MissingAgentCommand != "")
+	switchControl := w.toggle(c, &on).Label(locales.PluginsEnable(pl.Title())).Disabled(agentCapabilityEnabled && pl.MissingAgentCommand != "")
 	if switchControl.Changed() {
 		plugins.setEnabled(pl.Name, on)
 	}
@@ -415,7 +415,7 @@ func (w *prefsWindow) pluginToggle(c *ui.Context, pl *plugin.Plugin, on bool) ui
 }
 
 func (w *prefsWindow) agentCommandWarning(c *ui.Context, pl *plugin.Plugin, indent float32) {
-	if pl.MissingAgentCommand != "" {
+	if agentCapabilityEnabled && pl.MissingAgentCommand != "" {
 		w.note(c, "agent-command-warning", iconTriangleAlert, w.pal.modifiedFg, locales.PluginsMissingAgentCommand(pl.MissingAgentCommand), nil).Margin(0, 0, 0, indent)
 	}
 }

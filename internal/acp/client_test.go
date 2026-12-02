@@ -130,6 +130,59 @@ func TestACPStdioConversation(t *testing.T) {
 	}
 }
 
+func TestACPSubagentUpdatesStayOnTheParentChat(t *testing.T) {
+	h := &testHandler{}
+	c, ctx := startTestClient(t, "subagent", h)
+	sessionID := readyTestSession(t, c, ctx)
+	if _, err := c.Prompt(ctx, sessionID, []ContentBlock{TextBlock("delegate")}); err != nil {
+		t.Fatal(err)
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	var announcements, childText int
+	for _, update := range h.updates {
+		raw, _ := update.Meta["update"].(map[string]any)
+		if kind, _ := raw["sessionUpdate"].(string); kind == "subagent_update" {
+			announcements++
+			if string(update.SessionId) != sessionID {
+				t.Fatalf("subagent announcement kept child session %q", update.SessionId)
+			}
+		}
+		if chunk := update.Update.AgentMessageChunk; chunk != nil && chunk.Content.Text != nil && chunk.Content.Text.Text == "child progress" {
+			childText++
+			if string(update.SessionId) != sessionID {
+				t.Fatalf("subagent text kept child session %q", update.SessionId)
+			}
+		}
+	}
+	if announcements != 1 || childText != 1 {
+		t.Fatalf("subagent updates were not routed to the parent: announcements=%d text=%d", announcements, childText)
+	}
+}
+
+func TestACPEarlyChildUpdateWaitsForAnnouncement(t *testing.T) {
+	h := &testHandler{}
+	c, ctx := startTestClient(t, "subagent-early", h)
+	sessionID := readyTestSession(t, c, ctx)
+	if _, err := c.Prompt(ctx, sessionID, []ContentBlock{TextBlock("delegate")}); err != nil {
+		t.Fatal(err)
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	var childText int
+	for _, update := range h.updates {
+		if chunk := update.Update.AgentMessageChunk; chunk != nil && chunk.Content.Text != nil && chunk.Content.Text.Text == "early child text" {
+			childText++
+			if string(update.SessionId) != sessionID || update.Meta["fiveleaf_subagent"] != "session-1:subagent:early" {
+				t.Fatalf("early child update was not replayed for the parent")
+			}
+		}
+	}
+	if childText != 1 {
+		t.Fatalf("early child updates were dropped before the announcement: %d", childText)
+	}
+}
+
 func TestACPReattachSession(t *testing.T) {
 	for _, test := range []struct {
 		name, wantID, wantError string
@@ -454,6 +507,19 @@ func TestACPPromptWithStopAcknowledgesIdleTimeout(t *testing.T) {
 				t.Fatalf("prompt after idle stop = %+v, sent=%v, err=%v", result, sent, err)
 			}
 		})
+	}
+}
+
+func TestACPPromptIdleTimeoutResetsOnProgress(t *testing.T) {
+	client, ctx := startTestClient(t, "cooperative-stop", &testHandler{})
+	sessionID := readyTestSession(t, client, ctx)
+	started := time.Now()
+	result, err := client.PromptWithIdleTimeout(ctx, sessionID, []ContentBlock{TextBlock("progress")}, 300*time.Millisecond)
+	if err != nil || result.StopReason != "end_turn" {
+		t.Fatalf("progressing prompt = %+v, %v", result, err)
+	}
+	if elapsed := time.Since(started); elapsed < 1200*time.Millisecond {
+		t.Fatalf("prompt finished before its idle window could expire: %v", elapsed)
 	}
 }
 
@@ -962,6 +1028,31 @@ func runTestAgent(scenario string) error {
 				return errors.New("cancel arrived outside its active prompt")
 			}
 		case "session/prompt":
+			if scenario == "subagent-early" {
+				for _, notification := range []map[string]any{
+					{"sessionId": "session-1:subagent:early", "update": map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]string{"type": "text", "text": "early child text"}}},
+					{"sessionId": "session-1", "update": map[string]any{"sessionUpdate": "subagent_update", "sessionId": "session-1:subagent:early", "title": "Early"}},
+				} {
+					if err := send(map[string]any{"jsonrpc": "2.0", "method": "session/update", "params": notification}); err != nil {
+						return err
+					}
+				}
+				reply(m.ID, map[string]string{"stopReason": "end_turn"})
+				continue
+			}
+			if scenario == "subagent" {
+				for _, notification := range []map[string]any{
+					{"sessionId": "session-1", "update": map[string]any{"sessionUpdate": "subagent_update", "sessionId": "session-1:subagent:review", "title": "Review"}},
+					{"sessionId": "session-1:subagent:review", "update": map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]string{"type": "text", "text": "child progress"}}},
+					{"sessionId": "session-1:subagent:review", "update": map[string]any{"sessionUpdate": "tool_call", "toolCallId": "child-read", "title": "Read child file", "status": "in_progress"}},
+				} {
+					if err := send(map[string]any{"jsonrpc": "2.0", "method": "session/update", "params": notification}); err != nil {
+						return err
+					}
+				}
+				reply(m.ID, map[string]string{"stopReason": "end_turn"})
+				continue
+			}
 			if scenario == "cooperative-stop" {
 				var prompt sdk.PromptRequest
 				if err := json.Unmarshal(m.Params, &prompt); err != nil || prompt.SessionId != "session-1" || len(prompt.Prompt) != 1 || prompt.Prompt[0].Text == nil {
@@ -972,6 +1063,15 @@ func runTestAgent(scenario string) error {
 					reply(m.ID, map[string]string{"stopReason": "end_turn"})
 				case "reject":
 					send(map[string]any{"jsonrpc": "2.0", "id": m.ID, "error": &sdk.RequestError{Code: -32602, Message: "rejected by fixture"}})
+				case "progress":
+					for index := range 8 {
+						time.Sleep(150 * time.Millisecond)
+						send(map[string]any{"jsonrpc": "2.0", "method": "session/update", "params": map[string]any{
+							"sessionId": "session-1", "update": map[string]any{"sessionUpdate": "tool_call",
+								"toolCallId": fmt.Sprintf("progress-%d", index), "title": "Read progress fixture", "status": "in_progress"},
+						}})
+					}
+					reply(m.ID, map[string]string{"stopReason": "end_turn"})
 				case "wait", "write", "idle", "idle-completes", "delayed-ack", "stall":
 					permissionPending, writePending, cancelSeen := text == "wait", text == "write", false
 					if permissionPending {

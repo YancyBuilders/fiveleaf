@@ -464,7 +464,9 @@ func newApp(h host, s *settings.Settings, w *settings.Window) *app {
 	a := &app{host: h, settings: s, window: w, fileRow: -1, agent: &agentChat{contextMessages: 10}}
 	a.debug.app = a
 	w.Normalize(settings.DefaultLayout)
-	if w.SidebarView == "agent" {
+	if !agentCapabilityEnabled {
+		w.SidebarView = ""
+	} else if w.SidebarView == "agent" {
 		w.SidebarView = "sessions"
 	}
 	a.scm.row, a.inFiles.row = -1, -1

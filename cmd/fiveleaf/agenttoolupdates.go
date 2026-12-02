@@ -3,8 +3,11 @@ package main
 import (
 	"cmp"
 	"encoding/json"
+	"slices"
 	"strings"
+	"time"
 
+	"fiveleaf/internal/acp"
 	sdk "github.com/coder/acp-go-sdk"
 )
 
@@ -20,6 +23,14 @@ func (h *agentHandler) addAgentTool(session string, call *sdk.SessionUpdateToolC
 		patch.Status = &call.Status
 	}
 	h.patchAgentTool(session, patch)
+}
+
+func agentUpdateMetaString(meta map[string]any, key string) string {
+	if meta == nil {
+		return ""
+	}
+	value, _ := meta[key].(string)
+	return value
 }
 
 func (h *agentHandler) patchAgentTool(session string, patch *sdk.SessionToolCallUpdate) {
@@ -46,6 +57,10 @@ func (h *agentHandler) patchAgentTool(session string, patch *sdk.SessionToolCall
 		if chat.sessionID != "" && chat.sessionID != session {
 			return
 		}
+		subagentID := agentUpdateMetaString(h.updateMeta, "fiveleaf_subagent")
+		if subagentID == "" {
+			subagentID = agentUpdateMetaString(patch.Meta, "fiveleaf_subagent")
+		}
 		var tool *agentTool
 		for _, previous := range chat.tools {
 			if previous != nil && previous.id == id && previous.sessionID == session && previous.generation == h.generation {
@@ -54,9 +69,15 @@ func (h *agentHandler) patchAgentTool(session string, patch *sdk.SessionToolCall
 			}
 		}
 		if tool == nil {
-			tool = &agentTool{id: id, sessionID: session, generation: h.generation, turn: chat.turn, status: "pending"}
+			tool = &agentTool{id: id, sessionID: session, generation: h.generation, turn: chat.turn, status: "pending", startedAt: time.Now()}
 			chat.tools = append(chat.tools, tool)
 			chat.messages = append(chat.messages, &agentMessage{role: "tool", tool: tool})
+		}
+		if subagentID != "" {
+			tool.subagent = chat.subagentByID(subagentID)
+			if tool.subagent != nil && !slices.Contains(tool.subagent.tools, tool) {
+				tool.subagent.tools = append(tool.subagent.tools, tool)
+			}
 		}
 		if patch.Title != nil {
 			tool.title = *patch.Title
@@ -65,10 +86,25 @@ func (h *agentHandler) patchAgentTool(session string, patch *sdk.SessionToolCall
 			tool.kind = string(*patch.Kind)
 		}
 		if patch.Status != nil {
-			tool.status = string(*patch.Status)
+			status := string(*patch.Status)
+			if status != tool.status {
+				tool.status = status
+				if status != "pending" && status != "in_progress" && tool.finishedAt.IsZero() {
+					tool.finishedAt = time.Now()
+				}
+				if status == "pending" || status == "in_progress" {
+					tool.finishedAt = time.Time{}
+				}
+			}
 		}
 		if input != nil {
 			tool.rawInput = input
+			tool.target, tool.targetKind = agentToolTarget(input)
+			if tool.target == "" {
+				if value, ok := agentToolInputValue(input, "command"); ok {
+					tool.target, tool.targetKind = value, "command"
+				}
+			}
 		}
 		if patch.RawOutput != nil || output != "" {
 			tool.rawOutput = output
@@ -77,6 +113,9 @@ func (h *agentHandler) patchAgentTool(session string, patch *sdk.SessionToolCall
 			tool.locations = make([]agentLocation, len(patch.Locations))
 			for index, location := range patch.Locations {
 				tool.locations[index] = agentLocation{Path: location.Path, Line: location.Line}
+			}
+			if tool.target == "" && len(tool.locations) > 0 {
+				tool.target, tool.targetKind = agentToolPathTarget(tool.locations)
 			}
 		}
 		if patch.Content != nil {
@@ -107,6 +146,122 @@ func agentToolOutputDelta(meta map[string]any, key string) string {
 	fields, _ := meta[key].(map[string]any)
 	text, _ := fields["data"].(string)
 	return text
+}
+
+func agentSubagentUpdate(update acp.Update) *agentSubagent {
+	m := agentSubagentPayload(update)
+	if kind, _ := m["sessionUpdate"].(string); kind != "subagent_update" {
+		return nil
+	}
+	id, _ := m["sessionId"].(string)
+	if id == "" {
+		return nil
+	}
+	title, _ := m["title"].(string)
+	description, _ := m["description"].(string)
+	status := "running"
+	if state, ok := m["state"].(map[string]any); ok {
+		if value, _ := state["state"].(string); value != "" {
+			status = value
+		}
+	}
+	return &agentSubagent{id: id, title: title, description: description, status: status, startedAt: time.Now()}
+}
+
+func agentSubagentPayload(update acp.Update) map[string]any {
+	if update.Meta == nil {
+		return nil
+	}
+	switch raw := update.Meta["update"].(type) {
+	case json.RawMessage:
+		var m map[string]any
+		if json.Unmarshal(raw, &m) == nil {
+			return m
+		}
+	case map[string]any:
+		return raw
+	}
+	return nil
+}
+
+func (h *agentHandler) updateSubagent(patch *agentSubagent) {
+	session := h.state().sessionID
+	orphan := h.orphanMessages
+	h.post(func() {
+		chat := h.state()
+		if session != "" && chat.sessionID != session {
+			return
+		}
+		var child *agentSubagent
+		for _, previous := range chat.subagents {
+			if previous != nil && previous.id == patch.id {
+				child = previous
+				break
+			}
+		}
+		if child == nil {
+			child = &agentSubagent{id: patch.id, startedAt: time.Now()}
+			chat.subagents = append(chat.subagents, child)
+		}
+		for _, message := range orphan {
+			if message != nil {
+				chat.assignSubagentMessage(message, patch.id)
+			}
+		}
+		if patch.title != "" {
+			child.title = patch.title
+		}
+		if patch.description != "" {
+			child.description = patch.description
+		}
+		switch patch.status {
+		case "idle", "completed", "cancelled", "failed":
+			if child.finishedAt.IsZero() {
+				child.finishedAt = time.Now()
+			}
+			child.status = patch.status
+		case "unknown":
+			child.status = "unknown"
+		case "", "running", "requires_action":
+			child.status = cmp.Or(patch.status, "running")
+		default:
+			child.status = patch.status
+		}
+		if child.title == "" {
+			child.title = child.description
+		}
+		if agentSubagentDone(child) {
+			chat.keepLatestInView()
+		}
+	})
+}
+
+func (chat *agentChat) subagentByID(id string) *agentSubagent {
+	for _, child := range chat.subagents {
+		if child != nil && child.id == id {
+			return child
+		}
+	}
+	return nil
+}
+
+func agentSubagentDone(child *agentSubagent) bool {
+	if child == nil {
+		return false
+	}
+	return !child.finishedAt.IsZero() || child.status == "idle" || child.status == "completed" ||
+		child.status == "cancelled" || child.status == "failed"
+}
+
+func (chat *agentChat) assignSubagentMessage(message *agentMessage, id string) {
+	child := chat.subagentByID(id)
+	if child == nil {
+		return
+	}
+	message.subagent = child
+	if !slices.Contains(child.messages, message) {
+		child.messages = append(child.messages, message)
+	}
 }
 
 type agentToolOutputBuffer struct {

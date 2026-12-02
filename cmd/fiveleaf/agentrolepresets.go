@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fiveleaf/internal/roundtable"
 	"fiveleaf/locales"
 	"github.com/egoist/mygo/ui"
 )
@@ -9,6 +10,27 @@ type agentRolePreset struct {
 	id           string
 	name, prompt func() string
 	icon         *ui.SVG
+}
+
+// roundtableRoleID maps a built-in preset to the stable role used by a new
+// serial playbook. An empty ID keeps a manual preset such as implement or
+// document out of automatic selection.
+func (preset agentRolePreset) roundtableRoleID() string {
+	if legacy, ok := roundtable.LegacyRole(preset.id); ok {
+		return legacy
+	}
+	return ""
+}
+
+func presetForRoundtableRole(id string) (agentRolePreset, bool) {
+	for _, presetID := range roundtable.PresetForRole(id) {
+		for _, preset := range agentRolePresets {
+			if preset.id == presetID {
+				return preset, true
+			}
+		}
+	}
+	return agentRolePreset{}, false
 }
 
 var agentRolePresets = [...]agentRolePreset{
@@ -22,6 +44,8 @@ var agentRolePresets = [...]agentRolePreset{
 	{"requirements", locales.AgentRoleRequirementsAnalyst, locales.AgentRoleRequirementsAnalystPrompt, iconScrollText},
 	{"interaction", locales.AgentRoleInteractionDesigner, locales.AgentRoleInteractionDesignerPrompt, iconColumns},
 	{"compatibility", locales.AgentRoleCompatibilityMaintainer, locales.AgentRoleCompatibilityMaintainerPrompt, iconPlug},
+	{"risk", locales.AgentRoleRiskGate, locales.AgentRoleRiskGatePrompt, iconLock},
+	{"close", locales.AgentRoleCloser, locales.AgentRoleCloserPrompt, iconCircleCheck},
 	{"moderate", locales.AgentRoleRoundtableModerator, locales.AgentRoleRoundtableModeratorPrompt, iconMessageText},
 }
 

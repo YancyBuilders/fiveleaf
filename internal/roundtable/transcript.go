@@ -7,6 +7,31 @@ import (
 
 var piBanner = regexp.MustCompile(`^pi v[0-9]+\.[0-9]+\.[0-9]+[^\s]*\r?\n---\r?\n`)
 
+// piToolCallDump matches the model's serialized tool-call preamble, for
+// example `<tool_calls:x><tool_call:x>read_paths<arg_key:x>paths</arg_key:x>
+// ["docs/a.md"]</tool_call:x></tool_calls:x>`. A CLI agent configured without
+// tools can echo that dump instead of answering. Treating it as a finding
+// would put an unread file into the blackboard.
+var piToolCallDump = regexp.MustCompile(`(?s)<tool_calls(?::[^<>]*)?>.*?</tool_calls(?::[^<>]*)?>|<tool_call(?::[^<>]*)?>.*?</tool_call(?::[^<>]*)?>`)
+
+// leadingToolCallPreamble reports whether text starts with a serialized tool
+// call and has no prose before it. A reply that narrates before the dump is
+// still a reply; only a dump-only answer is discarded.
+func leadingToolCallPreamble(text string) bool {
+	trimmed := strings.TrimSpace(text)
+	return trimmed != "" && piToolCallDump.MatchString(trimmed) && strings.HasPrefix(trimmed, "<tool_call")
+}
+
+// visibleAnswer removes a serialized tool-call dump that the model emitted
+// instead of a real answer. It does not pretend the hidden tool ran.
+func visibleAnswer(text string) string {
+	if !leadingToolCallPreamble(text) {
+		return text
+	}
+	cleaned := strings.TrimSpace(piToolCallDump.ReplaceAllString(text, ""))
+	return cleaned
+}
+
 func legacyPiAnswer(text string) string {
 	prefix := piBanner.FindString(text)
 	if prefix == "" {

@@ -289,11 +289,20 @@ type Prefs struct {
 	// user settings may supply programs; folder settings cannot override them.
 	AgentServers map[string]AgentServer `json:"agentServers,omitempty"`
 	// AgentRoles are named agent, model and prompt combinations from user settings.
-	AgentRoles               map[string]AgentRole         `json:"agentRoles,omitempty"`
-	AgentRolePresets         map[string]AgentRoleOverride `json:"agentRolePresets,omitempty"`
-	Copilot                  CopilotConfig                `json:"copilot,omitzero"`
-	CopilotInlineSuggestions bool                         `json:"copilotInlineSuggestions,omitempty"`
-	AISecretFiles            []string                     `json:"aiSecretFiles,omitempty"`
+	AgentRoles       map[string]AgentRole         `json:"agentRoles,omitempty"`
+	AgentRolePresets map[string]AgentRoleOverride `json:"agentRolePresets,omitempty"`
+	// RoleTemplates are installed roundtable role definitions. They are not
+	// Agent seats: a template names a viewpoint, while AgentRoles bind one to
+	// a local Agent and model.
+	RoleTemplates map[string]RoleTemplate `json:"roleTemplates,omitempty"`
+	// RoundtableAnnouncement is the default group rule for a new roundtable.
+	RoundtableAnnouncement string `json:"roundtableAnnouncement,omitempty"`
+	// RoundtableAutoRoundLimit is the default automatic round limit for a
+	// new roundtable. Zero uses the application default.
+	RoundtableAutoRoundLimit int           `json:"roundtableAutoRoundLimit,omitempty"`
+	Copilot                  CopilotConfig `json:"copilot,omitzero"`
+	CopilotInlineSuggestions bool          `json:"copilotInlineSuggestions,omitempty"`
+	AISecretFiles            []string      `json:"aiSecretFiles,omitempty"`
 	// ProjectTabs keeps the folders open in one window, a rail on its left
 	// choosing which shows, rather than a window for each.
 	ProjectTabs bool `json:"projectTabs,omitempty"`
@@ -589,6 +598,7 @@ func Default() *Settings {
 			AgentServers:        map[string]AgentServer{},
 			AgentRoles:          map[string]AgentRole{},
 			AgentRolePresets:    map[string]AgentRoleOverride{},
+			RoleTemplates:       map[string]RoleTemplate{},
 		},
 	}
 }
@@ -742,6 +752,9 @@ func (p *Prefs) normalize() {
 	// The themes were appearances once.
 	if p.Appearance == "matrix" || p.Appearance == "claude" {
 		p.Theme, p.Appearance = p.Appearance, ""
+	}
+	if p.RoleTemplates == nil {
+		p.RoleTemplates = map[string]RoleTemplate{}
 	}
 }
 

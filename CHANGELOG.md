@@ -3,6 +3,142 @@
 The update window shows the section of the version it offers. Every release
 needs a `## <version>` section here, or its build fails.
 
+## Unreleased
+
+- Fix settings groups so disabling Agent capabilities hides only the Agent section.
+- Agent chat, roundtable, settings and plugin ACP capabilities are disabled by default while saved configuration is preserved; use the `fiveleaf_agents` build tag to restore them.
+- Role template editing now shows a prompt preview and clearer contract labels.
+- Roundtable seats now show their template and seat versions and keep version history when edited.
+- Built-in role prompts no longer repeat forbidden rules in the main instructions.
+- Evidence file links now highlight only the filename instead of the whole row.
+- Planned Markdown evidence opens as a rendered preview instead of plain text.
+- Roundtable role signals now count recorded tasks and plan results instead of showing all zeros.
+- Evidence sources in the member panel are predictable file references and open at their cited line.
+
+- Codex context now shows the latest request's occupancy instead of the turn's cumulative tokens.
+- Reasoning time stops when the reply starts, and the extra **View reasoning** button is gone.
+- Agent tool cards show an icon, a Bash/Read/Edit/MCP label and the command, with status and the expand arrow on the right.
+- Tool cards and their group header have roomier spacing between the icon, type, command and status.
+- A failed tool shows its error on a red-bordered card and keeps its details open.
+- Consecutive Agent tool calls fold into one **Tool calls** group, as Tern does.
+- The to-do list is one quiet line above the composer, with a progress ring and the current step.
+- Agent tool calls now show their command or file, live timing and a tail preview.
+- Subagents appear as their own rows with their task, status and linked output.
+- Agent messages from a Codex subagent stay in that subagent's own transcript.
+- Roundtable templates now pick stable roles and run them in a visible phase order.
+- Open **Blackboard** in a roundtable to read each phase's finding, conflicts and decision.
+- **Settings → Agent → Role list** separates role templates from the Agent seats that run them.
+- Each Agent seat picks its own Agent and model; a template keeps its version and work norms.
+- New roundtables accept a group announcement and an automatic round limit, then stop for you when the limit is reached.
+- **Plan** shows steps, owners, dependencies, deliverables and acceptance before a meeting runs.
+- Confirm a plan to turn it into the meeting playbook; failed acceptance sends the step back to its owner.
+- Failed acceptance reruns the same step; a step that still fails stops the meeting so you can adjust it.
+- Plans keep the prompt snapshot they started with, so later template edits cannot rewrite a saved plan.
+- Edit a plan's deliverables, acceptance checks and fix attempts before starting it.
+- Switch a plan to parallel so independent read-only steps run at the same time.
+- Mark a plan step as verification so one role cannot approve its own implementation.
+- Choose a roundtable by intent; the template fills members, steps and the group announcement.
+- A new roundtable shows its template welcome brief until the first message is sent.
+- Finished plans show a short reflection with retry count and unresolved steps.
+- Add a plan step from any role template without creating a new role or meeting first.
+- Add a named Agent role to a plan as a one-off dynamic step.
+- Every plan step keeps its own task record so evidence survives reopening the meeting.
+- A completed plan now passes a rule quality gate before it is marked done, and failures list the missing evidence.
+- A plan can name an independent reviewer; it runs before the close and must start with pass or fail.
+- A vague reviewer reply stops the plan instead of letting it finish without a verdict.
+- The reviewer scores completeness, evidence and executability; anything below 3 fails the plan.
+- A plan can ask the chair for a JSON plan card; malformed or unknown-owner output is rejected with an error.
+- Plan proposals can name a phase and capability tags instead of a role ID; unknown tags stop the plan.
+- Plans can run in debate mode where each viewpoint answers the previous claim.
+- A plan step's batch weight now orders the parallel batch and stays visible in the editor.
+- Settings shows when an Agent seat uses an older role template and can update it in place.
+- Try a new role template on one Agent seat, then roll that seat back to the previous version.
+- **Settings → Agent** installs or exports role template files without exposing local Agent registrations.
+- Installed role templates have draft, active, deprecated and archived states, and can be removed without changing seats.
+- Role templates declare expected inputs, forbidden behavior and an input limit; the runtime applies them.
+- **Settings → Agent → Role templates** expands to show each template's ID, version, status and contract.
+- Installed role templates can be edited or removed from the expanded list.
+- Installed templates without a built-in preset appear as unbound seats and can be assigned an Agent.
+- Canary seats now roll out the trial template version and its prompt, then fall back on failure.
+- Role templates only receive the inputs they declare; a first step gets no empty upstream handoff.
+- Debate steps see the previous viewpoint even before its task message is finalized.
+- **Blackboard** conflicts show whether they are open, resolved or deferred.
+- Conflicts can keep each side's claim and evidence, so a close preserves the real disagreement.
+- Evidence lists every retry as its own attempt with the input, checks and gate result that run used.
+- The execution graph adds a quality-gate node when a plan has been judged.
+- Plan steps chosen by phase and capability tags show the match and its candidate roles.
+- The execution graph marks each tag-based role match before its step.
+- Conflict evidence is now checked by the quality gate and shown on the plan.
+- Reopened plans show the coordinator's original plan card when one was used.
+- Role templates can keep input/output examples and pass them to the role at run time.
+- Role templates now declare whether they can take multiple seats or close a turn.
+- Reopened plans clear only failed attempts, and canary rollback now also returns the seat binding.
+- Plan requests from the chair include the meeting board and each role's contract.
+- Opening a graph node shows the full injected brief even after reopening the meeting.
+- Role templates now declare identity, limits, required inputs and a typed output schema.
+- Plans reject a required input that no earlier step, the meeting or the blackboard can supply.
+- A template's output schema checks JSON types and nested required fields, not just field names.
+- Editing a role template creates a new version without changing historical meetings.
+- New meetings show one current version of each template, while old plans keep their captured version.
+- Meeting members keep the Agent, model and prompt captured when the meeting was created.
+- Tag-based plan steps can choose any one capability, or require all of them.
+- The plan editor rejects a second seat for a role that only allows one.
+- The roundtable creation form lists one row per role, not a preset and a template for the same seat.
+- An archived template no longer returns to the list when its newest version is removed.
+- Reopening a failed canary plan clears the failed trial and returns the seat to its stable version.
+- A reopened meeting keeps the display name its role template had when the meeting was created.
+- New meetings save each seat's role, Agent, model and prompt together, so reopening does not follow later changes.
+- Role templates now store examples as an input and expected output pair.
+- Settings can restore an older role template as a new version without rewriting history.
+- Role matching now uses a closed tag index instead of scanning every template.
+- Reopened plans keep their captured template even after that version is retired.
+- A plan can run the same role in more than one seat, and each seat keeps its own `#s` identity in evidence.
+- New meetings keep the round limit and announcement from the form, and graph nodes show the input package a seat received.
+- Plan steps show “ready” before they start, and a completed plan suggests templates that needed a retry.
+- Reopening a review-gate failure now reruns the review step instead of keeping its old verdict.
+- Role templates now require a forbidden section that both the settings editor and registry enforce.
+- An unavailable planned seat now reports its role and phase/capability tags instead of a generic agent error.
+- A running plan keeps its captured playbook and seat names when the meeting is reopened.
+- Roundtables keep their blackboard in `blackboard.json`, so conflicts and decisions survive reopening.
+- Canary rollouts follow the same local project group across meetings.
+- Plan steps can set a weak, medium or strong stance without changing the evidence standard.
+- Plan step weight now limits that step's context budget as well as ordering a parallel batch.
+- Plan results can cite step IDs explicitly; the quality gate rejects dangling evidence references.
+- The quality gate enforces machine-checkable forbidden rules such as self-verification.
+- The plan editor supports file-existence checks bound to a deliverable.
+- A plan step that repeats the same failed evidence stops instead of retrying the same answer.
+- The chair can propose steps by phase and capability tags instead of hard-coded role IDs.
+- Debate viewpoints stop after two rounds instead of rerunning indefinitely.
+- Settings can set the default roundtable announcement and automatic round limit.
+- Evidence and settings show forbidden-rule violations per role template.
+- Evidence shows rejection and decision-rewrite rates for each role template.
+- Draft role templates stay out of new plans, and template status changes follow the lifecycle.
+- Editing a role template saves a new version and keeps the previous definition.
+- A plan that keeps failing pauses instead of ending as a plain failure.
+- A failed-plan suggestion opens the target template as a new draft version.
+- A roundtable without a usable Agent explains how to assign one instead of showing an internal error.
+- A quality gate failure records the affected step and field so only that step can be reopened.
+- Template output contracts can require a JSON object with named fields; missing fields fail the step.
+- Canary seats split plans deterministically by meeting and roll back automatically when the trial fails.
+- Failed plans name the role template version to review, but never rewrite the prompt automatically.
+- A close decision records the plan steps it cites, so a conclusion can be traced to evidence.
+- Evidence and settings show per-role runs, retries, rejections and decision rewrites.
+- A failed plan can retry only the failed step while keeping passed steps and their evidence.
+- Completed plans now save the close decision with its role, version and step, and mark later close answers as rewrites.
+- Refresh unpassed plan steps to the current role template before running them again.
+- Older plans without a captured template version also show the refresh action.
+- A new roundtable's first turn is numbered `r1` instead of `r2`.
+- A moderator asked for file or code evidence must get a member's finding before concluding.
+- A reply that only contains a tool-call dump is reported as no answer, not saved as a finding.
+- The **Plan** tab shows the chair's reply and the validation error when no plan can be created.
+- Empty command fields in a chair plan fall back to a manual check instead of rejecting the plan.
+- **Ask the chair for a plan** waits as long as the Agent's reply timeout.
+- Plan step states now follow the app language instead of showing `ready` and `waiting`.
+- **Meeting actions** is one scrollable panel with an export action, a member-panel switch, group memory and merged meeting/collaboration settings.
+- Markdown deliverables in **Evidence** open as a live preview in the editor when clicked.
+- Planned Markdown deliverables in **Evidence** are clickable even before the file exists.
+- Missing evidence files open a read-only preview with their path, step and status.
+
 ## 0.1.1
 
 - The Agent input has a clearer caret and grows as you paste or type multiple lines.
@@ -17,6 +153,9 @@ needs a `## <version>` section here, or its build fails.
 - Stopping an ACP reply keeps the adapter running while it cancels.
 - Use **Reconnect** to restart an ACP adapter that is still waiting to confirm a stop.
 - ACP chats wait for quiet replies by default. You can set an inactivity timeout for an agent.
+- Roundtables keep a long tool run going while the agent reports progress, and explain a quiet reply timeout.
+- Built-in roundtable roles now follow skill-level workflows with role-specific checklists and handoff formats.
+- Bind every roundtable role to an Agent and model from one Role × Agent matrix.
 - Reconnecting a Codex chat restores its original thread when the adapter supports it.
 - Preview or edit large pastes without filling the Agent input.
 - Queue one follow-up while an ACP reply runs. Stopping pauses the queued message.

@@ -96,6 +96,6 @@ func (p *Prefs) ImportRoles(raw []byte) error {
 	if err := ValidateAgentRolePresets(overrides); err != nil {
 		return err
 	}
-	maps.DeleteFunc(overrides, func(_ string, override AgentRoleOverride) bool { return override == (AgentRoleOverride{}) })
+	maps.DeleteFunc(overrides, func(_ string, override AgentRoleOverride) bool { return EmptyAgentRoleOverride(override) })
 	return p.mergeRoleDefinitions(bundle.Roles, overrides)
 }

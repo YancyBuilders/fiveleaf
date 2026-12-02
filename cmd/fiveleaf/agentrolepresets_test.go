@@ -1,3 +1,5 @@
+//go:build fiveleaf_agents
+
 package main
 
 import (
@@ -6,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"fiveleaf/internal/roundtable"
 	"fiveleaf/internal/settings"
 	"fiveleaf/locales"
 	"github.com/egoist/mygo/i18n"
@@ -31,8 +34,8 @@ func TestSpecialistRolePresetsInSettingsAndRoundtable(t *testing.T) {
 	ph.m.s.AgentServers["local"] = settings.AgentServer{Protocol: "cli", Command: "unused"}
 	ph.frames()
 	for _, role := range []struct{ id, name string }{
-		{"requirements", "需求分析师"}, {"interaction", "交互设计师"},
-		{"compatibility", "兼容性维护者"}, {"moderate", "圆桌主持人"},
+		{"interaction", "交互设计师"},
+		{"compatibility", "兼容性维护者"},
 	} {
 		t.Run(role.id, func(t *testing.T) {
 			speaker := roundtableInvitation(t, ph.a, "preset:"+role.id)
@@ -46,6 +49,127 @@ func TestSpecialistRolePresetsInSettingsAndRoundtable(t *testing.T) {
 			}
 			prefsAgentClick(t, ph, locales.ButtonCancel())
 		})
+	}
+	if slices.ContainsFunc(roundtable.Roles(), func(role roundtable.Role) bool { return role.ID == "role_moderator_plan_neutral_v1" }) {
+		t.Fatal("the fixed chair was offered as a selectable business role")
+	}
+}
+
+func TestStableRoleWithoutAgentReportsNeedsAgent(t *testing.T) {
+	hs := agentRosterHarness(t)
+	hs.a.settings.AgentServers = map[string]settings.AgentServer{}
+	speaker := roundtableInvitation(t, hs.a, "roundtable:role_product_draft_neutral_v1")
+	if speaker.problem != locales.PrefsRoundtableRoleNeedsAgent() {
+		t.Fatalf("stable role without an Agent = %+v", speaker)
+	}
+}
+
+func TestMeetingInvitationsListOneRowPerStableRole(t *testing.T) {
+	hs := agentRosterHarness(t)
+	seen := map[string]string{}
+	for _, speaker := range hs.a.meetingInvitations() {
+		key := stableRoleForMember(speaker.ID)
+		if previous, ok := seen[key]; ok {
+			t.Fatalf("%q and %q both describe stable role %q", previous, speaker.ID, key)
+		}
+		seen[key] = speaker.ID
+	}
+	if _, ok := seen["role_engineering_implement_neutral_v1"]; !ok {
+		t.Fatal("the implementation role is missing from the creation form")
+	}
+	if _, ok := seen["preset:implement"]; ok {
+		t.Fatal("the legacy implementation preset still has its own seat")
+	}
+}
+
+func TestMeetingInvitationBindingCarriesRoleAndAgent(t *testing.T) {
+	hs := agentRosterHarness(t)
+	hs.a.settings.AgentServers["alpha"] = roundtableTestServer(t, "Alpha", "cli")
+	provider := findChatProvider("alpha", hs.a.agentProviders())
+	binding := hs.a.memberBinding(roundtable.Participant{
+		ID: "roundtable:role_product_draft_neutral_v1", Name: "产品·起草·中立", Provider: "alpha",
+	}, hs.a.agentProviders())
+	if binding.RoleID != "role_product_draft_neutral_v1" || binding.BindingID != "alpha" ||
+		binding.AgentID != "alpha" || binding.Prompt == "" || binding.Version != 1 ||
+		provider.id == "" || binding.RoleName != "产品·起草·中立" {
+		t.Fatalf("member binding = %+v", binding)
+	}
+}
+
+func TestMeetingReopensWithStableRolePromptSnapshot(t *testing.T) {
+	t.Setenv("FIVELEAF_DATA_DIR", t.TempDir())
+	hs := newHarness(t, true)
+	hs.a.settings.AgentServers = map[string]settings.AgentServer{
+		"alpha": roundtableTestServer(t, "Alpha", "cli"),
+	}
+	template := settings.RoleTemplate{
+		ID: "role_security_review_v1", Name: "Security review", Version: 1, Status: "active",
+		Phase: "gate", Capabilities: []string{"verify"}, Modes: []string{"serial"},
+		Norms: "Use the template prompt.",
+	}
+	roundtable.InstallRole(roundtable.Role{
+		ID: template.ID, Name: template.Name, Version: template.Version, Status: template.Status,
+		Phase: template.Phase, Capabilities: template.Capabilities, Modes: template.Modes, Norms: template.Norms,
+	})
+	t.Cleanup(func() { roundtable.SetInstalledRoles(nil) })
+	lib, err := roundtable.ProjectLibrary(t.TempDir(), hs.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	member := roundtable.Participant{ID: "roundtable:" + template.ID, Name: template.Name, Provider: "alpha"}
+	group, err := lib.CreateWithSnapshot("Snapshot", "", "", roundtable.DefaultAutoRoundLimit, []roundtable.Participant{member},
+		[]roundtable.BindingSnapshot{{
+			MemberID: member.ID, RoleID: template.ID, RoleName: template.Name,
+			AgentID: "alpha", Prompt: "Use the captured prompt.", Version: 1,
+		}}, true, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	roundtable.InstallRole(roundtable.Role{
+		ID: template.ID, Name: "Security review v2", Version: 2, Status: "active",
+		Phase: template.Phase, Capabilities: template.Capabilities, Modes: template.Modes, Norms: "Use the live prompt.",
+	})
+	meeting, err := hs.a.startMeeting(lib, group)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(meeting.room.Close)
+	if len(meeting.speakers) != 1 || meeting.speakers[0].role.Prompt != "Use the captured prompt." {
+		t.Fatalf("live template rewrote the captured prompt: %+v", meeting.speakers)
+	}
+}
+
+func TestMeetingReopensWithCreationBinding(t *testing.T) {
+	t.Setenv("FIVELEAF_DATA_DIR", t.TempDir())
+	hs := newHarness(t, true)
+	hs.a.settings.AgentServers = map[string]settings.AgentServer{
+		"alpha": roundtableTestServer(t, "Alpha", "cli"),
+		"beta":  roundtableTestServer(t, "Beta", "cli"),
+	}
+	hs.a.settings.AgentRoles["Reviewer"] = settings.AgentRole{Agent: "alpha", Prompt: "Review with alpha."}
+	lib, err := roundtable.ProjectLibrary(t.TempDir(), hs.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	member := roundtable.Participant{ID: "role:Reviewer", Name: "Reviewer", Provider: "alpha"}
+	group, err := lib.CreateWithSnapshot("Snapshot", "", "", roundtable.DefaultAutoRoundLimit, []roundtable.Participant{member},
+		[]roundtable.BindingSnapshot{{MemberID: member.ID, RoleID: "role:Reviewer", RoleName: "Reviewer", AgentID: "alpha", Prompt: "Review with alpha."}}, true, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	delete(hs.a.settings.AgentRoles, "Reviewer")
+	meeting, err := hs.a.startMeeting(lib, group)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(meeting.room.Close)
+	if len(meeting.speakers) != 1 || meeting.speakers[0].problem != "" || meeting.speakers[0].Provider != "alpha" || meeting.speakers[0].role.Prompt != "Review with alpha." {
+		t.Fatalf("creation binding was not used on reopen: %+v", meeting.speakers)
+	}
+	hs.a.settings.AgentRoles["Reviewer"] = settings.AgentRole{Agent: "beta", Prompt: "Changed later."}
+	hs.a.checkAgentConfig()
+	if got := meeting.room.Snapshot(); got.Busy || len(meeting.speakers) != 1 || meeting.speakers[0].Provider != "alpha" || meeting.speakers[0].role.Prompt != "Review with alpha." {
+		t.Fatalf("live config rewrote an existing meeting: %+v", meeting.speakers)
 	}
 }
 
@@ -63,8 +187,12 @@ func TestExistingAgentPresetChatsKeepSeparateDrafts(t *testing.T) {
 	direct := project.agent
 	direct.draft = "direct draft"
 	for _, preset := range agentRolePresets {
-		invitation := roundtableInvitation(t, project, "preset:"+preset.id)
-		if invitation.Name != preset.name() || invitation.problem != "" || invitation.role.Prompt != preset.prompt() {
+		id := "preset:" + preset.id
+		if stable := preset.roundtableRoleID(); stable != "" {
+			id = "roundtable:" + stable
+		}
+		invitation := roundtableInvitation(t, project, id)
+		if invitation.problem != "" || invitation.Provider != "backend" {
 			t.Fatalf("invalid built-in role invitation: %+v", invitation)
 		}
 	}
@@ -157,7 +285,8 @@ func TestAgentPresetDoesNotFallBackToAnotherProvider(t *testing.T) {
 	project := hs.a
 	project.settings.AgentServers["other"] = settings.AgentServer{Name: "Other", Protocol: "cli", Command: "other"}
 	project.settings.AgentRolePresets["plan"] = settings.AgentRoleOverride{Agent: "backend"}
-	invitation := roundtableInvitation(t, project, "preset:plan")
+	preset := agentRolePresets[1]
+	invitation := roundtableInvitation(t, project, "roundtable:"+preset.roundtableRoleID())
 	saved := project.agent
 	server := project.settings.AgentServers["backend"]
 	server.Disabled = true
@@ -204,7 +333,7 @@ func TestAgentPresetCLIRequiringModelIsNotOffered(t *testing.T) {
 	server := project.settings.AgentServers["backend"]
 	server.Args = append(server.Args, "--engine={model}")
 	project.settings.AgentServers["backend"] = server
-	if speaker := roundtableInvitation(t, project, "preset:explore"); speaker.problem != locales.AgentRoleModelPlaceholder() {
+	if speaker := roundtableInvitation(t, project, "roundtable:"+agentRolePresets[0].roundtableRoleID()); speaker.problem != locales.AgentRoleModelPlaceholder() {
 		t.Fatalf("a CLI role requiring a model should be unavailable: %+v", speaker)
 	}
 	project.selectAgentTarget(project.agent, agentTarget{provider: "backend", preset: &agentRolePresets[0]})
@@ -254,7 +383,7 @@ func TestAgentPresetAssignedProviderModelAndPrompt(t *testing.T) {
 			if project.agentTargetAvailable(old) || old.draft != "private old draft" || old.err != locales.AgentPresetReassigned("assigned") {
 				t.Fatal("reassignment did not protect the old draft")
 			}
-			invitation := roundtableInvitation(t, project, "preset:"+preset.id)
+			invitation := roundtableInvitation(t, project, "roundtable:"+preset.roundtableRoleID())
 			if invitation.Provider != "assigned" || invitation.problem != "" || invitation.role.Prompt != prompt || invitation.role.Model != "model-b" {
 				t.Fatalf("roundtable omitted the assigned provider, prompt or model: %+v", invitation)
 			}
@@ -301,12 +430,11 @@ func TestPrefsBuiltinRoleListAndCancel(t *testing.T) {
 		}
 	}
 	for _, preset := range agentRolePresets {
+		if preset.roundtableRoleID() != "" {
+			continue
+		}
 		if !ph.pt.HasText(preset.name()) {
 			t.Errorf("settings omitted %q", preset.name())
-		}
-		lead, _, _ := strings.Cut(preset.prompt(), "\n")
-		if !ph.pt.HasText(lead) {
-			t.Errorf("settings omitted the saved prompt preview for %q", preset.name())
 		}
 	}
 	ph.shot("role-presets-settings")

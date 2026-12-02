@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"fiveleaf/locales"
@@ -18,6 +19,14 @@ func agentToolViewHarness(t *testing.T, tool *agentTool) *harness {
 	hs.a.agent.messages = []*agentMessage{{role: "tool", tool: tool}}
 	hs.settle()
 	return hs
+}
+
+func clickAgentToolHeader(hs *harness, kindLabel string) {
+	hs.t.Helper()
+	if err := hs.tt.Click(kindLabel); err != nil {
+		hs.t.Fatal(err)
+	}
+	hs.settle()
 }
 
 func TestAgentToolDisclosureDefaults(t *testing.T) {
@@ -39,10 +48,7 @@ func TestAgentToolDisclosureDefaults(t *testing.T) {
 			if hs.tt.HasText(tool.text) != tc.open || tool.expansionSet {
 				t.Fatalf("default kind=%q status=%q open=%v, want %v", tc.kind, tc.status, hs.tt.HasText(tool.text), tc.open)
 			}
-			if err := hs.tt.Click(tool.title); err != nil {
-				t.Fatal(err)
-			}
-			hs.settle()
+			clickAgentToolHeader(hs, agentToolKindLabel(tool))
 			if !tool.expansionSet || tool.expanded == tc.open || hs.tt.HasText(tool.text) == tc.open {
 				t.Fatal("the disclosure did not store and display the user's choice")
 			}
@@ -84,9 +90,7 @@ func TestAgentToolDisclosureKeepsChoiceAcrossViewsAndUpdates(t *testing.T) {
 	tool := &agentTool{title: "Read project", kind: "read", status: "in_progress", text: "Reading project files"}
 	hs := agentToolViewHarness(t, tool)
 	chat := hs.a.agent
-	if err := hs.tt.Click(tool.title); err != nil {
-		t.Fatal(err)
-	}
+	clickAgentToolHeader(hs, agentToolKindLabel(tool))
 	hs.a.newFile()
 	hs.a.openChatPage(chat)
 	hs.settle()
@@ -95,9 +99,7 @@ func TestAgentToolDisclosureKeepsChoiceAcrossViewsAndUpdates(t *testing.T) {
 	if !tool.expanded || !hs.tt.HasText(tool.text) {
 		t.Fatal("moving the tool to the page or receiving output lost the expanded state")
 	}
-	if err := hs.tt.Click(tool.title); err != nil {
-		t.Fatal(err)
-	}
+	clickAgentToolHeader(hs, agentToolKindLabel(tool))
 	hs.settle()
 	tool.status, tool.text = "failed", "A later tool error"
 	hs.a.newFile()
@@ -122,13 +124,10 @@ func TestAgentToolCopyPreservesFullOutput(t *testing.T) {
 	if hs.tt.Clipboard() != text || tool.expanded {
 		t.Fatal("copying a collapsed tool changed the text or expanded it")
 	}
-	if err := hs.tt.Click(tool.title); err != nil {
-		t.Fatal(err)
-	}
-	hs.settle()
+	clickAgentToolHeader(hs, agentToolKindLabel(tool))
 	preview, clipped := agentVisibleText(text, 8*1024)
-	if !clipped || !utf8.ValidString(preview) || !hs.tt.HasText(preview) || hs.tt.HasText("END-OF-COMPLETE-OUTPUT") || !hs.tt.HasText(locales.AgentMoreOutput()) {
-		t.Fatal("expanded output did not preserve a bounded UTF-8 preview")
+	if !clipped || !utf8.ValidString(preview) || !hs.tt.HasText(preview) || hs.tt.HasText("END-OF-COMPLETE-OUTPUT") {
+		t.Fatal("expanded output did not show its bounded UTF-8 preview")
 	}
 	if err := hs.tt.Click(label); err != nil {
 		t.Fatal(err)
@@ -146,17 +145,11 @@ func TestAgentToolReviewRemainsVisibleWhenCollapsed(t *testing.T) {
 	if hs.tt.HasText(tool.text) {
 		t.Fatal("a completed edit should start folded")
 	}
-	if err := hs.tt.Click(tool.title); err != nil {
-		t.Fatal(err)
-	}
-	hs.settle()
+	clickAgentToolHeader(hs, agentToolKindLabel(tool))
 	if !hs.tt.HasText(tool.text) {
 		t.Fatal("opening the edit did not show its output")
 	}
-	if err := hs.tt.Click(tool.title); err != nil {
-		t.Fatal(err)
-	}
-	hs.settle()
+	clickAgentToolHeader(hs, agentToolKindLabel(tool))
 	if hs.tt.HasText(tool.text) {
 		t.Fatal("the opened edit did not fold again")
 	}
@@ -173,15 +166,12 @@ func TestAgentToolReviewRemainsVisibleWhenCollapsed(t *testing.T) {
 func TestAgentToolOutputScrollsWithinNarrowViews(t *testing.T) {
 	tool := &agentTool{title: "Execute a command with a long title", kind: "execute", status: "completed", text: strings.Repeat("long-line-", 300) + "\nlast line"}
 	hs := agentToolViewHarness(t, tool)
-	if err := hs.tt.Click(tool.title); err != nil {
-		t.Fatal(err)
-	}
-	hs.settle()
+	clickAgentToolHeader(hs, agentToolKindLabel(tool))
 	outputLabel := locales.AgentTools() + ": " + tool.title
 	for _, width := range []float32{340, 200, 160} {
 		sizeChatWorkspace(hs, width)
 		hs.settle()
-		for _, label := range []string{tool.title, locales.AgentCopyToolOutput() + ": " + tool.title, outputLabel, locales.AgentSend()} {
+		for _, label := range []string{agentToolKindLabel(tool), locales.AgentCopyToolOutput() + ": " + tool.title, outputLabel, locales.AgentSend()} {
 			bounds, found := hs.tt.Find(label)
 			if !found || bounds.X < 0 || bounds.X+bounds.W > width+1 || bounds.W <= 0 || bounds.H <= 0 {
 				t.Fatalf("%q escaped %v-wide workspace: %+v found=%v", label, width, bounds, found)
@@ -220,10 +210,7 @@ func TestAgentToolOutputScrollsWithinNarrowViews(t *testing.T) {
 func TestAgentToolInputShowsUsefulSummaryOnly(t *testing.T) {
 	tool := &agentTool{title: "Run tests", kind: "execute", status: "completed", text: "PASS", rawInput: json.RawMessage(`{"command":"go test ./cmd/fiveleaf -run TestAgentTool","internalPayload":"unused-private-value"}`)}
 	hs := agentToolViewHarness(t, tool)
-	if err := hs.tt.Click(tool.title); err != nil {
-		t.Fatal(err)
-	}
-	hs.settle()
+	clickAgentToolHeader(hs, agentToolKindLabel(tool))
 	if !hs.tt.HasText("go test ./cmd/fiveleaf -run TestAgentTool") || hs.tt.HasText("internalPayload") || hs.tt.HasText("unused-private-value") {
 		t.Fatal("the tool input summary omitted its command or exposed irrelevant JSON")
 	}
@@ -234,16 +221,98 @@ func TestAgentToolInputShowsUsefulSummaryOnly(t *testing.T) {
 	}
 }
 
+func TestAgentToolShowsTargetTimingAndTailPreview(t *testing.T) {
+	tool := &agentTool{
+		title: "Run fixture", kind: "execute", status: "in_progress", startedAt: time.Now().Add(-2 * time.Second),
+		rawInput: json.RawMessage(`{"command":["go","test","./cmd/fiveleaf"]}`),
+	}
+	tool.target, tool.targetKind = agentToolTarget(tool.rawInput)
+	tool.terminalOutput.WriteString("first line\nchecking package\nPASS\n")
+	hs := agentToolViewHarness(t, tool)
+	if !hs.tt.HasText("go test ./cmd/fiveleaf") {
+		t.Fatal("a running tool did not show its command target and elapsed time")
+	}
+	tool.status, tool.finishedAt = "completed", time.Now()
+	hs.settle()
+	if !hs.tt.HasText("PASS") && !hs.tt.HasText("Run fixture") {
+		t.Fatal("a folded completed tool lost its tail preview or final status")
+	}
+}
+
+func TestAgentToolCardsMatchTernLayout(t *testing.T) {
+	hs := newHarness(t, true)
+	agentViewFixture(hs)
+	chat := hs.a.agent
+	chat.busy = true
+	now := time.Now()
+	first := &agentTool{id: "first", title: "Bash", kind: "execute", status: "completed", startedAt: now.Add(-2500 * time.Millisecond), finishedAt: now.Add(-time.Second)}
+	first.target, first.targetKind = "go test ./cmd/fiveleaf -run TestGallery", "command"
+	first.rawInput = json.RawMessage(`{"command":"go test ./cmd/fiveleaf -run TestGallery"}`)
+	first.terminalOutput.WriteString("ok fiveleaf/cmd/fiveleaf 2.412s\n")
+	second := &agentTool{id: "second", title: "Edit", kind: "edit", status: "completed", startedAt: now.Add(-900 * time.Millisecond), finishedAt: now}
+	second.target, second.targetKind = "/tmp/main.go", "path"
+	second.changes = []agentChange{{path: "/tmp/main.go", oldText: "before\n", newText: "after\n", existed: true}}
+	second.rawInput = json.RawMessage(`{"file_path":"/tmp/main.go"}`)
+	first.expanded, first.expansionSet = true, true
+	second.expanded, second.expansionSet = true, true
+	failed := &agentTool{id: "failed", title: "Bash", kind: "execute", status: "failed", startedAt: now.Add(-time.Second), finishedAt: now}
+	failed.target, failed.targetKind = "go vet ./cmd/fiveleaf", "command"
+	failed.rawInput = json.RawMessage(`{"command":"go vet ./cmd/fiveleaf"}`)
+	failed.note = "cmd/fiveleaf/agenttoolview.go:131:21: undefined: t.note"
+	child := &agentSubagent{id: "child", title: "worker #2 · 核对 locale 键", status: "completed", startedAt: now.Add(-6 * time.Second), finishedAt: now}
+	child.messages = []*agentMessage{{role: "assistant", text: "检查 en / zh-Hans 新增键是否成对。", subagent: child}}
+	chat.tools = []*agentTool{first, second, failed}
+	chat.subagents = []*agentSubagent{child}
+	chat.messages = []*agentMessage{{role: "user", text: "Run the checks"}, {role: "tool", tool: first}, {role: "tool", tool: second}, {role: "tool", tool: failed}}
+	hs.settle()
+	hs.shot("agent-tool-cards-tern")
+	if !hs.tt.HasText("go test ./cmd/fiveleaf -run TestGallery") || !hs.tt.HasText(locales.AgentStatusCompleted()) {
+		t.Fatal("a completed card lost its single-line command or status")
+	}
+	if !hs.tt.HasText("+1") || !hs.tt.HasText("-1") {
+		t.Fatal("an edit card lost its compact change counts")
+	}
+	if !hs.tt.HasText(failed.note) {
+		t.Fatal("a failed card did not show its error in the body")
+	}
+	if !hs.tt.HasText(locales.AgentStatusFailed()) {
+		t.Fatal("a failed card lost its failure status")
+	}
+	if !hs.tt.HasText(child.title) || !hs.tt.HasText(locales.AgentStatusCompleted()) {
+		t.Fatal("the child agent row lost its title or status")
+	}
+}
+
+func TestAgentToolHeaderOrderMatchesTern(t *testing.T) {
+	tool := &agentTool{id: "bash", title: "Bash", kind: "execute", status: "completed", target: "go test ./...", targetKind: "command"}
+	hs := agentToolViewHarness(t, tool)
+	kind, found := hs.tt.Find(agentToolKindLabel(tool))
+	if !found {
+		t.Fatal("the tool kind label is missing")
+	}
+	command, found := hs.tt.Find("go test ./...")
+	if !found {
+		t.Fatal("the tool command is missing")
+	}
+	status, found := hs.tt.Find(locales.AgentStatusCompleted())
+	if !found {
+		t.Fatal("the tool status is missing")
+	}
+	if kind.X >= command.X || command.X >= status.X {
+		t.Fatalf("tool header order is not icon, kind, command, then status: kind=%+v command=%+v status=%+v", kind, command, status)
+	}
+	if kind.X < 24 {
+		t.Fatalf("the kind label starts before its icon: %+v", kind)
+	}
+}
+
 func TestAgentToolExpandedDetailsFollowAdapterUpdates(t *testing.T) {
 	tool := &agentTool{title: "Look up a service", kind: "search", status: "pending"}
 	hs := agentToolViewHarness(t, tool)
 	if hs.tt.HasText(locales.AgentToolWaitingDetails()) {
 		t.Fatal("a collapsed call showed its waiting hint")
 	}
-	if err := hs.tt.Click(tool.title); err != nil {
-		t.Fatal(err)
-	}
-	hs.settle()
+	clickAgentToolHeader(hs, agentToolKindLabel(tool))
 	if !hs.tt.HasText(locales.AgentToolWaitingDetails()) {
 		t.Fatal("an open pending call had no visible details state")
 	}

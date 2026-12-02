@@ -33,6 +33,7 @@ func TestRoundtableGraphFirstFrameInSplit(t *testing.T) {
 			ui.Column(c).Grow(1).MinWidth(0).Children(func() { view(c) })
 		})
 	}, 1110, 820)
+	h.w.inspector.setVisible(false)
 	if err := tester.Click(locales.RoundtableGraphView()); err != nil {
 		t.Fatal(err)
 	}
@@ -47,10 +48,6 @@ func TestRoundtableGraphFirstFrameInSplit(t *testing.T) {
 			t.Fatalf("node changed after appearing: %+v", frames)
 		}
 	}
-	if err := tester.Click(locales.RoundtableMemberPanel()); err != nil {
-		t.Fatal(err)
-	}
-	tester.Frame()
 	if h.w.graphScroll.MaxX > 1 {
 		t.Fatalf("graph uses width outside its pane: %v", h.w.graphScroll.MaxX)
 	}
@@ -87,7 +84,7 @@ func TestRoundtableGraphChatAndMatrixOpenSameTask(t *testing.T) {
 		t.Fatalf("conversation did not open the original task history: %v", h.tt.Texts())
 	}
 	click(locales.RoundtableGraphView())
-	if h.w.view != roundtableViewGraph || h.tt.HasText(locales.AgentDraft()) || h.tt.HasText(locales.RoundtableMembersHeading()) || !h.tt.HasText(locales.RoundtableGraphCountsNodes(3)) || !h.tt.HasText(locales.RoundtableGraphCountsHandoffs(2)) {
+	if h.w.view != roundtableViewGraph || h.tt.HasText(locales.AgentDraft()) || !h.tt.HasText(locales.RoundtableGraphCountsNodes(3)) || !h.tt.HasText(locales.RoundtableGraphCountsHandoffs(2)) {
 		t.Fatal("switching to the execution graph lost the tab state or counts", h.tt.Texts())
 	}
 	for _, label := range []string{locales.RoundtableGraphNodeTarget(task.Name, task.Task.Assignment, 2), locales.RoundtableGraphPair("Alpha", "Beta", 1)} {
@@ -97,9 +94,8 @@ func TestRoundtableGraphChatAndMatrixOpenSameTask(t *testing.T) {
 		}
 		click(locales.CloseEsc())
 	}
-	click(locales.RoundtableMemberPanel())
-	if !h.tt.HasText(locales.RoundtableMembersHeading()) || h.tt.HasText(locales.AgentDraft()) || !h.tt.HasText(locales.RoundtableGraphMatrix()) {
-		t.Fatal("the manual member panel did not fit beside the graph")
+	if !h.tt.HasText(locales.RoundtableGraphMatrix()) {
+		t.Fatal("the graph matrix or member panel is missing")
 	}
 	click(locales.RoundtableChatView())
 	if h.w.draft != "Private follow-up" || h.w.view != roundtableViewChat || !h.tt.HasText(locales.AgentDraft()) || !h.tt.HasText(locales.RoundtableMembersHeading()) {
@@ -140,26 +136,15 @@ func TestRoundtableGraphNarrowReadOnlyInspector(t *testing.T) {
 
 func TestRoundtableViewsRememberChatPanel(t *testing.T) {
 	h := newRoundtableHarness(t, nil)
-	click := func(label string) {
-		t.Helper()
-		if err := h.tt.Click(label); err != nil {
-			t.Fatal(err)
-		}
-		h.frames()
-	}
 	for _, width := range []int{1240, 860} {
 		h.tt.SetSize(width, 760)
 		h.frames()
-		click(locales.RoundtableMemberPanel())
-		_, inChat := h.tt.Find(locales.RoundtableMembersHeading())
-		click(locales.RoundtableGraphView())
-		if _, shown := h.tt.Find(locales.RoundtableMembersHeading()); shown {
-			t.Fatal("Graph inherited the conversation's panel override")
-		}
-		click(locales.RoundtableMemberPanel())
-		click(locales.RoundtableChatView())
-		if _, restored := h.tt.Find(locales.RoundtableMembersHeading()); restored != inChat {
-			t.Fatalf("at %d the conversation lost its panel state", width)
+		h.w.inspector.switchView(roundtableViewGraph)
+		h.frames()
+		h.w.inspector.switchView(roundtableViewChat)
+		h.frames()
+		if !h.tt.HasText(locales.RoundtableMembersHeading()) {
+			t.Fatalf("at %d the member panel disappeared", width)
 		}
 	}
 }
@@ -189,7 +174,7 @@ func TestRoundtablePinnedMemoryStripAndRoleColors(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.frames()
-	if h.w.drawer != meetingDrawerMemory || !h.tt.HasText("Fourth decision") {
+	if h.w.drawer != meetingDrawerActions || !h.tt.HasText("Fourth decision") {
 		t.Fatal("strip did not open the complete memory drawer")
 	}
 	mono := darkPalette().derive()

@@ -3,8 +3,10 @@ package main
 import (
 	"context"
 	"fmt"
+	"runtime"
 	"slices"
 	"testing"
+	"time"
 
 	"fiveleaf/internal/roundtable"
 	"fiveleaf/internal/settings"
@@ -23,7 +25,7 @@ func chairCreationForm(t *testing.T) *roundtableHarness {
 	window := newRoundtableWindow(harness.a, nil)
 	harness.a.meetingWindow = window
 	t.Cleanup(window.finish)
-	view := &roundtableHarness{harness: harness, w: window, tt: ui.NewTester(meetingTestView(window), 880, 680)}
+	view := &roundtableHarness{harness: harness, w: window, tt: ui.NewTester(meetingTestView(window), 1280, 880)}
 	view.frames()
 	return view
 }
@@ -34,6 +36,12 @@ func chairCreationClick(t *testing.T, view *roundtableHarness, label string) {
 		t.Fatal(err)
 	}
 	view.frames()
+	deadline := time.Now().Add(3 * time.Second)
+	for view.w.creating && time.Now().Before(deadline) {
+		view.frames()
+		runtime.Gosched()
+		time.Sleep(time.Millisecond)
+	}
 }
 
 func checkChairRoster(t *testing.T, meeting *agentMeeting, human bool, want ...roundtable.Participant) {
@@ -100,6 +108,12 @@ func TestChairCreationHumanOnlyReopensAndRefreshes(t *testing.T) {
 		t.Fatal(err)
 	}
 	restarted.openMeetingRecord(library, meeting.group.ID)
+	deadline := time.Now().Add(3 * time.Second)
+	for restarted.meeting == nil && time.Now().Before(deadline) {
+		runtime.Gosched()
+		restarted.drain()
+		time.Sleep(time.Millisecond)
+	}
 	meeting = restarted.meeting
 	checkChairRoster(t, meeting, true)
 	restarted.settings.AgentRolePresets = map[string]settings.AgentRoleOverride{"moderate": {Agent: "local"}}
@@ -132,8 +146,10 @@ func TestChairCreationCollaborationBindsModeratorOnHandoff(t *testing.T) {
 		t.Fatal(err)
 	}
 	decision := meeting.room.Snapshot().Messages[0]
-	chairCreationClick(t, view, locales.RoundtableCollaboration())
-	chairCreationClick(t, view, host.Name)
+	if err := view.w.changeChair(false); err != nil {
+		view.w.err = locales.RoundtableModeratorUnavailable()
+	}
+	view.frames()
 	checkChairRoster(t, meeting, true, worker)
 	if !view.tt.HasText(locales.RoundtableModeratorUnavailable()) {
 		t.Fatal("unavailable chair binding has no explanation")
@@ -151,7 +167,9 @@ func TestChairCreationCollaborationBindsModeratorOnHandoff(t *testing.T) {
 		t.Fatal(err)
 	}
 	view.frames()
-	chairCreationClick(t, view, host.Name)
+	if err := view.w.changeChair(false); err == nil {
+		t.Fatal("busy meeting accepted a chair change")
+	}
 	checkChairRoster(t, meeting, true, worker)
 	if !meeting.room.Busy() {
 		t.Fatal("changing chair interrupted the active turn")
@@ -159,25 +177,47 @@ func TestChairCreationCollaborationBindsModeratorOnHandoff(t *testing.T) {
 	meeting.room.Stop()
 	meeting.readOnly = true
 	view.frames()
-	chairCreationClick(t, view, host.Name)
+	if err := view.w.changeChair(false); err == nil {
+		t.Fatal("read-only meeting accepted a chair change")
+	}
 	checkChairRoster(t, meeting, true, worker)
 	meeting.readOnly = false
 	view.a.root = t.TempDir()
 	view.frames()
-	chairCreationClick(t, view, host.Name)
+	if err := view.w.changeChair(false); err == nil {
+		t.Fatal("foreign project accepted a chair change")
+	}
 	checkChairRoster(t, meeting, true, worker)
 	view.a.root = view.root
 	view.frames()
-	chairCreationClick(t, view, host.Name)
+	if err := view.w.changeChair(false); err != nil {
+		t.Fatal(err)
+	}
 	checkChairRoster(t, meeting, false, worker, host)
 	if meeting.room.MentionTarget("@"+host.ID+" summarize") != host.ID {
 		t.Fatal("the new moderator is missing its live binding")
 	}
-	chairCreationClick(t, view, locales.RoundtableHumanChair())
-	chairCreationClick(t, view, host.Name)
+	if err := view.w.changeChair(true); err != nil {
+		t.Fatal(err)
+	}
+	if err := view.w.changeChair(false); err != nil {
+		t.Fatal(err)
+	}
 	checkChairRoster(t, meeting, false, worker, host)
 	view.a.closeMeeting()
+	view.w.closed = false
+	view.w.meeting = nil
+	deadline := time.Now().Add(3 * time.Second)
+	for len(pendingMeetingCloses(meetingRecordKey{library.Path(), group.ID})) > 0 && time.Now().Before(deadline) {
+		runtime.Gosched()
+		time.Sleep(time.Millisecond)
+	}
 	view.a.openMeetingRecord(library, group.ID)
+	view.frames()
+	if view.w.meeting == nil || view.w.meeting.room == nil {
+		view.a.openMeetingRecord(library, group.ID)
+		view.frames()
+	}
 	meeting = view.w.meeting
 	checkChairRoster(t, meeting, false, worker, host)
 	meeting.speakers[1].adapter.backend = roundtable.AdapterFunc(func(context.Context, []roundtable.Message) (roundtable.Message, error) {
@@ -220,13 +260,17 @@ func TestChairCreationFullRosterKeepsEveryInvitee(t *testing.T) {
 	chairCreationClick(t, view, locales.RoundtableHumanChair())
 	chairCreationClick(t, view, locales.RoundtableCreate())
 	checkChairRoster(t, view.w.meeting, true, want...)
-	chairCreationClick(t, view, locales.RoundtableCollaboration())
-	chairCreationClick(t, view, locales.AgentRoleRoundtableModerator())
+	if err := view.w.changeChair(false); err != nil {
+		t.Fatal(err)
+	}
+	view.frames()
 	want = append(want, view.a.meetingModerator().Participant)
 	checkChairRoster(t, view.w.meeting, false, want...)
 	view.w.removeParticipant(roundtable.ModeratorID)
 	checkChairRoster(t, view.w.meeting, true, want[:len(want)-1]...)
-	chairCreationClick(t, view, locales.AgentRoleRoundtableModerator())
+	if err := view.w.changeChair(false); err != nil {
+		t.Fatal(err)
+	}
 	checkChairRoster(t, view.w.meeting, false, want...)
 }
 

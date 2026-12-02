@@ -1742,6 +1742,9 @@ func (a *app) copyTranscript(path string) {
 }
 
 func (a *app) resumeSession(s agents.Session) {
+	if !agentCapabilityEnabled && s.Harness != meetingHistorySource {
+		return
+	}
 	if s.Harness == meetingHistorySource {
 		a.resumeMeeting(s)
 		return

@@ -197,7 +197,7 @@ func (a *app) startMeeting(lib roundtable.Library, group roundtable.Group) (*age
 		a.meeting = running
 		return running, nil
 	}
-	m := &agentMeeting{group: group, library: lib, readOnly: !lib.Owns(a.root), chat: &agentChat{}}
+	m := &agentMeeting{group: group, library: lib, readOnly: !agentCapabilityEnabled || !lib.Owns(a.root), chat: &agentChat{}}
 	var members []roundtable.Member
 	if m.readOnly {
 		for _, ref := range group.Members {
@@ -360,19 +360,27 @@ func (a *app) checkMeetingConfig(providers []agentProvider) {
 }
 
 func (a *app) syncMeetingConfig(m *agentMeeting, providers []agentProvider) {
-	if m != nil && !m.readOnly && (!reflect.DeepEqual(m.providers, providers) || !maps.Equal(m.roles, a.settings.AgentRoles) || !reflect.DeepEqual(m.presets, a.settings.AgentRolePresets)) {
+	if m != nil && !m.readOnly && (len(m.speakers) == 0 || !reflect.DeepEqual(m.providers, providers) || !maps.Equal(m.roles, a.settings.AgentRoles) || !reflect.DeepEqual(m.presets, a.settings.AgentRolePresets)) {
 		if !m.library.Owns(a.root) {
 			return
 		}
 		if moderator, ok := a.legacyMeetingModerator(m); ok {
-			if err := a.bindMeetingModerator(m, moderator, false, providers); err != nil {
-				a.fail("%s", err.Error())
-			} else {
+			if err := a.bindMeetingModerator(m, moderator, false, providers); err == nil {
 				return
 			}
 		}
 		m.room.SetMembers(a.meetingMembers(m, providers))
 	}
+}
+
+// setMeetingMembers refreshes one live room after its saved members changed.
+// Settings sync compares snapshots, so a caller that already knows the meeting
+// membership changed uses this direct path instead of waiting for a diff.
+func (a *app) setMeetingMembers(m *agentMeeting) {
+	if m == nil || m.readOnly || m.room == nil {
+		return
+	}
+	m.room.SetMembers(a.meetingMembers(m, a.agentProviders()))
 }
 
 func agentWorkingDirectory(root string, server settings.AgentServer) string {
@@ -393,6 +401,11 @@ func cliAgentAdapter(root string, provider agentProvider) *roundtable.CLIAdapter
 }
 
 func (a *app) adapterFor(p agentProvider, m *agentMeeting, model string) roundtable.Adapter {
+	if !agentCapabilityEnabled {
+		return roundtable.AdapterFunc(func(context.Context, []roundtable.Message) (roundtable.Message, error) {
+			return roundtable.Message{}, errors.New("Agent capabilities are disabled")
+		})
+	}
 	root := a.root
 	if p.config.EffectiveProtocol() == "cli" {
 		return cliAgentAdapter(root, p)
@@ -401,8 +414,9 @@ func (a *app) adapterFor(p agentProvider, m *agentMeeting, model string) roundta
 		if err := p.config.Validate(); err != nil {
 			return roundtable.Message{}, err
 		}
-		call, cancel := context.WithTimeout(ctx, time.Duration(p.config.ReplyTimeoutSeconds())*time.Second)
+		call, cancel := context.WithCancel(ctx)
 		defer cancel()
+		replyTimeout := p.config.ReplyTimeoutSeconds()
 		s := &agentChat{agentTarget: agentTarget{provider: p.id}, generation: 1, busy: true, connected: &p}
 		h := &meetingACPHandler{agentHandler: &agentHandler{app: a, chat: s, root: root, generation: s.generation, meeting: true, meetingLife: call}}
 		if roundtable.TaskID(call) != "" {
@@ -471,8 +485,11 @@ func (a *app) adapterFor(p agentProvider, m *agentMeeting, model string) roundta
 		h.mu.Lock()
 		h.session, h.prelude = session.SessionId, acp.StartupInfo(session)
 		h.mu.Unlock()
-		result, err := client.Prompt(call, string(session.SessionId), []acp.ContentBlock{acp.TextBlock(roundtable.FormatPrompt(messages))})
+		result, err := client.PromptWithIdleTimeout(call, string(session.SessionId), []acp.ContentBlock{acp.TextBlock(roundtable.FormatPrompt(messages))}, time.Duration(replyTimeout)*time.Second)
 		if err != nil {
+			if errors.Is(err, context.DeadlineExceeded) {
+				return roundtable.Message{}, errors.New(locales.AgentReplyIdleTimeout(replyTimeout))
+			}
 			return roundtable.Message{}, err
 		}
 		if result.StopReason != "end_turn" {

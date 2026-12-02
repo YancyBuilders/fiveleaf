@@ -154,7 +154,7 @@ func (a *app) meetingSidebar(c *ui.Context, window *roundtableWindow) {
 				})
 			}
 			ui.Text(c, locales.MeetingListTitle()).FontWeight(600).FontSize(14).TextColor(palette.text).SingleLine().Grow(1).MinWidth(0).Tooltip(scope.project)
-			if a.iconButton(c.Key("new-meeting"), iconPlus, locales.RoundtableNew(), false).Size(27, 27).Shrink(0).Disabled(a.root == "" || remote.Is(a.root)).Clicked() {
+			if agentCapabilityEnabled && a.iconButton(c.Key("new-meeting"), iconPlus, locales.RoundtableNew(), false).Size(27, 27).Shrink(0).Disabled(a.root == "" || remote.Is(a.root)).Clicked() {
 				a.post(func() {
 					if a.meetingListWindow() == window && a.meetingListScope(window) == scope {
 						state.query = ""

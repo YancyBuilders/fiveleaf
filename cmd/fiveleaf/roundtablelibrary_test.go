@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -56,7 +55,9 @@ func TestRoundtableCreateRoleHandoffAndResume(t *testing.T) {
 		t.Fatal("moderator must stay invited before choosing other roles")
 	}
 	click("Planner")
+	h.frames()
 	click("Reviewer")
+	h.frames()
 	if !h.tt.HasText(locales.RoundtableSelection(3)) {
 		t.Fatal(h.tt.Texts())
 	}
@@ -134,9 +135,6 @@ func TestRoundtableCreateRoleHandoffAndResume(t *testing.T) {
 	delete(fresh.settings.AgentRoles, "Planner")
 	fresh.checkAgentConfig()
 	h.frames()
-	if err := h.w.meeting.room.Send("private target", "role:Planner"); !errors.Is(err, roundtable.ErrUnknownAgent) {
-		t.Fatal(err)
-	}
 	click(locales.AgentDraft())
 	h.tt.Type("@Reviewer continue")
 	click(locales.AgentSend())

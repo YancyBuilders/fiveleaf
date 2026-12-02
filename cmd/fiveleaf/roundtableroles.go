@@ -27,7 +27,13 @@ type meetingSpeaker struct {
 func (a *app) meetingInvitations() []meetingSpeaker {
 	providers := a.agentProviders()
 	var choices []meetingSpeaker
+	seen := map[string]bool{}
 	add := func(id, name, provider string) {
+		key := stableRoleForMember(id)
+		if seen[key] {
+			return
+		}
+		seen[key] = true
 		choices = append(choices, a.resolveSpeaker(roundtable.Participant{ID: id, Name: name, Provider: provider}, providers))
 	}
 	for _, name := range a.agentRoleNames() {
@@ -39,14 +45,89 @@ func (a *app) meetingInvitations() []meetingSpeaker {
 		add("role:"+name, name, provider)
 	}
 	for _, preset := range agentRolePresets {
+		if stable := preset.roundtableRoleID(); stable != "" {
+			continue
+		}
 		binding := a.settings.AgentRolePresets[preset.id]
 		provider := agentPresetProvider(providers, binding.Agent, binding.Model)
 		add("preset:"+preset.id, preset.name(), provider.id)
+	}
+	for _, role := range currentRoundtableRoles() {
+		preset, ok := presetForRoundtableRole(role.ID)
+		if ok {
+			binding := a.settings.AgentRolePresets[preset.id]
+			provider := agentPresetProvider(providers, binding.Agent, binding.Model)
+			add("roundtable:"+role.ID, role.Name, provider.id)
+		} else {
+			// Installed templates have no built-in preset, but must still be
+			// selectable so a new template can be bound to an Agent.
+			binding := a.settings.AgentRolePresets[role.ID]
+			provider := agentPresetProvider(providers, binding.Agent, binding.Model)
+			add("roundtable:"+role.ID, role.Name, provider.id)
+		}
 	}
 	for _, provider := range providers {
 		add("agent:"+provider.id, provider.name, provider.id)
 	}
 	return choices
+}
+
+// memberBinding snapshots one member with the same fields a new meeting
+// records. It is shared by plan invites and the inspector so a late member
+// does not open with a different prompt or model than the rest of the table.
+func (a *app) memberBinding(ref roundtable.Participant, providers []agentProvider) roundtable.BindingSnapshot {
+	speaker := a.resolveSpeaker(ref, providers)
+	roleID := stableRoleForMember(ref.ID)
+	if !roundtable.ValidRoleID(roleID) {
+		roleID = ""
+	}
+	version := 0
+	if roleID != "" {
+		if role, ok := roundtable.LookupRoleExact(roleID); ok {
+			version = role.Version
+		}
+	}
+	bindingID := ref.Provider
+	name := ref.Name
+	if name == "" {
+		name = speaker.Name
+	}
+	return roundtable.BindingSnapshot{
+		MemberID: ref.ID, RoleID: roleID, RoleName: name,
+		BindingID: bindingID, AgentID: ref.Provider, Model: speaker.role.Model,
+		Prompt: speaker.role.Prompt, Version: version,
+	}
+}
+
+// currentRoundtableRoles lists one row per template family. Historical
+// versions remain addressable by ID for replay, but the catalog view should
+// not present two active versions of the same template as separate roles.
+func currentRoundtableRoles() []roundtable.Role {
+	roles := roundtable.Roles()
+	return newestRoundtableRoles(roles)
+}
+
+// newestRoundtableRoles keeps one row per template family. The catalog also
+// holds historical versions for exact plan replay, but a new meeting or a
+// settings list must not present both v1 and v2 as selectable roles.
+func newestRoundtableRoles(roles []roundtable.Role) []roundtable.Role {
+	newest := map[string]roundtable.Role{}
+	for _, role := range roles {
+		family := roleTemplateFamilyOf(role.ID)
+		if current, ok := newest[family]; !ok || role.Version > current.Version {
+			newest[family] = role
+		}
+	}
+	return slices.DeleteFunc(roles, func(role roundtable.Role) bool {
+		return newest[roleTemplateFamilyOf(role.ID)].ID != role.ID
+	})
+}
+
+func roleTemplateFamilyOf(id string) string {
+	if index := strings.LastIndex(id, "_v"); index > 0 {
+		return id[:index]
+	}
+	return id
 }
 
 func (a *app) resolveSpeaker(ref roundtable.Participant, providers []agentProvider) meetingSpeaker {
@@ -73,11 +154,36 @@ func (a *app) resolveSpeaker(ref roundtable.Participant, providers []agentProvid
 			speaker.role = binding.Resolve(ref.Provider, preset.prompt())
 			err = binding.Validate()
 		}
+	case "roundtable":
+		preset, ok := presetForRoundtableRole(name)
+		if ok {
+			speaker.icon = preset.icon
+			speaker.role = roleForSeat(a.settings.AgentRolePresets[preset.id], ref.Provider, preset.prompt())
+			err = speaker.role.Validate()
+			break
+		}
+		role, found := roundtable.LookupRole(name)
+		if !found {
+			err = errors.New(locales.AgentRoleUnavailable())
+			break
+		}
+		speaker.role = roleForSeat(a.settings.AgentRolePresets[role.ID], ref.Provider, role.Norms)
+		err = speaker.role.Validate()
 	case "agent":
 		if name != ref.Provider {
 			err = errors.New(locales.AgentRoleUnavailable())
 		}
 	default:
+		err = errors.New(locales.AgentRoleUnavailable())
+	}
+	speaker = a.finishSpeaker(speaker, err)
+	return speaker
+}
+
+// finishSpeaker applies the provider checks shared by live presets and
+// creation-time binding snapshots.
+func (a *app) finishSpeaker(speaker meetingSpeaker, err error) meetingSpeaker {
+	if err == nil && speaker.provider.id == "" {
 		err = errors.New(locales.AgentRoleUnavailable())
 	}
 	if err == nil {
@@ -96,7 +202,54 @@ func (a *app) resolveSpeaker(ref roundtable.Participant, providers []agentProvid
 	if err != nil {
 		speaker.problem = err.Error()
 	}
+	if emptyRoleErr := (settings.AgentRole{}).Validate(); speaker.problem == emptyRoleErr.Error() {
+		speaker.problem = locales.PrefsRoundtableRoleNeedsAgent()
+	}
 	return speaker
+}
+
+// resolveMeetingSpeaker prefers the binding recorded when the meeting was
+// created. The live settings remain the fallback for old meetings that have
+// no snapshot, but changing a seat later must not silently rewrite history.
+func (a *app) resolveMeetingSpeaker(ref roundtable.Participant, binding *roundtable.BindingSnapshot, providers []agentProvider) meetingSpeaker {
+	if binding == nil || binding.AgentID == "" {
+		return a.resolveSpeaker(ref, providers)
+	}
+	snapshot := ref
+	snapshot.Provider = binding.AgentID
+	speaker := meetingSpeaker{Participant: snapshot, provider: findChatProvider(binding.AgentID, providers), icon: iconComment}
+	role := settings.AgentRole{Agent: binding.AgentID, Model: binding.Model, Prompt: binding.Prompt}
+	if role.Prompt == "" {
+		role.Prompt = ref.Name
+	}
+	if kind, name, _ := strings.Cut(ref.ID, ":"); kind == "roundtable" {
+		if current, ok := roundtable.LookupRoleExact(name); ok {
+			if binding.RoleName != "" {
+				speaker.Name = binding.RoleName
+			} else {
+				speaker.Name = current.Name
+			}
+			if binding.Prompt == "" {
+				role.Prompt = current.Norms
+			}
+		}
+	}
+	speaker.role = role
+	if err := role.Validate(); err != nil {
+		speaker.problem = err.Error()
+		return speaker
+	}
+	return a.finishSpeaker(speaker, nil)
+}
+
+// roleForSeat follows the Agent actually selected for the meeting. An empty
+// override stays empty until the chair is assigned, which surfaces the normal
+// "needs an Agent" state instead of an internal empty-Agent validation error.
+func roleForSeat(binding settings.AgentRoleOverride, provider, prompt string) settings.AgentRole {
+	if binding.Agent == "" && binding.Prompt == nil && binding.Model == "" {
+		return settings.AgentRole{Agent: provider, Prompt: prompt}
+	}
+	return binding.Resolve(provider, prompt)
 }
 
 type speakerAdapter struct {
@@ -128,7 +281,11 @@ func (a *app) meetingMembers(meeting *agentMeeting, providers []agentProvider) [
 	group := strings.Join(roster, ", ")
 	var members []roundtable.Member
 	for index, ref := range meeting.group.Members {
-		speaker := a.resolveSpeaker(ref, meeting.providers)
+		var snapshot *roundtable.BindingSnapshot
+		if binding, ok := meeting.group.BindingFor(ref.ID); ok {
+			snapshot = &binding
+		}
+		speaker := a.resolveMeetingSpeaker(ref, snapshot, meeting.providers)
 		if speaker.problem == "" {
 			if index < len(old) && old[index].adapter != nil && old[index].Participant == ref && old[index].role == speaker.role && reflect.DeepEqual(old[index].provider, speaker.provider) {
 				speaker.adapter = old[index].adapter
@@ -138,7 +295,22 @@ func (a *app) meetingMembers(meeting *agentMeeting, providers []agentProvider) [
 			}
 		}
 		meeting.speakers = append(meeting.speakers, speaker)
-		members = append(members, roundtable.Member{ID: ref.ID, Name: ref.Name, Capabilities: slices.Clone(speaker.provider.config.Capabilities), Enabled: speaker.problem == "", Adapter: speaker.adapter})
+		bindingID := ""
+		roleID := ""
+		if snapshot != nil {
+			bindingID, roleID = snapshot.BindingID, snapshot.RoleID
+		}
+		if bindingID == "" {
+			bindingID = ref.Provider
+		}
+		if roleID == "" {
+			roleID = stableRoleForMember(ref.ID)
+			if !roundtable.ValidRoleID(roleID) {
+				roleID = ""
+			}
+		}
+		members = append(members, roundtable.Member{ID: ref.ID, Name: ref.Name, RoleID: roleID, BindingID: bindingID,
+			Capabilities: slices.Clone(speaker.provider.config.Capabilities), Enabled: speaker.problem == "", Adapter: speaker.adapter})
 	}
 	return members
 }

@@ -56,6 +56,9 @@ func (a *app) sessionsActions(c *ui.Context) {
 		})
 	}
 	ui.Row(c.Key("session-actions")).FillWidth().Gap(metrics.gap).Wrap().Children(func() {
+		if !agentCapabilityEnabled {
+			return
+		}
 		tint := pal.accent.Alpha(0.14)
 		newLabel, meetingLabel := locales.AgentNewSession(), locales.SessionsRoundtable()
 		newWidth, meetingWidth := labelWidth(newLabel), labelWidth(meetingLabel)

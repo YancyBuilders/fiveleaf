@@ -3,6 +3,7 @@ package roundtable
 import (
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -48,7 +49,7 @@ func TestGraphProjectsSingleTaskAndOwnsTools(t *testing.T) {
 	}}}
 	graph := BuildGraph(snapshot)
 	expected := GraphNode{ID: "answer", AgentID: "role:design", Name: "Designer", TurnID: "question",
-		Stage: Direct, Status: Completed, Hop: 2, Start: start, End: end, Tools: []ToolRecord{tool}, MemoryNotes: 3, MemoryTurns: 4, Text: "The estimate is fixed."}
+		Kind: GraphHandoff, Stage: Direct, Status: Completed, Hop: 2, Start: start, End: end, Tools: []ToolRecord{tool}, MemoryNotes: 3, MemoryTurns: 4, Text: "The estimate is fixed."}
 	if len(graph.Nodes) != 1 || !reflect.DeepEqual(expected, graph.Nodes[0]) || !slices.Equal(graph.Order, []string{"answer"}) || len(graph.Edges) != 0 || graph.MemoryWrites() != 1 {
 		t.Fatal(graph)
 	}
@@ -95,6 +96,19 @@ func TestGraphOrdersHandoffsByTimeAndMemberID(t *testing.T) {
 	}
 }
 
+func TestGraphKeepsThePlanInstance(t *testing.T) {
+	start := time.Now()
+	snapshot := Snapshot{Messages: []Message{{
+		ID: "answer", AgentID: "role:review", Role: "assistant", Time: start, Text: "finding",
+		Task: &Task{TurnID: "turn", Stage: Work, Status: Completed, RoleID: "role:review",
+			Instance: "role_review_contrarian_v1@r1#s2", Finished: start},
+	}}}
+	graph := BuildTaskGraph(snapshot)
+	if len(graph.Nodes) != 1 || graph.Nodes[0].Instance != "role_review_contrarian_v1@r1#s2" {
+		t.Fatalf("graph lost the plan instance: %+v", graph.Nodes)
+	}
+}
+
 func TestGraphDoesNotCountUserRequestsAsHandoffs(t *testing.T) {
 	start := time.Unix(1000, 0)
 	const moderatorTurn, reviewerTurn, reviewer = "first-question", "second-question", "preset:review"
@@ -131,5 +145,39 @@ func TestGraphFiltersTasksAndKeepsUnfinishedEnd(t *testing.T) {
 	}
 	if elapsed, complete := graph.Elapsed(); complete || elapsed != 0 {
 		t.Fatal(elapsed, complete)
+	}
+}
+
+func TestTaskGraphAddsTagMatchBeforeItsStep(t *testing.T) {
+	start := time.Unix(1000, 0)
+	plan := Plan{ID: "plan", Title: "Tagged", Steps: []PlanStep{
+		{ID: "draft", Title: "Draft", Owner: "role_product_draft_neutral_v1",
+			Match: &RoleMatch{Phase: PhaseDraft, Capabilities: []string{CapDiverge}, Mode: ModeSerial,
+				Candidates: []string{"role_product_draft_neutral_v1", "role_research_analyze_neutral_v1"},
+				Owner:      "role_product_draft_neutral_v1"}},
+		{ID: "close", Title: "Close", Owner: "role_writer_close_neutral_v1"},
+	}}
+	snapshot := Snapshot{Plan: &plan, Messages: []Message{
+		{ID: "draft-task", Role: "task", AgentID: "role_product_draft_neutral_v1", Time: start.Add(time.Second),
+			Task: &Task{PlanStep: "draft", PlaybookPhase: PhaseDraft, Status: Completed, Finished: start.Add(2 * time.Second)}},
+		{ID: "close-task", Role: "assistant", AgentID: "role_writer_close_neutral_v1", Time: start.Add(3 * time.Second),
+			Task: &Task{PlanStep: "close", PlaybookPhase: PhaseClose, Status: Completed, Finished: start.Add(4 * time.Second)}},
+	}}
+	graph := BuildTaskGraph(snapshot)
+	matchAt := slices.Index(graph.Order, "match:draft")
+	stepAt := slices.Index(graph.Order, "draft-task")
+	if matchAt < 0 || stepAt <= matchAt {
+		t.Fatalf("match node was not placed before its step: %v", graph.Order)
+	}
+	node := graph.Nodes[matchAt]
+	if node.Kind != GraphMatch || node.RoleID != "role_product_draft_neutral_v1" ||
+		!strings.Contains(node.Input, "phase=draft") || !strings.Contains(node.Text, "→") {
+		t.Fatalf("match node = %+v", node)
+	}
+	if slices.ContainsFunc(graph.Nodes, func(node GraphNode) bool { return node.ID == "match:close" }) {
+		t.Fatal("a directly named owner produced a match node")
+	}
+	if graph := BuildGraph(snapshot); slices.ContainsFunc(graph.Nodes, func(node GraphNode) bool { return node.Kind == GraphMatch }) {
+		t.Fatal("the overview graph included internal match nodes")
 	}
 }

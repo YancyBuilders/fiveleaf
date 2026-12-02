@@ -43,7 +43,7 @@ func graphRenderTester(t *testing.T, snapshot *roundtable.Snapshot, width int) (
 		graph := roundtable.BuildGraph(*snapshot)
 		paneWidth, _ := c.Size()
 		ui.Column(c).Fill().Children(func() { window.graphView(c, graph, paneWidth) })
-		window.meetingDrawer(c, *snapshot, graph)
+		window.meetingDrawer(c, *snapshot, graph, false)
 	}, width, 800)
 	for range 5 {
 		step(tester)

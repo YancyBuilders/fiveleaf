@@ -14,6 +14,7 @@ func TestTopicDiscussionAssignsHandsOffAndConcludes(t *testing.T) {
 	moderator, decisions := heldAdapter()
 	room := New([]Member{{ID: "preset:plan", Name: "Planner", Enabled: true, Adapter: planner}, {ID: "preset:requirements", Name: "Analyst", Enabled: true, Adapter: analysis}, {ID: ModeratorID, Enabled: true, Adapter: moderator}}, Options{ContextMessages: 1})
 	defer room.Close()
+	room.SetRoundLimit(8)
 	if err := room.SetSystemPrompt("obsolete roundtable instructions"); err != nil {
 		t.Fatal(err)
 	}

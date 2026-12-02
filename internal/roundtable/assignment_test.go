@@ -47,6 +47,77 @@ func TestModeratorChoosesWhoWorksAndCanAssignTheSameMemberAgain(t *testing.T) {
 	}
 }
 
+func TestDiscussionInstanceRoundStartsAtOne(t *testing.T) {
+	moderator, decisions := heldAdapter()
+	worker, calls := heldAdapter()
+	room := New([]Member{{ID: ModeratorID, Enabled: true, Adapter: moderator}, {ID: "worker", Name: "Worker", Enabled: true, Adapter: worker}}, Options{})
+	defer room.Close()
+	if err := room.Discuss("Review", "Check the first round", ""); err != nil {
+		t.Fatal(err)
+	}
+	nextCall(t, decisions).answer <- Message{Text: "@worker Inspect the fixture"}
+	nextCall(t, calls).answer <- Message{Text: "The fixture says alpha."}
+	nextCall(t, decisions).answer <- Message{Text: "Alpha is confirmed."}
+	snapshot := awaitRoom(t, room, func(s Snapshot) bool { return !s.Busy })
+	if len(snapshot.Messages) < 4 || snapshot.Messages[2].Task == nil {
+		t.Fatal(snapshot)
+	}
+	task := snapshot.Messages[2].Task
+	if task.Round != 1 || task.RoleID != "" || task.Seat != 0 {
+		t.Fatalf("first discussion round = %d, role %q, seat %d", task.Round, task.RoleID, task.Seat)
+	}
+}
+
+func TestModeratorWithEvidenceGoalMustAskAMember(t *testing.T) {
+	moderator, decisions := heldAdapter()
+	worker, calls := heldAdapter()
+	room := New([]Member{{ID: ModeratorID, Enabled: true, Adapter: moderator}, {ID: "worker", Name: "Worker", Enabled: true, Adapter: worker}}, Options{})
+	defer room.Close()
+	if err := room.Discuss("Review", "Read docs/a.md and give the line number", ""); err != nil {
+		t.Fatal(err)
+	}
+	nextCall(t, decisions).answer <- Message{Text: "The file says alpha."}
+	snapshot := awaitRoom(t, room, func(s Snapshot) bool { return !s.Busy })
+	last := snapshot.Messages[len(snapshot.Messages)-1]
+	if last.Task == nil || last.Task.Status != Failed || !strings.Contains(snapshot.Error, ErrNoMemberEvidence.Error()) {
+		t.Fatalf("moderator concluded without member evidence: %+v", snapshot)
+	}
+	if len(calls) != 0 {
+		t.Fatal("worker was called without an assignment")
+	}
+}
+
+func TestEvidenceGoalIsNarrow(t *testing.T) {
+	for _, goal := range []string{"Read docs/a.md and give the line number", "检查仓库代码并给出文件证据", "Check repo evidence"} {
+		if !wantsMemberEvidence(goal) {
+			t.Fatalf("%q did not require member evidence", goal)
+		}
+	}
+	for _, goal := range []string{"Plan the launch", "Summarize the meeting", "你觉得怎么改名"} {
+		if wantsMemberEvidence(goal) {
+			t.Fatalf("%q unexpectedly required member evidence", goal)
+		}
+	}
+}
+
+func TestModeratorWithEvidenceGoalConcludesAfterMemberFinding(t *testing.T) {
+	moderator, decisions := heldAdapter()
+	worker, calls := heldAdapter()
+	room := New([]Member{{ID: ModeratorID, Enabled: true, Adapter: moderator}, {ID: "worker", Name: "Worker", Enabled: true, Adapter: worker}}, Options{})
+	defer room.Close()
+	if err := room.Discuss("Review", "Read docs/a.md and give the line number", ""); err != nil {
+		t.Fatal(err)
+	}
+	nextCall(t, decisions).answer <- Message{Text: "@worker Read docs/a.md and report the line number"}
+	nextCall(t, calls).answer <- Message{Text: "The line number is 12."}
+	nextCall(t, decisions).answer <- Message{Text: "Alpha is on line 12."}
+	snapshot := awaitRoom(t, room, func(s Snapshot) bool { return !s.Busy })
+	last := snapshot.Messages[len(snapshot.Messages)-1]
+	if last.Task == nil || last.Task.Stage != Conclusion || last.Task.Status != Completed || !strings.Contains(last.Text, "line 12") {
+		t.Fatalf("evidence-backed conclusion was not accepted: %+v", snapshot)
+	}
+}
+
 func TestModeratorUnavailablePreservesDirectWork(t *testing.T) {
 	worker, calls := heldAdapter()
 	room := New([]Member{{ID: "one", Name: ModeratorID, Enabled: true, Adapter: worker}, {ID: ModeratorID, Enabled: false, Adapter: answer("disabled")}}, Options{})
@@ -205,7 +276,7 @@ func TestModeratorPendingDecisionCannotDispatchAfterRosterChange(t *testing.T) {
 }
 
 func TestModeratorStopsOnToolOnlyOrFailedWork(t *testing.T) {
-	for _, scenario := range []string{"moderator tool only", "worker tool only", "worker handoff without finding", "worker failure"} {
+	for _, scenario := range []string{"moderator tool only", "moderator tool dump", "worker tool only", "worker tool dump", "worker handoff without finding", "worker failure"} {
 		t.Run(scenario, func(t *testing.T) {
 			var moderatorCalls atomic.Int32
 			moderator := AdapterFunc(func(context.Context, []Message) (Message, error) {
@@ -213,12 +284,17 @@ func TestModeratorStopsOnToolOnlyOrFailedWork(t *testing.T) {
 				if scenario == "moderator tool only" {
 					return Message{ToolOnly: true, Text: "\n"}, nil
 				}
+				if scenario == "moderator tool dump" {
+					return Message{Text: `<tool_calls:1><tool_call:1>read_paths<arg_key:1>paths</arg_key:1>["docs/a.md"]</tool_call:1></tool_calls:1>`}, nil
+				}
 				return Message{Text: "@worker Inspect the data"}, nil
 			})
 			worker := AdapterFunc(func(context.Context, []Message) (Message, error) {
 				switch scenario {
 				case "worker tool only":
 					return Message{ToolOnly: true}, nil
+				case "worker tool dump":
+					return Message{Text: `<tool_calls:1><tool_call:1>read_paths<arg_key:1>paths</arg_key:1>["docs/a.md"]</tool_call:1></tool_calls:1>`}, nil
 				case "worker failure":
 					return Message{}, errors.New("read failed")
 				default:
@@ -232,8 +308,12 @@ func TestModeratorStopsOnToolOnlyOrFailedWork(t *testing.T) {
 			}
 			snapshot := awaitRoom(t, room, func(s Snapshot) bool { return !s.Busy })
 			last := snapshot.Messages[len(snapshot.Messages)-1]
-			if moderatorCalls.Load() != 1 || last.Task.Status != Failed || last.Task.Stage == Conclusion || snapshot.Error == "" || !last.InOverview() || last.Task.NoAnswer != strings.HasSuffix(scenario, "tool only") {
+			wantNoAnswer := strings.Contains(scenario, "tool only")
+			if moderatorCalls.Load() != 1 || last.Task.Status != Failed || last.Task.Stage == Conclusion || snapshot.Error == "" || !last.InOverview() || last.Task.NoAnswer != wantNoAnswer {
 				t.Fatal(snapshot)
+			}
+			if strings.Contains(scenario, "tool dump") && strings.Contains(last.Text, "tool_calls:") {
+				t.Fatalf("tool dump became visible: %q", last.Text)
 			}
 		})
 	}

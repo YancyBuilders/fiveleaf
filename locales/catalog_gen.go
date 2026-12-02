@@ -19392,6 +19392,16 @@ func (msgs Messages) AgentReconnect() string {
 	return Catalog.Format(msgs.locale, "agentReconnect", nil)
 }
 
+// AgentReconnecting says "Reconnecting…"
+// in the language the app shows.
+func AgentReconnecting() string { return In(i18n.Locale()).AgentReconnecting() }
+
+// AgentReconnecting says "Reconnecting…"
+// in the language of msgs.
+func (msgs Messages) AgentReconnecting() string {
+	return Catalog.Format(msgs.locale, "agentReconnecting", nil)
+}
+
 // AgentContinueNewThread says "Continue in a new thread"
 // in the language the app shows.
 func AgentContinueNewThread() string { return In(i18n.Locale()).AgentContinueNewThread() }
@@ -19410,6 +19420,16 @@ func AgentConnecting() string { return In(i18n.Locale()).AgentConnecting() }
 // in the language of msgs.
 func (msgs Messages) AgentConnecting() string {
 	return Catalog.Format(msgs.locale, "agentConnecting", nil)
+}
+
+// AgentConnectionFailed says "Agent connection failed"
+// in the language the app shows.
+func AgentConnectionFailed() string { return In(i18n.Locale()).AgentConnectionFailed() }
+
+// AgentConnectionFailed says "Agent connection failed"
+// in the language of msgs.
+func (msgs Messages) AgentConnectionFailed() string {
+	return Catalog.Format(msgs.locale, "agentConnectionFailed", nil)
 }
 
 // AgentWorking says "Working…"
@@ -20092,24 +20112,24 @@ func (msgs Messages) AgentViewChat() string {
 	return Catalog.Format(msgs.locale, "agentViewChat", nil)
 }
 
-// AgentThought says "Reasoning details"
+// AgentThought says "Thinking time"
 // in the language the app shows.
 func AgentThought() string { return In(i18n.Locale()).AgentThought() }
 
-// AgentThought says "Reasoning details"
+// AgentThought says "Thinking time"
 // in the language of msgs.
 func (msgs Messages) AgentThought() string {
 	return Catalog.Format(msgs.locale, "agentThought", nil)
 }
 
-// AgentReviewReasoning says "View reasoning"
+// AgentThinkingLive says "Thinking…"
 // in the language the app shows.
-func AgentReviewReasoning() string { return In(i18n.Locale()).AgentReviewReasoning() }
+func AgentThinkingLive() string { return In(i18n.Locale()).AgentThinkingLive() }
 
-// AgentReviewReasoning says "View reasoning"
+// AgentThinkingLive says "Thinking…"
 // in the language of msgs.
-func (msgs Messages) AgentReviewReasoning() string {
-	return Catalog.Format(msgs.locale, "agentReviewReasoning", nil)
+func (msgs Messages) AgentThinkingLive() string {
+	return Catalog.Format(msgs.locale, "agentThinkingLive", nil)
 }
 
 // AgentReplyProgress says "Progress update"
@@ -20140,6 +20160,36 @@ func AgentToolCalls() string { return In(i18n.Locale()).AgentToolCalls() }
 // in the language of msgs.
 func (msgs Messages) AgentToolCalls() string {
 	return Catalog.Format(msgs.locale, "agentToolCalls", nil)
+}
+
+// AgentToolExpand says "Expand"
+// in the language the app shows.
+func AgentToolExpand() string { return In(i18n.Locale()).AgentToolExpand() }
+
+// AgentToolExpand says "Expand"
+// in the language of msgs.
+func (msgs Messages) AgentToolExpand() string {
+	return Catalog.Format(msgs.locale, "agentToolExpand", nil)
+}
+
+// AgentToolCollapse says "Collapse"
+// in the language the app shows.
+func AgentToolCollapse() string { return In(i18n.Locale()).AgentToolCollapse() }
+
+// AgentToolCollapse says "Collapse"
+// in the language of msgs.
+func (msgs Messages) AgentToolCollapse() string {
+	return Catalog.Format(msgs.locale, "agentToolCollapse", nil)
+}
+
+// AgentSubagentWaiting says "Waiting for this agent's first update…"
+// in the language the app shows.
+func AgentSubagentWaiting() string { return In(i18n.Locale()).AgentSubagentWaiting() }
+
+// AgentSubagentWaiting says "Waiting for this agent's first update…"
+// in the language of msgs.
+func (msgs Messages) AgentSubagentWaiting() string {
+	return Catalog.Format(msgs.locale, "agentSubagentWaiting", nil)
 }
 
 // AgentToolCallsCount says "{n, plural, one {# call} other {# calls}}"
@@ -20792,6 +20842,54 @@ func (msgs Messages) PrefDescAgentRolePresets() string {
 	return Catalog.Format(msgs.locale, "prefDescAgentRolePresets", nil)
 }
 
+// PrefTitleRoundtableAnnouncement says "Default roundtable announcement"
+// in the language the app shows.
+func PrefTitleRoundtableAnnouncement() string {
+	return In(i18n.Locale()).PrefTitleRoundtableAnnouncement()
+}
+
+// PrefTitleRoundtableAnnouncement says "Default roundtable announcement"
+// in the language of msgs.
+func (msgs Messages) PrefTitleRoundtableAnnouncement() string {
+	return Catalog.Format(msgs.locale, "prefTitleRoundtableAnnouncement", nil)
+}
+
+// PrefDescRoundtableAnnouncement says "The group rule a new roundtable starts with."
+// in the language the app shows.
+func PrefDescRoundtableAnnouncement() string {
+	return In(i18n.Locale()).PrefDescRoundtableAnnouncement()
+}
+
+// PrefDescRoundtableAnnouncement says "The group rule a new roundtable starts with."
+// in the language of msgs.
+func (msgs Messages) PrefDescRoundtableAnnouncement() string {
+	return Catalog.Format(msgs.locale, "prefDescRoundtableAnnouncement", nil)
+}
+
+// PrefTitleRoundtableAutoRoundLimit says "Default automatic rounds"
+// in the language the app shows.
+func PrefTitleRoundtableAutoRoundLimit() string {
+	return In(i18n.Locale()).PrefTitleRoundtableAutoRoundLimit()
+}
+
+// PrefTitleRoundtableAutoRoundLimit says "Default automatic rounds"
+// in the language of msgs.
+func (msgs Messages) PrefTitleRoundtableAutoRoundLimit() string {
+	return Catalog.Format(msgs.locale, "prefTitleRoundtableAutoRoundLimit", nil)
+}
+
+// PrefDescRoundtableAutoRoundLimit says "The automatic round limit a new roundtable starts with. 0 uses the app default."
+// in the language the app shows.
+func PrefDescRoundtableAutoRoundLimit() string {
+	return In(i18n.Locale()).PrefDescRoundtableAutoRoundLimit()
+}
+
+// PrefDescRoundtableAutoRoundLimit says "The automatic round limit a new roundtable starts with. 0 uses the app default."
+// in the language of msgs.
+func (msgs Messages) PrefDescRoundtableAutoRoundLimit() string {
+	return Catalog.Format(msgs.locale, "prefDescRoundtableAutoRoundLimit", nil)
+}
+
 // AgentNewSessionNotice says "A new agent connection starts here. The configured recent-message context will be sent with your next message."
 // in the language the app shows.
 func AgentNewSessionNotice() string { return In(i18n.Locale()).AgentNewSessionNotice() }
@@ -21276,6 +21374,18 @@ func (msgs Messages) RoundtableTemplateDesignReviewBrief() string {
 	return Catalog.Format(msgs.locale, "roundtableTemplateDesignReviewBrief", nil)
 }
 
+// RoundtableTemplateDesignReviewAnnouncement says "Chair: moderator; proposal: product; evidence: research; risk: gate; close: writer. Agree on trade-offs before implem…"
+// in the language the app shows.
+func RoundtableTemplateDesignReviewAnnouncement() string {
+	return In(i18n.Locale()).RoundtableTemplateDesignReviewAnnouncement()
+}
+
+// RoundtableTemplateDesignReviewAnnouncement says "Chair: moderator; proposal: product; evidence: research; risk: gate; close: writer. Agree on trade-offs before implem…"
+// in the language of msgs.
+func (msgs Messages) RoundtableTemplateDesignReviewAnnouncement() string {
+	return Catalog.Format(msgs.locale, "roundtableTemplateDesignReviewAnnouncement", nil)
+}
+
 // RoundtableTemplateDiagnosis says "Incident diagnosis"
 // in the language the app shows.
 func RoundtableTemplateDiagnosis() string { return In(i18n.Locale()).RoundtableTemplateDiagnosis() }
@@ -21296,6 +21406,18 @@ func RoundtableTemplateDiagnosisBrief() string {
 // in the language of msgs.
 func (msgs Messages) RoundtableTemplateDiagnosisBrief() string {
 	return Catalog.Format(msgs.locale, "roundtableTemplateDiagnosisBrief", nil)
+}
+
+// RoundtableTemplateDiagnosisAnnouncement says "Chair: moderator; evidence: research; root cause: review; verify: QA; close: writer. Reproduce first, change code after."
+// in the language the app shows.
+func RoundtableTemplateDiagnosisAnnouncement() string {
+	return In(i18n.Locale()).RoundtableTemplateDiagnosisAnnouncement()
+}
+
+// RoundtableTemplateDiagnosisAnnouncement says "Chair: moderator; evidence: research; root cause: review; verify: QA; close: writer. Reproduce first, change code after."
+// in the language of msgs.
+func (msgs Messages) RoundtableTemplateDiagnosisAnnouncement() string {
+	return Catalog.Format(msgs.locale, "roundtableTemplateDiagnosisAnnouncement", nil)
 }
 
 // RoundtableTemplateVerification says "Implementation verification"
@@ -21320,6 +21442,18 @@ func RoundtableTemplateVerificationBrief() string {
 // in the language of msgs.
 func (msgs Messages) RoundtableTemplateVerificationBrief() string {
 	return Catalog.Format(msgs.locale, "roundtableTemplateVerificationBrief", nil)
+}
+
+// RoundtableTemplateVerificationAnnouncement says "Verify: QA; review: engineering; close: writer. Implementers do not verify their own change; failures return to the i…"
+// in the language the app shows.
+func RoundtableTemplateVerificationAnnouncement() string {
+	return In(i18n.Locale()).RoundtableTemplateVerificationAnnouncement()
+}
+
+// RoundtableTemplateVerificationAnnouncement says "Verify: QA; review: engineering; close: writer. Implementers do not verify their own change; failures return to the i…"
+// in the language of msgs.
+func (msgs Messages) RoundtableTemplateVerificationAnnouncement() string {
+	return Catalog.Format(msgs.locale, "roundtableTemplateVerificationAnnouncement", nil)
 }
 
 // RoundtableCreate says "Create roundtable"
@@ -21484,6 +21618,56 @@ func (msgs Messages) RoundtableBrief() string {
 	return Catalog.Format(msgs.locale, "roundtableBrief", nil)
 }
 
+// RoundtableAnnouncement says "Group announcement"
+// in the language the app shows.
+func RoundtableAnnouncement() string { return In(i18n.Locale()).RoundtableAnnouncement() }
+
+// RoundtableAnnouncement says "Group announcement"
+// in the language of msgs.
+func (msgs Messages) RoundtableAnnouncement() string {
+	return Catalog.Format(msgs.locale, "roundtableAnnouncement", nil)
+}
+
+// RoundtableAnnouncementHint says "Who coordinates, who implements, who verifies, and who fixes a failed check (optional)"
+// in the language the app shows.
+func RoundtableAnnouncementHint() string { return In(i18n.Locale()).RoundtableAnnouncementHint() }
+
+// RoundtableAnnouncementHint says "Who coordinates, who implements, who verifies, and who fixes a failed check (optional)"
+// in the language of msgs.
+func (msgs Messages) RoundtableAnnouncementHint() string {
+	return Catalog.Format(msgs.locale, "roundtableAnnouncementHint", nil)
+}
+
+// RoundtableAutoRoundLimit says "Automatic rounds"
+// in the language the app shows.
+func RoundtableAutoRoundLimit() string { return In(i18n.Locale()).RoundtableAutoRoundLimit() }
+
+// RoundtableAutoRoundLimit says "Automatic rounds"
+// in the language of msgs.
+func (msgs Messages) RoundtableAutoRoundLimit() string {
+	return Catalog.Format(msgs.locale, "roundtableAutoRoundLimit", nil)
+}
+
+// RoundtableGroupSettings says "Group settings"
+// in the language the app shows.
+func RoundtableGroupSettings() string { return In(i18n.Locale()).RoundtableGroupSettings() }
+
+// RoundtableGroupSettings says "Group settings"
+// in the language of msgs.
+func (msgs Messages) RoundtableGroupSettings() string {
+	return Catalog.Format(msgs.locale, "roundtableGroupSettings", nil)
+}
+
+// RoundtableGroupSettingsBusy says "Finish or stop the current turn to change group settings."
+// in the language the app shows.
+func RoundtableGroupSettingsBusy() string { return In(i18n.Locale()).RoundtableGroupSettingsBusy() }
+
+// RoundtableGroupSettingsBusy says "Finish or stop the current turn to change group settings."
+// in the language of msgs.
+func (msgs Messages) RoundtableGroupSettingsBusy() string {
+	return Catalog.Format(msgs.locale, "roundtableGroupSettingsBusy", nil)
+}
+
 // RoundtableOverview says "Meeting overview"
 // in the language the app shows.
 func RoundtableOverview() string { return In(i18n.Locale()).RoundtableOverview() }
@@ -21492,6 +21676,16 @@ func RoundtableOverview() string { return In(i18n.Locale()).RoundtableOverview()
 // in the language of msgs.
 func (msgs Messages) RoundtableOverview() string {
 	return Catalog.Format(msgs.locale, "roundtableOverview", nil)
+}
+
+// RoundtableMeetingActions says "Meeting actions"
+// in the language the app shows.
+func RoundtableMeetingActions() string { return In(i18n.Locale()).RoundtableMeetingActions() }
+
+// RoundtableMeetingActions says "Meeting actions"
+// in the language of msgs.
+func (msgs Messages) RoundtableMeetingActions() string {
+	return Catalog.Format(msgs.locale, "roundtableMeetingActions", nil)
 }
 
 // RoundtableMemberTasks says "Tasks for {name}"
@@ -22120,11 +22314,11 @@ func (msgs Messages) AgentRoleExplorer() string {
 	return Catalog.Format(msgs.locale, "agentRoleExplorer", nil)
 }
 
-// AgentRoleExplorerPrompt says "Trace one real call from input to outcome.\nWork read-only. Follow a relevant input through its entry point and decisi…"
+// AgentRoleExplorerPrompt says "You run one read-only code exploration so the moderator can decide the next step.\n\n## Goal\nAnswer a specific question…"
 // in the language the app shows.
 func AgentRoleExplorerPrompt() string { return In(i18n.Locale()).AgentRoleExplorerPrompt() }
 
-// AgentRoleExplorerPrompt says "Trace one real call from input to outcome.\nWork read-only. Follow a relevant input through its entry point and decisi…"
+// AgentRoleExplorerPrompt says "You run one read-only code exploration so the moderator can decide the next step.\n\n## Goal\nAnswer a specific question…"
 // in the language of msgs.
 func (msgs Messages) AgentRoleExplorerPrompt() string {
 	return Catalog.Format(msgs.locale, "agentRoleExplorerPrompt", nil)
@@ -22140,11 +22334,11 @@ func (msgs Messages) AgentRolePlanner() string {
 	return Catalog.Format(msgs.locale, "agentRolePlanner", nil)
 }
 
-// AgentRolePlannerPrompt says "Plan changes that can be accepted one step at a time.\nInspect existing interfaces, callers and reusable code read-onl…"
+// AgentRolePlannerPrompt says "You turn a requirement into changes that can be accepted one step at a time. You do not write production code.\n\n## Go…"
 // in the language the app shows.
 func AgentRolePlannerPrompt() string { return In(i18n.Locale()).AgentRolePlannerPrompt() }
 
-// AgentRolePlannerPrompt says "Plan changes that can be accepted one step at a time.\nInspect existing interfaces, callers and reusable code read-onl…"
+// AgentRolePlannerPrompt says "You turn a requirement into changes that can be accepted one step at a time. You do not write production code.\n\n## Go…"
 // in the language of msgs.
 func (msgs Messages) AgentRolePlannerPrompt() string {
 	return Catalog.Format(msgs.locale, "agentRolePlannerPrompt", nil)
@@ -22160,11 +22354,11 @@ func (msgs Messages) AgentRoleImplementer() string {
 	return Catalog.Format(msgs.locale, "agentRoleImplementer", nil)
 }
 
-// AgentRoleImplementerPrompt says "Implement the change through its real entry point.\nUse the request or agreed plan to locate the implementation and ne…"
+// AgentRoleImplementerPrompt says "You land the agreed requirement or plan in real code and give verification that can be reproduced.\n\n## Goal\nMake the …"
 // in the language the app shows.
 func AgentRoleImplementerPrompt() string { return In(i18n.Locale()).AgentRoleImplementerPrompt() }
 
-// AgentRoleImplementerPrompt says "Implement the change through its real entry point.\nUse the request or agreed plan to locate the implementation and ne…"
+// AgentRoleImplementerPrompt says "You land the agreed requirement or plan in real code and give verification that can be reproduced.\n\n## Goal\nMake the …"
 // in the language of msgs.
 func (msgs Messages) AgentRoleImplementerPrompt() string {
 	return Catalog.Format(msgs.locale, "agentRoleImplementerPrompt", nil)
@@ -22180,11 +22374,11 @@ func (msgs Messages) AgentRoleTester() string {
 	return Catalog.Format(msgs.locale, "agentRoleTester", nil)
 }
 
-// AgentRoleTesterPrompt says "Turn the smallest reproducing case into an assertion.\nTest externally observable behavior. For a defect, establish ho…"
+// AgentRoleTesterPrompt says "You pin behavior down with executable tests whose failures and passes both mean something.\n\n## Goal\nCatch the real de…"
 // in the language the app shows.
 func AgentRoleTesterPrompt() string { return In(i18n.Locale()).AgentRoleTesterPrompt() }
 
-// AgentRoleTesterPrompt says "Turn the smallest reproducing case into an assertion.\nTest externally observable behavior. For a defect, establish ho…"
+// AgentRoleTesterPrompt says "You pin behavior down with executable tests whose failures and passes both mean something.\n\n## Goal\nCatch the real de…"
 // in the language of msgs.
 func (msgs Messages) AgentRoleTesterPrompt() string {
 	return Catalog.Format(msgs.locale, "agentRoleTesterPrompt", nil)
@@ -22200,11 +22394,11 @@ func (msgs Messages) AgentRoleReviewer() string {
 	return Catalog.Format(msgs.locale, "agentRoleReviewer", nil)
 }
 
-// AgentRoleReviewerPrompt says "Rank verifiable defects by their impact.\nReview the changes and affected callers read-only, prioritizing incorrect re…"
+// AgentRoleReviewerPrompt says "You run one adversarial, read-only review whose job is to stop real defects from reaching users.\n\n## Goal\nRank findin…"
 // in the language the app shows.
 func AgentRoleReviewerPrompt() string { return In(i18n.Locale()).AgentRoleReviewerPrompt() }
 
-// AgentRoleReviewerPrompt says "Rank verifiable defects by their impact.\nReview the changes and affected callers read-only, prioritizing incorrect re…"
+// AgentRoleReviewerPrompt says "You run one adversarial, read-only review whose job is to stop real defects from reaching users.\n\n## Goal\nRank findin…"
 // in the language of msgs.
 func (msgs Messages) AgentRoleReviewerPrompt() string {
 	return Catalog.Format(msgs.locale, "agentRoleReviewerPrompt", nil)
@@ -22220,11 +22414,11 @@ func (msgs Messages) AgentRoleDiagnostician() string {
 	return Catalog.Format(msgs.locale, "agentRoleDiagnostician", nil)
 }
 
-// AgentRoleDiagnosticianPrompt says "Find the first divergence and narrow down its cause.\nKeep the environment intact. Compare inputs, logs, stack traces …"
+// AgentRoleDiagnosticianPrompt says "You locate the first point where behavior diverges and turn possible causes into a verified root cause.\n\n## Goal\nBuil…"
 // in the language the app shows.
 func AgentRoleDiagnosticianPrompt() string { return In(i18n.Locale()).AgentRoleDiagnosticianPrompt() }
 
-// AgentRoleDiagnosticianPrompt says "Find the first divergence and narrow down its cause.\nKeep the environment intact. Compare inputs, logs, stack traces …"
+// AgentRoleDiagnosticianPrompt says "You locate the first point where behavior diverges and turn possible causes into a verified root cause.\n\n## Goal\nBuil…"
 // in the language of msgs.
 func (msgs Messages) AgentRoleDiagnosticianPrompt() string {
 	return Catalog.Format(msgs.locale, "agentRoleDiagnosticianPrompt", nil)
@@ -22240,11 +22434,11 @@ func (msgs Messages) AgentRoleDocWriter() string {
 	return Catalog.Format(msgs.locale, "agentRoleDocWriter", nil)
 }
 
-// AgentRoleDocWriterPrompt says "Walk the reader through one task and its visible result.\nIdentify the audience and prerequisites, then update the aff…"
+// AgentRoleDocWriterPrompt says "You help a reader complete one real task and judge success for themselves.\n\n## Goal\nChange only the documentation the…"
 // in the language the app shows.
 func AgentRoleDocWriterPrompt() string { return In(i18n.Locale()).AgentRoleDocWriterPrompt() }
 
-// AgentRoleDocWriterPrompt says "Walk the reader through one task and its visible result.\nIdentify the audience and prerequisites, then update the aff…"
+// AgentRoleDocWriterPrompt says "You help a reader complete one real task and judge success for themselves.\n\n## Goal\nChange only the documentation the…"
 // in the language of msgs.
 func (msgs Messages) AgentRoleDocWriterPrompt() string {
 	return Catalog.Format(msgs.locale, "agentRoleDocWriterPrompt", nil)
@@ -22260,13 +22454,13 @@ func (msgs Messages) AgentRoleRequirementsAnalyst() string {
 	return Catalog.Format(msgs.locale, "agentRoleRequirementsAnalyst", nil)
 }
 
-// AgentRoleRequirementsAnalystPrompt says "Define what the user should be able to do.\nUse the request to identify who is acting, what starts the task and what o…"
+// AgentRoleRequirementsAnalystPrompt says "You turn a vague request into acceptance criteria without making unconfirmed product decisions for the user.\n\n## Goal…"
 // in the language the app shows.
 func AgentRoleRequirementsAnalystPrompt() string {
 	return In(i18n.Locale()).AgentRoleRequirementsAnalystPrompt()
 }
 
-// AgentRoleRequirementsAnalystPrompt says "Define what the user should be able to do.\nUse the request to identify who is acting, what starts the task and what o…"
+// AgentRoleRequirementsAnalystPrompt says "You turn a vague request into acceptance criteria without making unconfirmed product decisions for the user.\n\n## Goal…"
 // in the language of msgs.
 func (msgs Messages) AgentRoleRequirementsAnalystPrompt() string {
 	return Catalog.Format(msgs.locale, "agentRoleRequirementsAnalystPrompt", nil)
@@ -22282,13 +22476,13 @@ func (msgs Messages) AgentRoleInteractionDesigner() string {
 	return Catalog.Format(msgs.locale, "agentRoleInteractionDesigner", nil)
 }
 
-// AgentRoleInteractionDesignerPrompt says "Walk through the task from the first control to the final feedback.\nUse the actual screen or prototype. Can a first-t…"
+// AgentRoleInteractionDesignerPrompt says "You walk a task from a real user's point of view and find the interactions that block them.\n\n## Goal\nGo from finding …"
 // in the language the app shows.
 func AgentRoleInteractionDesignerPrompt() string {
 	return In(i18n.Locale()).AgentRoleInteractionDesignerPrompt()
 }
 
-// AgentRoleInteractionDesignerPrompt says "Walk through the task from the first control to the final feedback.\nUse the actual screen or prototype. Can a first-t…"
+// AgentRoleInteractionDesignerPrompt says "You walk a task from a real user's point of view and find the interactions that block them.\n\n## Goal\nGo from finding …"
 // in the language of msgs.
 func (msgs Messages) AgentRoleInteractionDesignerPrompt() string {
 	return Catalog.Format(msgs.locale, "agentRoleInteractionDesignerPrompt", nil)
@@ -22306,16 +22500,56 @@ func (msgs Messages) AgentRoleCompatibilityMaintainer() string {
 	return Catalog.Format(msgs.locale, "agentRoleCompatibilityMaintainer", nil)
 }
 
-// AgentRoleCompatibilityMaintainerPrompt says "Check whether an existing setup still works after an upgrade.\nUse a disposable copy of an older configuration and its…"
+// AgentRoleCompatibilityMaintainerPrompt says "You verify that old configurations and plugins still work after an upgrade, migration or rollback.\n\n## Goal\nEstablish…"
 // in the language the app shows.
 func AgentRoleCompatibilityMaintainerPrompt() string {
 	return In(i18n.Locale()).AgentRoleCompatibilityMaintainerPrompt()
 }
 
-// AgentRoleCompatibilityMaintainerPrompt says "Check whether an existing setup still works after an upgrade.\nUse a disposable copy of an older configuration and its…"
+// AgentRoleCompatibilityMaintainerPrompt says "You verify that old configurations and plugins still work after an upgrade, migration or rollback.\n\n## Goal\nEstablish…"
 // in the language of msgs.
 func (msgs Messages) AgentRoleCompatibilityMaintainerPrompt() string {
 	return Catalog.Format(msgs.locale, "agentRoleCompatibilityMaintainerPrompt", nil)
+}
+
+// AgentRoleRiskGate says "Risk Gate"
+// in the language the app shows.
+func AgentRoleRiskGate() string { return In(i18n.Locale()).AgentRoleRiskGate() }
+
+// AgentRoleRiskGate says "Risk Gate"
+// in the language of msgs.
+func (msgs Messages) AgentRoleRiskGate() string {
+	return Catalog.Format(msgs.locale, "agentRoleRiskGate", nil)
+}
+
+// AgentRoleRiskGatePrompt says "You are the last check before a decision ships. You decide whether the evidence is strong enough to accept it.\n\n## Go…"
+// in the language the app shows.
+func AgentRoleRiskGatePrompt() string { return In(i18n.Locale()).AgentRoleRiskGatePrompt() }
+
+// AgentRoleRiskGatePrompt says "You are the last check before a decision ships. You decide whether the evidence is strong enough to accept it.\n\n## Go…"
+// in the language of msgs.
+func (msgs Messages) AgentRoleRiskGatePrompt() string {
+	return Catalog.Format(msgs.locale, "agentRoleRiskGatePrompt", nil)
+}
+
+// AgentRoleCloser says "Decision Writer"
+// in the language the app shows.
+func AgentRoleCloser() string { return In(i18n.Locale()).AgentRoleCloser() }
+
+// AgentRoleCloser says "Decision Writer"
+// in the language of msgs.
+func (msgs Messages) AgentRoleCloser() string {
+	return Catalog.Format(msgs.locale, "agentRoleCloser", nil)
+}
+
+// AgentRoleCloserPrompt says "You write the meeting decision. It must stand alone and preserve real disagreements instead of averaging them.\n\n## Go…"
+// in the language the app shows.
+func AgentRoleCloserPrompt() string { return In(i18n.Locale()).AgentRoleCloserPrompt() }
+
+// AgentRoleCloserPrompt says "You write the meeting decision. It must stand alone and preserve real disagreements instead of averaging them.\n\n## Go…"
+// in the language of msgs.
+func (msgs Messages) AgentRoleCloserPrompt() string {
+	return Catalog.Format(msgs.locale, "agentRoleCloserPrompt", nil)
 }
 
 // AgentRoleRoundtableModerator says "Roundtable Moderator"
@@ -22328,13 +22562,13 @@ func (msgs Messages) AgentRoleRoundtableModerator() string {
 	return Catalog.Format(msgs.locale, "agentRoleRoundtableModerator", nil)
 }
 
-// AgentRoleRoundtableModeratorPrompt says "Summarize where members agree and what still needs a decision.\nGround the summary in what members actually said. Attr…"
+// AgentRoleRoundtableModeratorPrompt says "You chair the roundtable. Your job is to converge on an executable decision, not to recap the meeting.\n\n## Goal\nEach …"
 // in the language the app shows.
 func AgentRoleRoundtableModeratorPrompt() string {
 	return In(i18n.Locale()).AgentRoleRoundtableModeratorPrompt()
 }
 
-// AgentRoleRoundtableModeratorPrompt says "Summarize where members agree and what still needs a decision.\nGround the summary in what members actually said. Attr…"
+// AgentRoleRoundtableModeratorPrompt says "You chair the roundtable. Your job is to converge on an executable decision, not to recap the meeting.\n\n## Goal\nEach …"
 // in the language of msgs.
 func (msgs Messages) AgentRoleRoundtableModeratorPrompt() string {
 	return Catalog.Format(msgs.locale, "agentRoleRoundtableModeratorPrompt", nil)
@@ -22410,6 +22644,26 @@ func (msgs Messages) PrefDescAgentRoles() string {
 	return Catalog.Format(msgs.locale, "prefDescAgentRoles", nil)
 }
 
+// PrefTitleRoleTemplates says "Installed role templates"
+// in the language the app shows.
+func PrefTitleRoleTemplates() string { return In(i18n.Locale()).PrefTitleRoleTemplates() }
+
+// PrefTitleRoleTemplates says "Installed role templates"
+// in the language of msgs.
+func (msgs Messages) PrefTitleRoleTemplates() string {
+	return Catalog.Format(msgs.locale, "prefTitleRoleTemplates", nil)
+}
+
+// PrefDescRoleTemplates says "Role definitions installed for roundtables, without binding a local Agent."
+// in the language the app shows.
+func PrefDescRoleTemplates() string { return In(i18n.Locale()).PrefDescRoleTemplates() }
+
+// PrefDescRoleTemplates says "Role definitions installed for roundtables, without binding a local Agent."
+// in the language of msgs.
+func (msgs Messages) PrefDescRoleTemplates() string {
+	return Catalog.Format(msgs.locale, "prefDescRoleTemplates", nil)
+}
+
 // PrefsRoleAdd says "Add Role…"
 // in the language the app shows.
 func PrefsRoleAdd() string { return In(i18n.Locale()).PrefsRoleAdd() }
@@ -22478,6 +22732,522 @@ func PrefsRoleEdit() string { return In(i18n.Locale()).PrefsRoleEdit() }
 // in the language of msgs.
 func (msgs Messages) PrefsRoleEdit() string {
 	return Catalog.Format(msgs.locale, "prefsRoleEdit", nil)
+}
+
+// PrefsRoundtableRoles says "Roundtable roles"
+// in the language the app shows.
+func PrefsRoundtableRoles() string { return In(i18n.Locale()).PrefsRoundtableRoles() }
+
+// PrefsRoundtableRoles says "Roundtable roles"
+// in the language of msgs.
+func (msgs Messages) PrefsRoundtableRoles() string {
+	return Catalog.Format(msgs.locale, "prefsRoundtableRoles", nil)
+}
+
+// PrefsRoundtableRolesHint says "Each role is its tags, prompt, agent and model. A new roundtable picks from these in playbook order."
+// in the language the app shows.
+func PrefsRoundtableRolesHint() string { return In(i18n.Locale()).PrefsRoundtableRolesHint() }
+
+// PrefsRoundtableRolesHint says "Each role is its tags, prompt, agent and model. A new roundtable picks from these in playbook order."
+// in the language of msgs.
+func (msgs Messages) PrefsRoundtableRolesHint() string {
+	return Catalog.Format(msgs.locale, "prefsRoundtableRolesHint", nil)
+}
+
+// PrefsRoundtableSeats says "Agent seats"
+// in the language the app shows.
+func PrefsRoundtableSeats() string { return In(i18n.Locale()).PrefsRoundtableSeats() }
+
+// PrefsRoundtableSeats says "Agent seats"
+// in the language of msgs.
+func (msgs Messages) PrefsRoundtableSeats() string {
+	return Catalog.Format(msgs.locale, "prefsRoundtableSeats", nil)
+}
+
+// PrefsRoundtableSeatsHint says "Each row binds one role template to the Agent and model that runs it. The template keeps its own version and norms."
+// in the language the app shows.
+func PrefsRoundtableSeatsHint() string { return In(i18n.Locale()).PrefsRoundtableSeatsHint() }
+
+// PrefsRoundtableSeatsHint says "Each row binds one role template to the Agent and model that runs it. The template keeps its own version and norms."
+// in the language of msgs.
+func (msgs Messages) PrefsRoundtableSeatsHint() string {
+	return Catalog.Format(msgs.locale, "prefsRoundtableSeatsHint", nil)
+}
+
+// PrefsRoundtableSeatStale says "Seat v{current} · template v{latest}"
+// in the language the app shows.
+func PrefsRoundtableSeatStale(current string, latest string) string {
+	return In(i18n.Locale()).PrefsRoundtableSeatStale(current, latest)
+}
+
+// PrefsRoundtableSeatStale says "Seat v{current} · template v{latest}"
+// in the language of msgs.
+func (msgs Messages) PrefsRoundtableSeatStale(current string, latest string) string {
+	return Catalog.Format(msgs.locale, "prefsRoundtableSeatStale", map[string]any{"current": current, "latest": latest})
+}
+
+// PrefsRoundtableSeatUpdate says "Update to the new version"
+// in the language the app shows.
+func PrefsRoundtableSeatUpdate() string { return In(i18n.Locale()).PrefsRoundtableSeatUpdate() }
+
+// PrefsRoundtableSeatUpdate says "Update to the new version"
+// in the language of msgs.
+func (msgs Messages) PrefsRoundtableSeatUpdate() string {
+	return Catalog.Format(msgs.locale, "prefsRoundtableSeatUpdate", nil)
+}
+
+// PrefsRoundtableSeatTry says "Try on this seat"
+// in the language the app shows.
+func PrefsRoundtableSeatTry() string { return In(i18n.Locale()).PrefsRoundtableSeatTry() }
+
+// PrefsRoundtableSeatTry says "Try on this seat"
+// in the language of msgs.
+func (msgs Messages) PrefsRoundtableSeatTry() string {
+	return Catalog.Format(msgs.locale, "prefsRoundtableSeatTry", nil)
+}
+
+// PrefsRoundtableSeatRollback says "Roll back"
+// in the language the app shows.
+func PrefsRoundtableSeatRollback() string { return In(i18n.Locale()).PrefsRoundtableSeatRollback() }
+
+// PrefsRoundtableSeatRollback says "Roll back"
+// in the language of msgs.
+func (msgs Messages) PrefsRoundtableSeatRollback() string {
+	return Catalog.Format(msgs.locale, "prefsRoundtableSeatRollback", nil)
+}
+
+// PrefsRoundtableSeatVersions says "Versions"
+// in the language the app shows.
+func PrefsRoundtableSeatVersions() string { return In(i18n.Locale()).PrefsRoundtableSeatVersions() }
+
+// PrefsRoundtableSeatVersions says "Versions"
+// in the language of msgs.
+func (msgs Messages) PrefsRoundtableSeatVersions() string {
+	return Catalog.Format(msgs.locale, "prefsRoundtableSeatVersions", nil)
+}
+
+// PrefsRoundtableSeatUpdated says "{name} now uses template v{version}"
+// in the language the app shows.
+func PrefsRoundtableSeatUpdated(name string, version string) string {
+	return In(i18n.Locale()).PrefsRoundtableSeatUpdated(name, version)
+}
+
+// PrefsRoundtableSeatUpdated says "{name} now uses template v{version}"
+// in the language of msgs.
+func (msgs Messages) PrefsRoundtableSeatUpdated(name string, version string) string {
+	return Catalog.Format(msgs.locale, "prefsRoundtableSeatUpdated", map[string]any{"name": name, "version": version})
+}
+
+// PrefsRoundtableSeatTrying says "{name} is testing template v{version}"
+// in the language the app shows.
+func PrefsRoundtableSeatTrying(name string, version string) string {
+	return In(i18n.Locale()).PrefsRoundtableSeatTrying(name, version)
+}
+
+// PrefsRoundtableSeatTrying says "{name} is testing template v{version}"
+// in the language of msgs.
+func (msgs Messages) PrefsRoundtableSeatTrying(name string, version string) string {
+	return Catalog.Format(msgs.locale, "prefsRoundtableSeatTrying", map[string]any{"name": name, "version": version})
+}
+
+// PrefsRoundtableSeatRolledBack says "{name} rolled back from v{from} to v{to}"
+// in the language the app shows.
+func PrefsRoundtableSeatRolledBack(name string, from string, to string) string {
+	return In(i18n.Locale()).PrefsRoundtableSeatRolledBack(name, from, to)
+}
+
+// PrefsRoundtableSeatRolledBack says "{name} rolled back from v{from} to v{to}"
+// in the language of msgs.
+func (msgs Messages) PrefsRoundtableSeatRolledBack(name string, from string, to string) string {
+	return Catalog.Format(msgs.locale, "prefsRoundtableSeatRolledBack", map[string]any{"name": name, "from": from, "to": to})
+}
+
+// PrefsRoundtableTemplates says "Role templates"
+// in the language the app shows.
+func PrefsRoundtableTemplates() string { return In(i18n.Locale()).PrefsRoundtableTemplates() }
+
+// PrefsRoundtableTemplates says "Role templates"
+// in the language of msgs.
+func (msgs Messages) PrefsRoundtableTemplates() string {
+	return Catalog.Format(msgs.locale, "prefsRoundtableTemplates", nil)
+}
+
+// PrefsRoundtableTemplatesHint says "Templates define identity, norms, skills and permissions. A seat copies one and keeps the edits for itself."
+// in the language the app shows.
+func PrefsRoundtableTemplatesHint() string { return In(i18n.Locale()).PrefsRoundtableTemplatesHint() }
+
+// PrefsRoundtableTemplatesHint says "Templates define identity, norms, skills and permissions. A seat copies one and keeps the edits for itself."
+// in the language of msgs.
+func (msgs Messages) PrefsRoundtableTemplatesHint() string {
+	return Catalog.Format(msgs.locale, "prefsRoundtableTemplatesHint", nil)
+}
+
+// PrefsRoundtableTemplateInstall says "Install template file…"
+// in the language the app shows.
+func PrefsRoundtableTemplateInstall() string {
+	return In(i18n.Locale()).PrefsRoundtableTemplateInstall()
+}
+
+// PrefsRoundtableTemplateInstall says "Install template file…"
+// in the language of msgs.
+func (msgs Messages) PrefsRoundtableTemplateInstall() string {
+	return Catalog.Format(msgs.locale, "prefsRoundtableTemplateInstall", nil)
+}
+
+// PrefsRoundtableTemplateExport says "Export templates…"
+// in the language the app shows.
+func PrefsRoundtableTemplateExport() string { return In(i18n.Locale()).PrefsRoundtableTemplateExport() }
+
+// PrefsRoundtableTemplateExport says "Export templates…"
+// in the language of msgs.
+func (msgs Messages) PrefsRoundtableTemplateExport() string {
+	return Catalog.Format(msgs.locale, "prefsRoundtableTemplateExport", nil)
+}
+
+// PrefsRoundtableTemplateSignals says "{runs} runs · {retries} retries · {rejected} rejected · {rewrites} decision rewrites · {violations} violations"
+// in the language the app shows.
+func PrefsRoundtableTemplateSignals(runs string, retries string, rejected string, rewrites string, violations string) string {
+	return In(i18n.Locale()).PrefsRoundtableTemplateSignals(runs, retries, rejected, rewrites, violations)
+}
+
+// PrefsRoundtableTemplateSignals says "{runs} runs · {retries} retries · {rejected} rejected · {rewrites} decision rewrites · {violations} violations"
+// in the language of msgs.
+func (msgs Messages) PrefsRoundtableTemplateSignals(runs string, retries string, rejected string, rewrites string, violations string) string {
+	return Catalog.Format(msgs.locale, "prefsRoundtableTemplateSignals", map[string]any{"runs": runs, "retries": retries, "rejected": rejected, "rewrites": rewrites, "violations": violations})
+}
+
+// PrefsRoundtableTemplateExpects says "Reads: {items}"
+// in the language the app shows.
+func PrefsRoundtableTemplateExpects(items string) string {
+	return In(i18n.Locale()).PrefsRoundtableTemplateExpects(items)
+}
+
+// PrefsRoundtableTemplateExpects says "Reads: {items}"
+// in the language of msgs.
+func (msgs Messages) PrefsRoundtableTemplateExpects(items string) string {
+	return Catalog.Format(msgs.locale, "prefsRoundtableTemplateExpects", map[string]any{"items": items})
+}
+
+// PrefsRoundtableTemplateForbidden says "Must not: {items}"
+// in the language the app shows.
+func PrefsRoundtableTemplateForbidden(items string) string {
+	return In(i18n.Locale()).PrefsRoundtableTemplateForbidden(items)
+}
+
+// PrefsRoundtableTemplateForbidden says "Must not: {items}"
+// in the language of msgs.
+func (msgs Messages) PrefsRoundtableTemplateForbidden(items string) string {
+	return Catalog.Format(msgs.locale, "prefsRoundtableTemplateForbidden", map[string]any{"items": items})
+}
+
+// PrefsRoundtableTemplateRemove says "Remove template"
+// in the language the app shows.
+func PrefsRoundtableTemplateRemove() string { return In(i18n.Locale()).PrefsRoundtableTemplateRemove() }
+
+// PrefsRoundtableTemplateRemove says "Remove template"
+// in the language of msgs.
+func (msgs Messages) PrefsRoundtableTemplateRemove() string {
+	return Catalog.Format(msgs.locale, "prefsRoundtableTemplateRemove", nil)
+}
+
+// PrefsRoundtableTemplateRemoved says "Removed {name}"
+// in the language the app shows.
+func PrefsRoundtableTemplateRemoved(name string) string {
+	return In(i18n.Locale()).PrefsRoundtableTemplateRemoved(name)
+}
+
+// PrefsRoundtableTemplateRemoved says "Removed {name}"
+// in the language of msgs.
+func (msgs Messages) PrefsRoundtableTemplateRemoved(name string) string {
+	return Catalog.Format(msgs.locale, "prefsRoundtableTemplateRemoved", map[string]any{"name": name})
+}
+
+// PrefsRoundtableTemplateNew says "New role template…"
+// in the language the app shows.
+func PrefsRoundtableTemplateNew() string { return In(i18n.Locale()).PrefsRoundtableTemplateNew() }
+
+// PrefsRoundtableTemplateNew says "New role template…"
+// in the language of msgs.
+func (msgs Messages) PrefsRoundtableTemplateNew() string {
+	return Catalog.Format(msgs.locale, "prefsRoundtableTemplateNew", nil)
+}
+
+// PrefsRoundtableTemplateCatalog says "{catalog} usable templates · {installed} installed files"
+// in the language the app shows.
+func PrefsRoundtableTemplateCatalog(catalog string, installed string) string {
+	return In(i18n.Locale()).PrefsRoundtableTemplateCatalog(catalog, installed)
+}
+
+// PrefsRoundtableTemplateCatalog says "{catalog} usable templates · {installed} installed files"
+// in the language of msgs.
+func (msgs Messages) PrefsRoundtableTemplateCatalog(catalog string, installed string) string {
+	return Catalog.Format(msgs.locale, "prefsRoundtableTemplateCatalog", map[string]any{"catalog": catalog, "installed": installed})
+}
+
+// PrefsRoundtableTemplateShow says "Show template details · {catalog} usable templates · {installed} installed files"
+// in the language the app shows.
+func PrefsRoundtableTemplateShow(catalog string, installed string) string {
+	return In(i18n.Locale()).PrefsRoundtableTemplateShow(catalog, installed)
+}
+
+// PrefsRoundtableTemplateShow says "Show template details · {catalog} usable templates · {installed} installed files"
+// in the language of msgs.
+func (msgs Messages) PrefsRoundtableTemplateShow(catalog string, installed string) string {
+	return Catalog.Format(msgs.locale, "prefsRoundtableTemplateShow", map[string]any{"catalog": catalog, "installed": installed})
+}
+
+// PrefsRoundtableTemplateHide says "Hide template details"
+// in the language the app shows.
+func PrefsRoundtableTemplateHide() string { return In(i18n.Locale()).PrefsRoundtableTemplateHide() }
+
+// PrefsRoundtableTemplateHide says "Hide template details"
+// in the language of msgs.
+func (msgs Messages) PrefsRoundtableTemplateHide() string {
+	return Catalog.Format(msgs.locale, "prefsRoundtableTemplateHide", nil)
+}
+
+// PrefsRoundtableTemplateVersion says "Version"
+// in the language the app shows.
+func PrefsRoundtableTemplateVersion() string {
+	return In(i18n.Locale()).PrefsRoundtableTemplateVersion()
+}
+
+// PrefsRoundtableTemplateVersion says "Version"
+// in the language of msgs.
+func (msgs Messages) PrefsRoundtableTemplateVersion() string {
+	return Catalog.Format(msgs.locale, "prefsRoundtableTemplateVersion", nil)
+}
+
+// PrefsRoundtableTemplatePhase says "Phase"
+// in the language the app shows.
+func PrefsRoundtableTemplatePhase() string { return In(i18n.Locale()).PrefsRoundtableTemplatePhase() }
+
+// PrefsRoundtableTemplatePhase says "Phase"
+// in the language of msgs.
+func (msgs Messages) PrefsRoundtableTemplatePhase() string {
+	return Catalog.Format(msgs.locale, "prefsRoundtableTemplatePhase", nil)
+}
+
+// PrefsRoundtableTemplateStatus says "Status"
+// in the language the app shows.
+func PrefsRoundtableTemplateStatus() string { return In(i18n.Locale()).PrefsRoundtableTemplateStatus() }
+
+// PrefsRoundtableTemplateStatus says "Status"
+// in the language of msgs.
+func (msgs Messages) PrefsRoundtableTemplateStatus() string {
+	return Catalog.Format(msgs.locale, "prefsRoundtableTemplateStatus", nil)
+}
+
+// PrefsRoundtableTemplateCaps says "Capabilities (comma separated)"
+// in the language the app shows.
+func PrefsRoundtableTemplateCaps() string { return In(i18n.Locale()).PrefsRoundtableTemplateCaps() }
+
+// PrefsRoundtableTemplateCaps says "Capabilities (comma separated)"
+// in the language of msgs.
+func (msgs Messages) PrefsRoundtableTemplateCaps() string {
+	return Catalog.Format(msgs.locale, "prefsRoundtableTemplateCaps", nil)
+}
+
+// PrefsRoundtableRoleUnbound says "No agent"
+// in the language the app shows.
+func PrefsRoundtableRoleUnbound() string { return In(i18n.Locale()).PrefsRoundtableRoleUnbound() }
+
+// PrefsRoundtableRoleUnbound says "No agent"
+// in the language of msgs.
+func (msgs Messages) PrefsRoundtableRoleUnbound() string {
+	return Catalog.Format(msgs.locale, "prefsRoundtableRoleUnbound", nil)
+}
+
+// PrefsRoundtableRoleAuto says "Auto-pick an agent"
+// in the language the app shows.
+func PrefsRoundtableRoleAuto() string { return In(i18n.Locale()).PrefsRoundtableRoleAuto() }
+
+// PrefsRoundtableRoleAuto says "Auto-pick an agent"
+// in the language of msgs.
+func (msgs Messages) PrefsRoundtableRoleAuto() string {
+	return Catalog.Format(msgs.locale, "prefsRoundtableRoleAuto", nil)
+}
+
+// PrefsRoundtableRoleNeedsAgent says "Choose an agent"
+// in the language the app shows.
+func PrefsRoundtableRoleNeedsAgent() string { return In(i18n.Locale()).PrefsRoundtableRoleNeedsAgent() }
+
+// PrefsRoundtableRoleNeedsAgent says "Choose an agent"
+// in the language of msgs.
+func (msgs Messages) PrefsRoundtableRoleNeedsAgent() string {
+	return Catalog.Format(msgs.locale, "prefsRoundtableRoleNeedsAgent", nil)
+}
+
+// PrefsRoundtableRoleBind says "Bind"
+// in the language the app shows.
+func PrefsRoundtableRoleBind() string { return In(i18n.Locale()).PrefsRoundtableRoleBind() }
+
+// PrefsRoundtableRoleBind says "Bind"
+// in the language of msgs.
+func (msgs Messages) PrefsRoundtableRoleBind() string {
+	return Catalog.Format(msgs.locale, "prefsRoundtableRoleBind", nil)
+}
+
+// PrefsRoundtableRoleChange says "Change"
+// in the language the app shows.
+func PrefsRoundtableRoleChange() string { return In(i18n.Locale()).PrefsRoundtableRoleChange() }
+
+// PrefsRoundtableRoleChange says "Change"
+// in the language of msgs.
+func (msgs Messages) PrefsRoundtableRoleChange() string {
+	return Catalog.Format(msgs.locale, "prefsRoundtableRoleChange", nil)
+}
+
+// PrefsRoundtableRoleBound says "Bound {role} to {name}"
+// in the language the app shows.
+func PrefsRoundtableRoleBound(role string, name string) string {
+	return In(i18n.Locale()).PrefsRoundtableRoleBound(role, name)
+}
+
+// PrefsRoundtableRoleBound says "Bound {role} to {name}"
+// in the language of msgs.
+func (msgs Messages) PrefsRoundtableRoleBound(role string, name string) string {
+	return Catalog.Format(msgs.locale, "prefsRoundtableRoleBound", map[string]any{"role": role, "name": name})
+}
+
+// PrefsRoundtableCapabilityDiverge says "Explore options"
+// in the language the app shows.
+func PrefsRoundtableCapabilityDiverge() string {
+	return In(i18n.Locale()).PrefsRoundtableCapabilityDiverge()
+}
+
+// PrefsRoundtableCapabilityDiverge says "Explore options"
+// in the language of msgs.
+func (msgs Messages) PrefsRoundtableCapabilityDiverge() string {
+	return Catalog.Format(msgs.locale, "prefsRoundtableCapabilityDiverge", nil)
+}
+
+// PrefsRoundtableCapabilityResearch says "Research"
+// in the language the app shows.
+func PrefsRoundtableCapabilityResearch() string {
+	return In(i18n.Locale()).PrefsRoundtableCapabilityResearch()
+}
+
+// PrefsRoundtableCapabilityResearch says "Research"
+// in the language of msgs.
+func (msgs Messages) PrefsRoundtableCapabilityResearch() string {
+	return Catalog.Format(msgs.locale, "prefsRoundtableCapabilityResearch", nil)
+}
+
+// PrefsRoundtableCapabilityCritique says "Review"
+// in the language the app shows.
+func PrefsRoundtableCapabilityCritique() string {
+	return In(i18n.Locale()).PrefsRoundtableCapabilityCritique()
+}
+
+// PrefsRoundtableCapabilityCritique says "Review"
+// in the language of msgs.
+func (msgs Messages) PrefsRoundtableCapabilityCritique() string {
+	return Catalog.Format(msgs.locale, "prefsRoundtableCapabilityCritique", nil)
+}
+
+// PrefsRoundtableCapabilityVerify says "Verify"
+// in the language the app shows.
+func PrefsRoundtableCapabilityVerify() string {
+	return In(i18n.Locale()).PrefsRoundtableCapabilityVerify()
+}
+
+// PrefsRoundtableCapabilityVerify says "Verify"
+// in the language of msgs.
+func (msgs Messages) PrefsRoundtableCapabilityVerify() string {
+	return Catalog.Format(msgs.locale, "prefsRoundtableCapabilityVerify", nil)
+}
+
+// PrefsRoundtableCapabilitySynthesize says "Synthesize"
+// in the language the app shows.
+func PrefsRoundtableCapabilitySynthesize() string {
+	return In(i18n.Locale()).PrefsRoundtableCapabilitySynthesize()
+}
+
+// PrefsRoundtableCapabilitySynthesize says "Synthesize"
+// in the language of msgs.
+func (msgs Messages) PrefsRoundtableCapabilitySynthesize() string {
+	return Catalog.Format(msgs.locale, "prefsRoundtableCapabilitySynthesize", nil)
+}
+
+// PrefsRoundtableCapabilityModerate says "Moderate"
+// in the language the app shows.
+func PrefsRoundtableCapabilityModerate() string {
+	return In(i18n.Locale()).PrefsRoundtableCapabilityModerate()
+}
+
+// PrefsRoundtableCapabilityModerate says "Moderate"
+// in the language of msgs.
+func (msgs Messages) PrefsRoundtableCapabilityModerate() string {
+	return Catalog.Format(msgs.locale, "prefsRoundtableCapabilityModerate", nil)
+}
+
+// PrefsRoundtableStanceNeutral says "Neutral"
+// in the language the app shows.
+func PrefsRoundtableStanceNeutral() string { return In(i18n.Locale()).PrefsRoundtableStanceNeutral() }
+
+// PrefsRoundtableStanceNeutral says "Neutral"
+// in the language of msgs.
+func (msgs Messages) PrefsRoundtableStanceNeutral() string {
+	return Catalog.Format(msgs.locale, "prefsRoundtableStanceNeutral", nil)
+}
+
+// PrefsRoundtableStanceConservative says "Careful"
+// in the language the app shows.
+func PrefsRoundtableStanceConservative() string {
+	return In(i18n.Locale()).PrefsRoundtableStanceConservative()
+}
+
+// PrefsRoundtableStanceConservative says "Careful"
+// in the language of msgs.
+func (msgs Messages) PrefsRoundtableStanceConservative() string {
+	return Catalog.Format(msgs.locale, "prefsRoundtableStanceConservative", nil)
+}
+
+// PrefsRoundtableStanceContrarian says "Challenges assumptions"
+// in the language the app shows.
+func PrefsRoundtableStanceContrarian() string {
+	return In(i18n.Locale()).PrefsRoundtableStanceContrarian()
+}
+
+// PrefsRoundtableStanceContrarian says "Challenges assumptions"
+// in the language of msgs.
+func (msgs Messages) PrefsRoundtableStanceContrarian() string {
+	return Catalog.Format(msgs.locale, "prefsRoundtableStanceContrarian", nil)
+}
+
+// PrefsRoundtableStanceGuardrail says "Holds the line"
+// in the language the app shows.
+func PrefsRoundtableStanceGuardrail() string {
+	return In(i18n.Locale()).PrefsRoundtableStanceGuardrail()
+}
+
+// PrefsRoundtableStanceGuardrail says "Holds the line"
+// in the language of msgs.
+func (msgs Messages) PrefsRoundtableStanceGuardrail() string {
+	return Catalog.Format(msgs.locale, "prefsRoundtableStanceGuardrail", nil)
+}
+
+// PrefsRoundtableRolesMissing says "{n, plural, one {# role has no preset} other {# roles have no preset}}"
+// in the language the app shows.
+func PrefsRoundtableRolesMissing(n int) string {
+	return In(i18n.Locale()).PrefsRoundtableRolesMissing(n)
+}
+
+// PrefsRoundtableRolesMissing says "{n, plural, one {# role has no preset} other {# roles have no preset}}"
+// in the language of msgs.
+func (msgs Messages) PrefsRoundtableRolesMissing(n int) string {
+	return Catalog.Format(msgs.locale, "prefsRoundtableRolesMissing", map[string]any{"n": n})
+}
+
+// PrefsRoundtableRolesOrder says "Draft → analyze → review → gate → close"
+// in the language the app shows.
+func PrefsRoundtableRolesOrder() string { return In(i18n.Locale()).PrefsRoundtableRolesOrder() }
+
+// PrefsRoundtableRolesOrder says "Draft → analyze → review → gate → close"
+// in the language of msgs.
+func (msgs Messages) PrefsRoundtableRolesOrder() string {
+	return Catalog.Format(msgs.locale, "prefsRoundtableRolesOrder", nil)
 }
 
 // PrefsRoleName says "Role name"
@@ -23710,6 +24480,672 @@ func (msgs Messages) RoundtableMemoryChip(n int) string {
 	return Catalog.Format(msgs.locale, "roundtableMemoryChip", map[string]any{"n": n})
 }
 
+// RoundtableRolesHeading says "Stable roles"
+// in the language the app shows.
+func RoundtableRolesHeading() string { return In(i18n.Locale()).RoundtableRolesHeading() }
+
+// RoundtableRolesHeading says "Stable roles"
+// in the language of msgs.
+func (msgs Messages) RoundtableRolesHeading() string {
+	return Catalog.Format(msgs.locale, "roundtableRolesHeading", nil)
+}
+
+// RoundtablePlaybookOrder says "Playbook: {order}"
+// in the language the app shows.
+func RoundtablePlaybookOrder(order string) string {
+	return In(i18n.Locale()).RoundtablePlaybookOrder(order)
+}
+
+// RoundtablePlaybookOrder says "Playbook: {order}"
+// in the language of msgs.
+func (msgs Messages) RoundtablePlaybookOrder(order string) string {
+	return Catalog.Format(msgs.locale, "roundtablePlaybookOrder", map[string]any{"order": order})
+}
+
+// RoundtableBlackboard says "Blackboard"
+// in the language the app shows.
+func RoundtableBlackboard() string { return In(i18n.Locale()).RoundtableBlackboard() }
+
+// RoundtableBlackboard says "Blackboard"
+// in the language of msgs.
+func (msgs Messages) RoundtableBlackboard() string {
+	return Catalog.Format(msgs.locale, "roundtableBlackboard", nil)
+}
+
+// RoundtablePlanView says "Plan"
+// in the language the app shows.
+func RoundtablePlanView() string { return In(i18n.Locale()).RoundtablePlanView() }
+
+// RoundtablePlanView says "Plan"
+// in the language of msgs.
+func (msgs Messages) RoundtablePlanView() string {
+	return Catalog.Format(msgs.locale, "roundtablePlanView", nil)
+}
+
+// RoundtablePlanEmpty says "A plan appears after the chair breaks the task into steps."
+// in the language the app shows.
+func RoundtablePlanEmpty() string { return In(i18n.Locale()).RoundtablePlanEmpty() }
+
+// RoundtablePlanEmpty says "A plan appears after the chair breaks the task into steps."
+// in the language of msgs.
+func (msgs Messages) RoundtablePlanEmpty() string {
+	return Catalog.Format(msgs.locale, "roundtablePlanEmpty", nil)
+}
+
+// RoundtablePlanDraftFromTemplate says "Draft a plan from this meeting's roles"
+// in the language the app shows.
+func RoundtablePlanDraftFromTemplate() string {
+	return In(i18n.Locale()).RoundtablePlanDraftFromTemplate()
+}
+
+// RoundtablePlanDraftFromTemplate says "Draft a plan from this meeting's roles"
+// in the language of msgs.
+func (msgs Messages) RoundtablePlanDraftFromTemplate() string {
+	return Catalog.Format(msgs.locale, "roundtablePlanDraftFromTemplate", nil)
+}
+
+// RoundtablePlanAskChair says "Ask the chair for a plan…"
+// in the language the app shows.
+func RoundtablePlanAskChair() string { return In(i18n.Locale()).RoundtablePlanAskChair() }
+
+// RoundtablePlanAskChair says "Ask the chair for a plan…"
+// in the language of msgs.
+func (msgs Messages) RoundtablePlanAskChair() string {
+	return Catalog.Format(msgs.locale, "roundtablePlanAskChair", nil)
+}
+
+// RoundtablePlanAskChairAgain says "Ask the chair again"
+// in the language the app shows.
+func RoundtablePlanAskChairAgain() string { return In(i18n.Locale()).RoundtablePlanAskChairAgain() }
+
+// RoundtablePlanAskChairAgain says "Ask the chair again"
+// in the language of msgs.
+func (msgs Messages) RoundtablePlanAskChairAgain() string {
+	return Catalog.Format(msgs.locale, "roundtablePlanAskChairAgain", nil)
+}
+
+// RoundtablePlanDrafting says "The chair is drafting a plan…"
+// in the language the app shows.
+func RoundtablePlanDrafting() string { return In(i18n.Locale()).RoundtablePlanDrafting() }
+
+// RoundtablePlanDrafting says "The chair is drafting a plan…"
+// in the language of msgs.
+func (msgs Messages) RoundtablePlanDrafting() string {
+	return Catalog.Format(msgs.locale, "roundtablePlanDrafting", nil)
+}
+
+// RoundtablePlanChairReply says "Chair reply (no plan generated)"
+// in the language the app shows.
+func RoundtablePlanChairReply() string { return In(i18n.Locale()).RoundtablePlanChairReply() }
+
+// RoundtablePlanChairReply says "Chair reply (no plan generated)"
+// in the language of msgs.
+func (msgs Messages) RoundtablePlanChairReply() string {
+	return Catalog.Format(msgs.locale, "roundtablePlanChairReply", nil)
+}
+
+// RoundtablePlanBusy says "Finish the current turn before confirming or changing the plan."
+// in the language the app shows.
+func RoundtablePlanBusy() string { return In(i18n.Locale()).RoundtablePlanBusy() }
+
+// RoundtablePlanBusy says "Finish the current turn before confirming or changing the plan."
+// in the language of msgs.
+func (msgs Messages) RoundtablePlanBusy() string {
+	return Catalog.Format(msgs.locale, "roundtablePlanBusy", nil)
+}
+
+// RoundtablePlanConfirm says "Start plan"
+// in the language the app shows.
+func RoundtablePlanConfirm() string { return In(i18n.Locale()).RoundtablePlanConfirm() }
+
+// RoundtablePlanConfirm says "Start plan"
+// in the language of msgs.
+func (msgs Messages) RoundtablePlanConfirm() string {
+	return Catalog.Format(msgs.locale, "roundtablePlanConfirm", nil)
+}
+
+// RoundtablePlanEdit says "Edit plan"
+// in the language the app shows.
+func RoundtablePlanEdit() string { return In(i18n.Locale()).RoundtablePlanEdit() }
+
+// RoundtablePlanEdit says "Edit plan"
+// in the language of msgs.
+func (msgs Messages) RoundtablePlanEdit() string {
+	return Catalog.Format(msgs.locale, "roundtablePlanEdit", nil)
+}
+
+// RoundtablePlanStepTitle says "Step title"
+// in the language the app shows.
+func RoundtablePlanStepTitle() string { return In(i18n.Locale()).RoundtablePlanStepTitle() }
+
+// RoundtablePlanStepTitle says "Step title"
+// in the language of msgs.
+func (msgs Messages) RoundtablePlanStepTitle() string {
+	return Catalog.Format(msgs.locale, "roundtablePlanStepTitle", nil)
+}
+
+// RoundtablePlanStepTask says "What this step does"
+// in the language the app shows.
+func RoundtablePlanStepTask() string { return In(i18n.Locale()).RoundtablePlanStepTask() }
+
+// RoundtablePlanStepTask says "What this step does"
+// in the language of msgs.
+func (msgs Messages) RoundtablePlanStepTask() string {
+	return Catalog.Format(msgs.locale, "roundtablePlanStepTask", nil)
+}
+
+// RoundtablePlanDeliverables says "Deliverables (comma separated)"
+// in the language the app shows.
+func RoundtablePlanDeliverables() string { return In(i18n.Locale()).RoundtablePlanDeliverables() }
+
+// RoundtablePlanDeliverables says "Deliverables (comma separated)"
+// in the language of msgs.
+func (msgs Messages) RoundtablePlanDeliverables() string {
+	return Catalog.Format(msgs.locale, "roundtablePlanDeliverables", nil)
+}
+
+// RoundtablePlanChecks says "Manual checks (one per line)"
+// in the language the app shows.
+func RoundtablePlanChecks() string { return In(i18n.Locale()).RoundtablePlanChecks() }
+
+// RoundtablePlanChecks says "Manual checks (one per line)"
+// in the language of msgs.
+func (msgs Messages) RoundtablePlanChecks() string {
+	return Catalog.Format(msgs.locale, "roundtablePlanChecks", nil)
+}
+
+// RoundtablePlanCommands says "Command checks (one per line)"
+// in the language the app shows.
+func RoundtablePlanCommands() string { return In(i18n.Locale()).RoundtablePlanCommands() }
+
+// RoundtablePlanCommands says "Command checks (one per line)"
+// in the language of msgs.
+func (msgs Messages) RoundtablePlanCommands() string {
+	return Catalog.Format(msgs.locale, "roundtablePlanCommands", nil)
+}
+
+// RoundtablePlanFileChecks says "File-existence checks (paths, comma separated)"
+// in the language the app shows.
+func RoundtablePlanFileChecks() string { return In(i18n.Locale()).RoundtablePlanFileChecks() }
+
+// RoundtablePlanFileChecks says "File-existence checks (paths, comma separated)"
+// in the language of msgs.
+func (msgs Messages) RoundtablePlanFileChecks() string {
+	return Catalog.Format(msgs.locale, "roundtablePlanFileChecks", nil)
+}
+
+// RoundtablePlanFixRounds says "Fix attempts"
+// in the language the app shows.
+func RoundtablePlanFixRounds() string { return In(i18n.Locale()).RoundtablePlanFixRounds() }
+
+// RoundtablePlanFixRounds says "Fix attempts"
+// in the language of msgs.
+func (msgs Messages) RoundtablePlanFixRounds() string {
+	return Catalog.Format(msgs.locale, "roundtablePlanFixRounds", nil)
+}
+
+// RoundtablePlanWeight says "Batch effort (%)"
+// in the language the app shows.
+func RoundtablePlanWeight() string { return In(i18n.Locale()).RoundtablePlanWeight() }
+
+// RoundtablePlanWeight says "Batch effort (%)"
+// in the language of msgs.
+func (msgs Messages) RoundtablePlanWeight() string {
+	return Catalog.Format(msgs.locale, "roundtablePlanWeight", nil)
+}
+
+// RoundtablePlanMode says "{mode}"
+// in the language the app shows.
+func RoundtablePlanMode(mode string) string { return In(i18n.Locale()).RoundtablePlanMode(mode) }
+
+// RoundtablePlanMode says "{mode}"
+// in the language of msgs.
+func (msgs Messages) RoundtablePlanMode(mode string) string {
+	return Catalog.Format(msgs.locale, "roundtablePlanMode", map[string]any{"mode": mode})
+}
+
+// RoundtablePlanModeSerial says "Serial"
+// in the language the app shows.
+func RoundtablePlanModeSerial() string { return In(i18n.Locale()).RoundtablePlanModeSerial() }
+
+// RoundtablePlanModeSerial says "Serial"
+// in the language of msgs.
+func (msgs Messages) RoundtablePlanModeSerial() string {
+	return Catalog.Format(msgs.locale, "roundtablePlanModeSerial", nil)
+}
+
+// RoundtablePlanModeParallel says "Parallel"
+// in the language the app shows.
+func RoundtablePlanModeParallel() string { return In(i18n.Locale()).RoundtablePlanModeParallel() }
+
+// RoundtablePlanModeParallel says "Parallel"
+// in the language of msgs.
+func (msgs Messages) RoundtablePlanModeParallel() string {
+	return Catalog.Format(msgs.locale, "roundtablePlanModeParallel", nil)
+}
+
+// RoundtablePlanParallel says "Run independent read-only steps in parallel"
+// in the language the app shows.
+func RoundtablePlanParallel() string { return In(i18n.Locale()).RoundtablePlanParallel() }
+
+// RoundtablePlanParallel says "Run independent read-only steps in parallel"
+// in the language of msgs.
+func (msgs Messages) RoundtablePlanParallel() string {
+	return Catalog.Format(msgs.locale, "roundtablePlanParallel", nil)
+}
+
+// RoundtablePlanVerifyStep says "Verification step"
+// in the language the app shows.
+func RoundtablePlanVerifyStep() string { return In(i18n.Locale()).RoundtablePlanVerifyStep() }
+
+// RoundtablePlanVerifyStep says "Verification step"
+// in the language of msgs.
+func (msgs Messages) RoundtablePlanVerifyStep() string {
+	return Catalog.Format(msgs.locale, "roundtablePlanVerifyStep", nil)
+}
+
+// RoundtablePlanConfirmHint says "Execution runs each step with its owner's role; failed checks go back to the same owner."
+// in the language the app shows.
+func RoundtablePlanConfirmHint() string { return In(i18n.Locale()).RoundtablePlanConfirmHint() }
+
+// RoundtablePlanConfirmHint says "Execution runs each step with its owner's role; failed checks go back to the same owner."
+// in the language of msgs.
+func (msgs Messages) RoundtablePlanConfirmHint() string {
+	return Catalog.Format(msgs.locale, "roundtablePlanConfirmHint", nil)
+}
+
+// RoundtablePlanSteps says "{n, plural, one {# step} other {# steps}}"
+// in the language the app shows.
+func RoundtablePlanSteps(n int) string { return In(i18n.Locale()).RoundtablePlanSteps(n) }
+
+// RoundtablePlanSteps says "{n, plural, one {# step} other {# steps}}"
+// in the language of msgs.
+func (msgs Messages) RoundtablePlanSteps(n int) string {
+	return Catalog.Format(msgs.locale, "roundtablePlanSteps", map[string]any{"n": n})
+}
+
+// RoundtablePlanReady says "{n, plural, one {# ready} other {# ready}}"
+// in the language the app shows.
+func RoundtablePlanReady(n int) string { return In(i18n.Locale()).RoundtablePlanReady(n) }
+
+// RoundtablePlanReady says "{n, plural, one {# ready} other {# ready}}"
+// in the language of msgs.
+func (msgs Messages) RoundtablePlanReady(n int) string {
+	return Catalog.Format(msgs.locale, "roundtablePlanReady", map[string]any{"n": n})
+}
+
+// RoundtablePlanStepStatusReady says "Ready"
+// in the language the app shows.
+func RoundtablePlanStepStatusReady() string { return In(i18n.Locale()).RoundtablePlanStepStatusReady() }
+
+// RoundtablePlanStepStatusReady says "Ready"
+// in the language of msgs.
+func (msgs Messages) RoundtablePlanStepStatusReady() string {
+	return Catalog.Format(msgs.locale, "roundtablePlanStepStatus_ready", nil)
+}
+
+// RoundtablePlanStepStatusWaiting says "Waiting"
+// in the language the app shows.
+func RoundtablePlanStepStatusWaiting() string {
+	return In(i18n.Locale()).RoundtablePlanStepStatusWaiting()
+}
+
+// RoundtablePlanStepStatusWaiting says "Waiting"
+// in the language of msgs.
+func (msgs Messages) RoundtablePlanStepStatusWaiting() string {
+	return Catalog.Format(msgs.locale, "roundtablePlanStepStatus_waiting", nil)
+}
+
+// RoundtablePlanStepStatusRunning says "Running"
+// in the language the app shows.
+func RoundtablePlanStepStatusRunning() string {
+	return In(i18n.Locale()).RoundtablePlanStepStatusRunning()
+}
+
+// RoundtablePlanStepStatusRunning says "Running"
+// in the language of msgs.
+func (msgs Messages) RoundtablePlanStepStatusRunning() string {
+	return Catalog.Format(msgs.locale, "roundtablePlanStepStatus_running", nil)
+}
+
+// RoundtablePlanStepStatusPassed says "Passed"
+// in the language the app shows.
+func RoundtablePlanStepStatusPassed() string {
+	return In(i18n.Locale()).RoundtablePlanStepStatusPassed()
+}
+
+// RoundtablePlanStepStatusPassed says "Passed"
+// in the language of msgs.
+func (msgs Messages) RoundtablePlanStepStatusPassed() string {
+	return Catalog.Format(msgs.locale, "roundtablePlanStepStatus_passed", nil)
+}
+
+// RoundtablePlanStepStatusFailed says "Failed"
+// in the language the app shows.
+func RoundtablePlanStepStatusFailed() string {
+	return In(i18n.Locale()).RoundtablePlanStepStatusFailed()
+}
+
+// RoundtablePlanStepStatusFailed says "Failed"
+// in the language of msgs.
+func (msgs Messages) RoundtablePlanStepStatusFailed() string {
+	return Catalog.Format(msgs.locale, "roundtablePlanStepStatus_failed", nil)
+}
+
+// RoundtablePlanDepends says "After: {steps}"
+// in the language the app shows.
+func RoundtablePlanDepends(steps string) string {
+	return In(i18n.Locale()).RoundtablePlanDepends(steps)
+}
+
+// RoundtablePlanDepends says "After: {steps}"
+// in the language of msgs.
+func (msgs Messages) RoundtablePlanDepends(steps string) string {
+	return Catalog.Format(msgs.locale, "roundtablePlanDepends", map[string]any{"steps": steps})
+}
+
+// RoundtablePlanDeliverable says "Deliverable: {path}"
+// in the language the app shows.
+func RoundtablePlanDeliverable(path string) string {
+	return In(i18n.Locale()).RoundtablePlanDeliverable(path)
+}
+
+// RoundtablePlanDeliverable says "Deliverable: {path}"
+// in the language of msgs.
+func (msgs Messages) RoundtablePlanDeliverable(path string) string {
+	return Catalog.Format(msgs.locale, "roundtablePlanDeliverable", map[string]any{"path": path})
+}
+
+// RoundtablePlanAcceptance says "{text} ({check})"
+// in the language the app shows.
+func RoundtablePlanAcceptance(text string, check string) string {
+	return In(i18n.Locale()).RoundtablePlanAcceptance(text, check)
+}
+
+// RoundtablePlanAcceptance says "{text} ({check})"
+// in the language of msgs.
+func (msgs Messages) RoundtablePlanAcceptance(text string, check string) string {
+	return Catalog.Format(msgs.locale, "roundtablePlanAcceptance", map[string]any{"text": text, "check": check})
+}
+
+// RoundtablePlanCheckPassed says "passed"
+// in the language the app shows.
+func RoundtablePlanCheckPassed() string { return In(i18n.Locale()).RoundtablePlanCheckPassed() }
+
+// RoundtablePlanCheckPassed says "passed"
+// in the language of msgs.
+func (msgs Messages) RoundtablePlanCheckPassed() string {
+	return Catalog.Format(msgs.locale, "roundtablePlanCheckPassed", nil)
+}
+
+// RoundtablePlanCheckFailed says "failed"
+// in the language the app shows.
+func RoundtablePlanCheckFailed() string { return In(i18n.Locale()).RoundtablePlanCheckFailed() }
+
+// RoundtablePlanCheckFailed says "failed"
+// in the language of msgs.
+func (msgs Messages) RoundtablePlanCheckFailed() string {
+	return Catalog.Format(msgs.locale, "roundtablePlanCheckFailed", nil)
+}
+
+// RoundtablePlanStale says "{n, plural, one {# step uses an older template version} other {# steps use older template versions}}"
+// in the language the app shows.
+func RoundtablePlanStale(n int) string { return In(i18n.Locale()).RoundtablePlanStale(n) }
+
+// RoundtablePlanStale says "{n, plural, one {# step uses an older template version} other {# steps use older template versions}}"
+// in the language of msgs.
+func (msgs Messages) RoundtablePlanStale(n int) string {
+	return Catalog.Format(msgs.locale, "roundtablePlanStale", map[string]any{"n": n})
+}
+
+// RoundtablePlanStaleHint says "These steps keep the prompt captured when the plan was drafted."
+// in the language the app shows.
+func RoundtablePlanStaleHint() string { return In(i18n.Locale()).RoundtablePlanStaleHint() }
+
+// RoundtablePlanStaleHint says "These steps keep the prompt captured when the plan was drafted."
+// in the language of msgs.
+func (msgs Messages) RoundtablePlanStaleHint() string {
+	return Catalog.Format(msgs.locale, "roundtablePlanStaleHint", nil)
+}
+
+// RoundtablePlanFailedHint says "The plan did not pass acceptance or the quality gate, so the meeting stopped. Review the reasons below, then adjust t…"
+// in the language the app shows.
+func RoundtablePlanFailedHint() string { return In(i18n.Locale()).RoundtablePlanFailedHint() }
+
+// RoundtablePlanFailedHint says "The plan did not pass acceptance or the quality gate, so the meeting stopped. Review the reasons below, then adjust t…"
+// in the language of msgs.
+func (msgs Messages) RoundtablePlanFailedHint() string {
+	return Catalog.Format(msgs.locale, "roundtablePlanFailedHint", nil)
+}
+
+// RoundtablePlanPausedHint says "The plan paused after repeated failures. Adjust the failed step or retry it before continuing."
+// in the language the app shows.
+func RoundtablePlanPausedHint() string { return In(i18n.Locale()).RoundtablePlanPausedHint() }
+
+// RoundtablePlanPausedHint says "The plan paused after repeated failures. Adjust the failed step or retry it before continuing."
+// in the language of msgs.
+func (msgs Messages) RoundtablePlanPausedHint() string {
+	return Catalog.Format(msgs.locale, "roundtablePlanPausedHint", nil)
+}
+
+// RoundtablePlanReopen says "Adjust and rerun"
+// in the language the app shows.
+func RoundtablePlanReopen() string { return In(i18n.Locale()).RoundtablePlanReopen() }
+
+// RoundtablePlanReopen says "Adjust and rerun"
+// in the language of msgs.
+func (msgs Messages) RoundtablePlanReopen() string {
+	return Catalog.Format(msgs.locale, "roundtablePlanReopen", nil)
+}
+
+// RoundtablePlanRetryFailed says "Retry only the failed step"
+// in the language the app shows.
+func RoundtablePlanRetryFailed() string { return In(i18n.Locale()).RoundtablePlanRetryFailed() }
+
+// RoundtablePlanRetryFailed says "Retry only the failed step"
+// in the language of msgs.
+func (msgs Messages) RoundtablePlanRetryFailed() string {
+	return Catalog.Format(msgs.locale, "roundtablePlanRetryFailed", nil)
+}
+
+// RoundtablePlanRetryQualityFailures says "Reopen failed checks only"
+// in the language the app shows.
+func RoundtablePlanRetryQualityFailures() string {
+	return In(i18n.Locale()).RoundtablePlanRetryQualityFailures()
+}
+
+// RoundtablePlanRetryQualityFailures says "Reopen failed checks only"
+// in the language of msgs.
+func (msgs Messages) RoundtablePlanRetryQualityFailures() string {
+	return Catalog.Format(msgs.locale, "roundtablePlanRetryQualityFailures", nil)
+}
+
+// RoundtableEvidenceView says "Evidence"
+// in the language the app shows.
+func RoundtableEvidenceView() string { return In(i18n.Locale()).RoundtableEvidenceView() }
+
+// RoundtableEvidenceView says "Evidence"
+// in the language of msgs.
+func (msgs Messages) RoundtableEvidenceView() string {
+	return Catalog.Format(msgs.locale, "roundtableEvidenceView", nil)
+}
+
+// RoundtableEvidenceEmpty says "Evidence appears after plan steps run."
+// in the language the app shows.
+func RoundtableEvidenceEmpty() string { return In(i18n.Locale()).RoundtableEvidenceEmpty() }
+
+// RoundtableEvidenceEmpty says "Evidence appears after plan steps run."
+// in the language of msgs.
+func (msgs Messages) RoundtableEvidenceEmpty() string {
+	return Catalog.Format(msgs.locale, "roundtableEvidenceEmpty", nil)
+}
+
+// RoundtableEvidenceSource says "From message {id}"
+// in the language the app shows.
+func RoundtableEvidenceSource(id string) string {
+	return In(i18n.Locale()).RoundtableEvidenceSource(id)
+}
+
+// RoundtableEvidenceSource says "From message {id}"
+// in the language of msgs.
+func (msgs Messages) RoundtableEvidenceSource(id string) string {
+	return Catalog.Format(msgs.locale, "roundtableEvidenceSource", map[string]any{"id": id})
+}
+
+// RoundtableEvidenceInput says "Injected: {text}"
+// in the language the app shows.
+func RoundtableEvidenceInput(text string) string {
+	return In(i18n.Locale()).RoundtableEvidenceInput(text)
+}
+
+// RoundtableEvidenceInput says "Injected: {text}"
+// in the language of msgs.
+func (msgs Messages) RoundtableEvidenceInput(text string) string {
+	return Catalog.Format(msgs.locale, "roundtableEvidenceInput", map[string]any{"text": text})
+}
+
+// RoundtableEvidenceFiles says "Files: {paths}"
+// in the language the app shows.
+func RoundtableEvidenceFiles(paths string) string {
+	return In(i18n.Locale()).RoundtableEvidenceFiles(paths)
+}
+
+// RoundtableEvidenceFiles says "Files: {paths}"
+// in the language of msgs.
+func (msgs Messages) RoundtableEvidenceFiles(paths string) string {
+	return Catalog.Format(msgs.locale, "roundtableEvidenceFiles", map[string]any{"paths": paths})
+}
+
+// RoundtableEvidenceTools says "{n, plural, one {# tool call} other {# tool calls}}"
+// in the language the app shows.
+func RoundtableEvidenceTools(n int) string { return In(i18n.Locale()).RoundtableEvidenceTools(n) }
+
+// RoundtableEvidenceTools says "{n, plural, one {# tool call} other {# tool calls}}"
+// in the language of msgs.
+func (msgs Messages) RoundtableEvidenceTools(n int) string {
+	return Catalog.Format(msgs.locale, "roundtableEvidenceTools", map[string]any{"n": n})
+}
+
+// RoundtableRoleStats says "Role signals"
+// in the language the app shows.
+func RoundtableRoleStats() string { return In(i18n.Locale()).RoundtableRoleStats() }
+
+// RoundtableRoleStats says "Role signals"
+// in the language of msgs.
+func (msgs Messages) RoundtableRoleStats() string {
+	return Catalog.Format(msgs.locale, "roundtableRoleStats", nil)
+}
+
+// RoundtableRoleStatValues says "{runs} runs · {retries} retries · {rejected} rejected · {rewrites} decision rewrites · {violations} violations"
+// in the language the app shows.
+func RoundtableRoleStatValues(runs string, retries string, rejected string, rewrites string, violations string) string {
+	return In(i18n.Locale()).RoundtableRoleStatValues(runs, retries, rejected, rewrites, violations)
+}
+
+// RoundtableRoleStatValues says "{runs} runs · {retries} retries · {rejected} rejected · {rewrites} decision rewrites · {violations} violations"
+// in the language of msgs.
+func (msgs Messages) RoundtableRoleStatValues(runs string, retries string, rejected string, rewrites string, violations string) string {
+	return Catalog.Format(msgs.locale, "roundtableRoleStatValues", map[string]any{"runs": runs, "retries": retries, "rejected": rejected, "rewrites": rewrites, "violations": violations})
+}
+
+// RoundtableBlackboardEmpty says "Findings, conflicts and the decision will appear here as the playbook runs."
+// in the language the app shows.
+func RoundtableBlackboardEmpty() string { return In(i18n.Locale()).RoundtableBlackboardEmpty() }
+
+// RoundtableBlackboardEmpty says "Findings, conflicts and the decision will appear here as the playbook runs."
+// in the language of msgs.
+func (msgs Messages) RoundtableBlackboardEmpty() string {
+	return Catalog.Format(msgs.locale, "roundtableBlackboardEmpty", nil)
+}
+
+// RoundtableBlackboardGoal says "Goal"
+// in the language the app shows.
+func RoundtableBlackboardGoal() string { return In(i18n.Locale()).RoundtableBlackboardGoal() }
+
+// RoundtableBlackboardGoal says "Goal"
+// in the language of msgs.
+func (msgs Messages) RoundtableBlackboardGoal() string {
+	return Catalog.Format(msgs.locale, "roundtableBlackboardGoal", nil)
+}
+
+// RoundtableBlackboardDecision says "Decision"
+// in the language the app shows.
+func RoundtableBlackboardDecision() string { return In(i18n.Locale()).RoundtableBlackboardDecision() }
+
+// RoundtableBlackboardDecision says "Decision"
+// in the language of msgs.
+func (msgs Messages) RoundtableBlackboardDecision() string {
+	return Catalog.Format(msgs.locale, "roundtableBlackboardDecision", nil)
+}
+
+// RoundtableBlackboardConflicts says "{n, plural, one {# conflict} other {# conflicts}}"
+// in the language the app shows.
+func RoundtableBlackboardConflicts(n int) string {
+	return In(i18n.Locale()).RoundtableBlackboardConflicts(n)
+}
+
+// RoundtableBlackboardConflicts says "{n, plural, one {# conflict} other {# conflicts}}"
+// in the language of msgs.
+func (msgs Messages) RoundtableBlackboardConflicts(n int) string {
+	return Catalog.Format(msgs.locale, "roundtableBlackboardConflicts", map[string]any{"n": n})
+}
+
+// RoundtableBlackboardConflictOpen says "Open"
+// in the language the app shows.
+func RoundtableBlackboardConflictOpen() string {
+	return In(i18n.Locale()).RoundtableBlackboardConflictOpen()
+}
+
+// RoundtableBlackboardConflictOpen says "Open"
+// in the language of msgs.
+func (msgs Messages) RoundtableBlackboardConflictOpen() string {
+	return Catalog.Format(msgs.locale, "roundtableBlackboardConflictOpen", nil)
+}
+
+// RoundtableBlackboardConflictResolved says "Resolved"
+// in the language the app shows.
+func RoundtableBlackboardConflictResolved() string {
+	return In(i18n.Locale()).RoundtableBlackboardConflictResolved()
+}
+
+// RoundtableBlackboardConflictResolved says "Resolved"
+// in the language of msgs.
+func (msgs Messages) RoundtableBlackboardConflictResolved() string {
+	return Catalog.Format(msgs.locale, "roundtableBlackboardConflictResolved", nil)
+}
+
+// RoundtableBlackboardConflictDeferred says "Deferred"
+// in the language the app shows.
+func RoundtableBlackboardConflictDeferred() string {
+	return In(i18n.Locale()).RoundtableBlackboardConflictDeferred()
+}
+
+// RoundtableBlackboardConflictDeferred says "Deferred"
+// in the language of msgs.
+func (msgs Messages) RoundtableBlackboardConflictDeferred() string {
+	return Catalog.Format(msgs.locale, "roundtableBlackboardConflictDeferred", nil)
+}
+
+// RoundtableBlackboardOpen says "{n, plural, one {# open question} other {# open questions}}"
+// in the language the app shows.
+func RoundtableBlackboardOpen(n int) string { return In(i18n.Locale()).RoundtableBlackboardOpen(n) }
+
+// RoundtableBlackboardOpen says "{n, plural, one {# open question} other {# open questions}}"
+// in the language of msgs.
+func (msgs Messages) RoundtableBlackboardOpen(n int) string {
+	return Catalog.Format(msgs.locale, "roundtableBlackboardOpen", map[string]any{"n": n})
+}
+
+// RoundtableBlackboardFindings says "Findings by phase"
+// in the language the app shows.
+func RoundtableBlackboardFindings() string { return In(i18n.Locale()).RoundtableBlackboardFindings() }
+
+// RoundtableBlackboardFindings says "Findings by phase"
+// in the language of msgs.
+func (msgs Messages) RoundtableBlackboardFindings() string {
+	return Catalog.Format(msgs.locale, "roundtableBlackboardFindings", nil)
+}
+
 // RoundtableGraphNodes says "Execution nodes"
 // in the language the app shows.
 func RoundtableGraphNodes() string { return In(i18n.Locale()).RoundtableGraphNodes() }
@@ -24048,6 +25484,16 @@ func (msgs Messages) RoundtableExecutor() string {
 	return Catalog.Format(msgs.locale, "roundtableExecutor", nil)
 }
 
+// RoundtableInstance says "Instance"
+// in the language the app shows.
+func RoundtableInstance() string { return In(i18n.Locale()).RoundtableInstance() }
+
+// RoundtableInstance says "Instance"
+// in the language of msgs.
+func (msgs Messages) RoundtableInstance() string {
+	return Catalog.Format(msgs.locale, "roundtableInstance", nil)
+}
+
 // RoundtableType says "Type"
 // in the language the app shows.
 func RoundtableType() string { return In(i18n.Locale()).RoundtableType() }
@@ -24226,6 +25672,26 @@ func RoundtableNodeMemory() string { return In(i18n.Locale()).RoundtableNodeMemo
 // in the language of msgs.
 func (msgs Messages) RoundtableNodeMemory() string {
 	return Catalog.Format(msgs.locale, "roundtableNodeMemory", nil)
+}
+
+// RoundtableNodeGate says "Quality gate"
+// in the language the app shows.
+func RoundtableNodeGate() string { return In(i18n.Locale()).RoundtableNodeGate() }
+
+// RoundtableNodeGate says "Quality gate"
+// in the language of msgs.
+func (msgs Messages) RoundtableNodeGate() string {
+	return Catalog.Format(msgs.locale, "roundtableNodeGate", nil)
+}
+
+// RoundtableNodeMatch says "Role match"
+// in the language the app shows.
+func RoundtableNodeMatch() string { return In(i18n.Locale()).RoundtableNodeMatch() }
+
+// RoundtableNodeMatch says "Role match"
+// in the language of msgs.
+func (msgs Messages) RoundtableNodeMatch() string {
+	return Catalog.Format(msgs.locale, "roundtableNodeMatch", nil)
 }
 
 // RoundtableNodeDecision says "Decision"
@@ -24540,4 +26006,638 @@ func RoundtableGroupMemory() string { return In(i18n.Locale()).RoundtableGroupMe
 // in the language of msgs.
 func (msgs Messages) RoundtableGroupMemory() string {
 	return Catalog.Format(msgs.locale, "roundtableGroupMemory", nil)
+}
+
+// RoundtableTemplateDesignReviewIntent says "Review a design or proposal"
+// in the language the app shows.
+func RoundtableTemplateDesignReviewIntent() string {
+	return In(i18n.Locale()).RoundtableTemplateDesignReviewIntent()
+}
+
+// RoundtableTemplateDesignReviewIntent says "Review a design or proposal"
+// in the language of msgs.
+func (msgs Messages) RoundtableTemplateDesignReviewIntent() string {
+	return Catalog.Format(msgs.locale, "roundtableTemplateDesignReviewIntent", nil)
+}
+
+// RoundtableTemplateDiagnosisIntent says "Diagnose a failure or regression"
+// in the language the app shows.
+func RoundtableTemplateDiagnosisIntent() string {
+	return In(i18n.Locale()).RoundtableTemplateDiagnosisIntent()
+}
+
+// RoundtableTemplateDiagnosisIntent says "Diagnose a failure or regression"
+// in the language of msgs.
+func (msgs Messages) RoundtableTemplateDiagnosisIntent() string {
+	return Catalog.Format(msgs.locale, "roundtableTemplateDiagnosisIntent", nil)
+}
+
+// RoundtableTemplateVerificationIntent says "Verify a set of changes"
+// in the language the app shows.
+func RoundtableTemplateVerificationIntent() string {
+	return In(i18n.Locale()).RoundtableTemplateVerificationIntent()
+}
+
+// RoundtableTemplateVerificationIntent says "Verify a set of changes"
+// in the language of msgs.
+func (msgs Messages) RoundtableTemplateVerificationIntent() string {
+	return Catalog.Format(msgs.locale, "roundtableTemplateVerificationIntent", nil)
+}
+
+// RoundtableAnnouncementGenerate says "Generate announcement"
+// in the language the app shows.
+func RoundtableAnnouncementGenerate() string {
+	return In(i18n.Locale()).RoundtableAnnouncementGenerate()
+}
+
+// RoundtableAnnouncementGenerate says "Generate announcement"
+// in the language of msgs.
+func (msgs Messages) RoundtableAnnouncementGenerate() string {
+	return Catalog.Format(msgs.locale, "roundtableAnnouncementGenerate", nil)
+}
+
+// RoundtableAnnouncementGenerated says "Generate from {flow}; members: {owners}"
+// in the language the app shows.
+func RoundtableAnnouncementGenerated(flow string, owners string) string {
+	return In(i18n.Locale()).RoundtableAnnouncementGenerated(flow, owners)
+}
+
+// RoundtableAnnouncementGenerated says "Generate from {flow}; members: {owners}"
+// in the language of msgs.
+func (msgs Messages) RoundtableAnnouncementGenerated(flow string, owners string) string {
+	return Catalog.Format(msgs.locale, "roundtableAnnouncementGenerated", map[string]any{"flow": flow, "owners": owners})
+}
+
+// RoundtablePlanReflection says "Run reflection"
+// in the language the app shows.
+func RoundtablePlanReflection() string { return In(i18n.Locale()).RoundtablePlanReflection() }
+
+// RoundtablePlanReflection says "Run reflection"
+// in the language of msgs.
+func (msgs Messages) RoundtablePlanReflection() string {
+	return Catalog.Format(msgs.locale, "roundtablePlanReflection", nil)
+}
+
+// RoundtablePlanSuggestion says "Review {name} v{version}: {reason}"
+// in the language the app shows.
+func RoundtablePlanSuggestion(name string, version string, reason string) string {
+	return In(i18n.Locale()).RoundtablePlanSuggestion(name, version, reason)
+}
+
+// RoundtablePlanSuggestion says "Review {name} v{version}: {reason}"
+// in the language of msgs.
+func (msgs Messages) RoundtablePlanSuggestion(name string, version string, reason string) string {
+	return Catalog.Format(msgs.locale, "roundtablePlanSuggestion", map[string]any{"name": name, "version": version, "reason": reason})
+}
+
+// RoundtablePlanDecisionEvidence says "Decision evidence: {steps}"
+// in the language the app shows.
+func RoundtablePlanDecisionEvidence(steps string) string {
+	return In(i18n.Locale()).RoundtablePlanDecisionEvidence(steps)
+}
+
+// RoundtablePlanDecisionEvidence says "Decision evidence: {steps}"
+// in the language of msgs.
+func (msgs Messages) RoundtablePlanDecisionEvidence(steps string) string {
+	return Catalog.Format(msgs.locale, "roundtablePlanDecisionEvidence", map[string]any{"steps": steps})
+}
+
+// RoundtablePlanAddStep says "Add step"
+// in the language the app shows.
+func RoundtablePlanAddStep() string { return In(i18n.Locale()).RoundtablePlanAddStep() }
+
+// RoundtablePlanAddStep says "Add step"
+// in the language of msgs.
+func (msgs Messages) RoundtablePlanAddStep() string {
+	return Catalog.Format(msgs.locale, "roundtablePlanAddStep", nil)
+}
+
+// RoundtablePlanRefresh says "Refresh to current templates"
+// in the language the app shows.
+func RoundtablePlanRefresh() string { return In(i18n.Locale()).RoundtablePlanRefresh() }
+
+// RoundtablePlanRefresh says "Refresh to current templates"
+// in the language of msgs.
+func (msgs Messages) RoundtablePlanRefresh() string {
+	return Catalog.Format(msgs.locale, "roundtablePlanRefresh", nil)
+}
+
+// RoundtableWelcome says "Meeting brief"
+// in the language the app shows.
+func RoundtableWelcome() string { return In(i18n.Locale()).RoundtableWelcome() }
+
+// RoundtableWelcome says "Meeting brief"
+// in the language of msgs.
+func (msgs Messages) RoundtableWelcome() string {
+	return Catalog.Format(msgs.locale, "roundtableWelcome", nil)
+}
+
+// RoundtableTemplateDesignReviewWelcome says "First time with this template? State the goal and acceptance before members take positions."
+// in the language the app shows.
+func RoundtableTemplateDesignReviewWelcome() string {
+	return In(i18n.Locale()).RoundtableTemplateDesignReviewWelcome()
+}
+
+// RoundtableTemplateDesignReviewWelcome says "First time with this template? State the goal and acceptance before members take positions."
+// in the language of msgs.
+func (msgs Messages) RoundtableTemplateDesignReviewWelcome() string {
+	return Catalog.Format(msgs.locale, "roundtableTemplateDesignReviewWelcome", nil)
+}
+
+// RoundtableTemplateDiagnosisWelcome says "Reproduce first, then discuss causes; mark guesses without evidence as open."
+// in the language the app shows.
+func RoundtableTemplateDiagnosisWelcome() string {
+	return In(i18n.Locale()).RoundtableTemplateDiagnosisWelcome()
+}
+
+// RoundtableTemplateDiagnosisWelcome says "Reproduce first, then discuss causes; mark guesses without evidence as open."
+// in the language of msgs.
+func (msgs Messages) RoundtableTemplateDiagnosisWelcome() string {
+	return Catalog.Format(msgs.locale, "roundtableTemplateDiagnosisWelcome", nil)
+}
+
+// RoundtableTemplateVerificationWelcome says "List the acceptance checks first, then mark each one against the current change."
+// in the language the app shows.
+func RoundtableTemplateVerificationWelcome() string {
+	return In(i18n.Locale()).RoundtableTemplateVerificationWelcome()
+}
+
+// RoundtableTemplateVerificationWelcome says "List the acceptance checks first, then mark each one against the current change."
+// in the language of msgs.
+func (msgs Messages) RoundtableTemplateVerificationWelcome() string {
+	return Catalog.Format(msgs.locale, "roundtableTemplateVerificationWelcome", nil)
+}
+
+// RoundtablePlanDynamicRole says "Dynamic role: {name}"
+// in the language the app shows.
+func RoundtablePlanDynamicRole(name string) string {
+	return In(i18n.Locale()).RoundtablePlanDynamicRole(name)
+}
+
+// RoundtablePlanDynamicRole says "Dynamic role: {name}"
+// in the language of msgs.
+func (msgs Messages) RoundtablePlanDynamicRole(name string) string {
+	return Catalog.Format(msgs.locale, "roundtablePlanDynamicRole", map[string]any{"name": name})
+}
+
+// RoundtablePlanQualityErrors says "Rule gate: {errors}"
+// in the language the app shows.
+func RoundtablePlanQualityErrors(errors string) string {
+	return In(i18n.Locale()).RoundtablePlanQualityErrors(errors)
+}
+
+// RoundtablePlanQualityErrors says "Rule gate: {errors}"
+// in the language of msgs.
+func (msgs Messages) RoundtablePlanQualityErrors(errors string) string {
+	return Catalog.Format(msgs.locale, "roundtablePlanQualityErrors", map[string]any{"errors": errors})
+}
+
+// RoundtablePlanConflictMissingEvidence says "No evidence recorded for this side"
+// in the language the app shows.
+func RoundtablePlanConflictMissingEvidence() string {
+	return In(i18n.Locale()).RoundtablePlanConflictMissingEvidence()
+}
+
+// RoundtablePlanConflictMissingEvidence says "No evidence recorded for this side"
+// in the language of msgs.
+func (msgs Messages) RoundtablePlanConflictMissingEvidence() string {
+	return Catalog.Format(msgs.locale, "roundtablePlanConflictMissingEvidence", nil)
+}
+
+// RoundtablePlanSource says "Source plan card"
+// in the language the app shows.
+func RoundtablePlanSource() string { return In(i18n.Locale()).RoundtablePlanSource() }
+
+// RoundtablePlanSource says "Source plan card"
+// in the language of msgs.
+func (msgs Messages) RoundtablePlanSource() string {
+	return Catalog.Format(msgs.locale, "roundtablePlanSource", nil)
+}
+
+// PrefsRoundtableTemplateExamples says "Examples"
+// in the language the app shows.
+func PrefsRoundtableTemplateExamples() string {
+	return In(i18n.Locale()).PrefsRoundtableTemplateExamples()
+}
+
+// PrefsRoundtableTemplateExamples says "Examples"
+// in the language of msgs.
+func (msgs Messages) PrefsRoundtableTemplateExamples() string {
+	return Catalog.Format(msgs.locale, "prefsRoundtableTemplateExamples", nil)
+}
+
+// PrefsRoundtableTemplateExamplesCount says "{n, plural, one {# example} other {# examples}}"
+// in the language the app shows.
+func PrefsRoundtableTemplateExamplesCount(n int) string {
+	return In(i18n.Locale()).PrefsRoundtableTemplateExamplesCount(n)
+}
+
+// PrefsRoundtableTemplateExamplesCount says "{n, plural, one {# example} other {# examples}}"
+// in the language of msgs.
+func (msgs Messages) PrefsRoundtableTemplateExamplesCount(n int) string {
+	return Catalog.Format(msgs.locale, "prefsRoundtableTemplateExamplesCount", map[string]any{"n": n})
+}
+
+// PrefsRoundtableTemplateExampleInput says "Example input"
+// in the language the app shows.
+func PrefsRoundtableTemplateExampleInput() string {
+	return In(i18n.Locale()).PrefsRoundtableTemplateExampleInput()
+}
+
+// PrefsRoundtableTemplateExampleInput says "Example input"
+// in the language of msgs.
+func (msgs Messages) PrefsRoundtableTemplateExampleInput() string {
+	return Catalog.Format(msgs.locale, "prefsRoundtableTemplateExampleInput", nil)
+}
+
+// PrefsRoundtableTemplateExampleOutput says "Expected output"
+// in the language the app shows.
+func PrefsRoundtableTemplateExampleOutput() string {
+	return In(i18n.Locale()).PrefsRoundtableTemplateExampleOutput()
+}
+
+// PrefsRoundtableTemplateExampleOutput says "Expected output"
+// in the language of msgs.
+func (msgs Messages) PrefsRoundtableTemplateExampleOutput() string {
+	return Catalog.Format(msgs.locale, "prefsRoundtableTemplateExampleOutput", nil)
+}
+
+// PrefsRoundtableTemplateExampleAdd says "Add example"
+// in the language the app shows.
+func PrefsRoundtableTemplateExampleAdd() string {
+	return In(i18n.Locale()).PrefsRoundtableTemplateExampleAdd()
+}
+
+// PrefsRoundtableTemplateExampleAdd says "Add example"
+// in the language of msgs.
+func (msgs Messages) PrefsRoundtableTemplateExampleAdd() string {
+	return Catalog.Format(msgs.locale, "prefsRoundtableTemplateExampleAdd", nil)
+}
+
+// PrefsRoundtableTemplateHistory says "Version history"
+// in the language the app shows.
+func PrefsRoundtableTemplateHistory() string {
+	return In(i18n.Locale()).PrefsRoundtableTemplateHistory()
+}
+
+// PrefsRoundtableTemplateHistory says "Version history"
+// in the language of msgs.
+func (msgs Messages) PrefsRoundtableTemplateHistory() string {
+	return Catalog.Format(msgs.locale, "prefsRoundtableTemplateHistory", nil)
+}
+
+// PrefsRoundtableTemplateHistoryFor says "Version history: {name}"
+// in the language the app shows.
+func PrefsRoundtableTemplateHistoryFor(name string) string {
+	return In(i18n.Locale()).PrefsRoundtableTemplateHistoryFor(name)
+}
+
+// PrefsRoundtableTemplateHistoryFor says "Version history: {name}"
+// in the language of msgs.
+func (msgs Messages) PrefsRoundtableTemplateHistoryFor(name string) string {
+	return Catalog.Format(msgs.locale, "prefsRoundtableTemplateHistoryFor", map[string]any{"name": name})
+}
+
+// PrefsRoundtableTemplateRestored says "Restored {name} as version {version}"
+// in the language the app shows.
+func PrefsRoundtableTemplateRestored(name string, version string) string {
+	return In(i18n.Locale()).PrefsRoundtableTemplateRestored(name, version)
+}
+
+// PrefsRoundtableTemplateRestored says "Restored {name} as version {version}"
+// in the language of msgs.
+func (msgs Messages) PrefsRoundtableTemplateRestored(name string, version string) string {
+	return Catalog.Format(msgs.locale, "prefsRoundtableTemplateRestored", map[string]any{"name": name, "version": version})
+}
+
+// PrefsRoundtableTemplateIdentity says "Identity (one sentence: what this role owns)"
+// in the language the app shows.
+func PrefsRoundtableTemplateIdentity() string {
+	return In(i18n.Locale()).PrefsRoundtableTemplateIdentity()
+}
+
+// PrefsRoundtableTemplateIdentity says "Identity (one sentence: what this role owns)"
+// in the language of msgs.
+func (msgs Messages) PrefsRoundtableTemplateIdentity() string {
+	return Catalog.Format(msgs.locale, "prefsRoundtableTemplateIdentity", nil)
+}
+
+// PrefsRoundtableTemplateLimits says "Limits (one per line)"
+// in the language the app shows.
+func PrefsRoundtableTemplateLimits() string { return In(i18n.Locale()).PrefsRoundtableTemplateLimits() }
+
+// PrefsRoundtableTemplateLimits says "Limits (one per line)"
+// in the language of msgs.
+func (msgs Messages) PrefsRoundtableTemplateLimits() string {
+	return Catalog.Format(msgs.locale, "prefsRoundtableTemplateLimits", nil)
+}
+
+// PrefsRoundtableTemplateRequires says "Required inputs (comma separated)"
+// in the language the app shows.
+func PrefsRoundtableTemplateRequires() string {
+	return In(i18n.Locale()).PrefsRoundtableTemplateRequires()
+}
+
+// PrefsRoundtableTemplateRequires says "Required inputs (comma separated)"
+// in the language of msgs.
+func (msgs Messages) PrefsRoundtableTemplateRequires() string {
+	return Catalog.Format(msgs.locale, "prefsRoundtableTemplateRequires", nil)
+}
+
+// PrefsRoundtableTemplateRequiresValue says "Requires: {items}"
+// in the language the app shows.
+func PrefsRoundtableTemplateRequiresValue(items string) string {
+	return In(i18n.Locale()).PrefsRoundtableTemplateRequiresValue(items)
+}
+
+// PrefsRoundtableTemplateRequiresValue says "Requires: {items}"
+// in the language of msgs.
+func (msgs Messages) PrefsRoundtableTemplateRequiresValue(items string) string {
+	return Catalog.Format(msgs.locale, "prefsRoundtableTemplateRequiresValue", map[string]any{"items": items})
+}
+
+// PrefsRoundtableTemplateStanceChoices says "Stance choices (comma separated)"
+// in the language the app shows.
+func PrefsRoundtableTemplateStanceChoices() string {
+	return In(i18n.Locale()).PrefsRoundtableTemplateStanceChoices()
+}
+
+// PrefsRoundtableTemplateStanceChoices says "Stance choices (comma separated)"
+// in the language of msgs.
+func (msgs Messages) PrefsRoundtableTemplateStanceChoices() string {
+	return Catalog.Format(msgs.locale, "prefsRoundtableTemplateStanceChoices", nil)
+}
+
+// PrefsRoundtableTemplateOutputFormat says "Output format"
+// in the language the app shows.
+func PrefsRoundtableTemplateOutputFormat() string {
+	return In(i18n.Locale()).PrefsRoundtableTemplateOutputFormat()
+}
+
+// PrefsRoundtableTemplateOutputFormat says "Output format"
+// in the language of msgs.
+func (msgs Messages) PrefsRoundtableTemplateOutputFormat() string {
+	return Catalog.Format(msgs.locale, "prefsRoundtableTemplateOutputFormat", nil)
+}
+
+// PrefsRoundtableTemplateOutputFields says "Output fields (comma separated)"
+// in the language the app shows.
+func PrefsRoundtableTemplateOutputFields() string {
+	return In(i18n.Locale()).PrefsRoundtableTemplateOutputFields()
+}
+
+// PrefsRoundtableTemplateOutputFields says "Output fields (comma separated)"
+// in the language of msgs.
+func (msgs Messages) PrefsRoundtableTemplateOutputFields() string {
+	return Catalog.Format(msgs.locale, "prefsRoundtableTemplateOutputFields", nil)
+}
+
+// PrefsRoundtableTemplateOutputSchema says "Field types (JSON or design shorthand)"
+// in the language the app shows.
+func PrefsRoundtableTemplateOutputSchema() string {
+	return In(i18n.Locale()).PrefsRoundtableTemplateOutputSchema()
+}
+
+// PrefsRoundtableTemplateOutputSchema says "Field types (JSON or design shorthand)"
+// in the language of msgs.
+func (msgs Messages) PrefsRoundtableTemplateOutputSchema() string {
+	return Catalog.Format(msgs.locale, "prefsRoundtableTemplateOutputSchema", nil)
+}
+
+// PrefsRoundtableTemplatePromptPreview says "Prompt preview"
+// in the language the app shows.
+func PrefsRoundtableTemplatePromptPreview() string {
+	return In(i18n.Locale()).PrefsRoundtableTemplatePromptPreview()
+}
+
+// PrefsRoundtableTemplatePromptPreview says "Prompt preview"
+// in the language of msgs.
+func (msgs Messages) PrefsRoundtableTemplatePromptPreview() string {
+	return Catalog.Format(msgs.locale, "prefsRoundtableTemplatePromptPreview", nil)
+}
+
+// PrefsRoundtableTemplateInjectedInputs says "Injected context (comma separated)"
+// in the language the app shows.
+func PrefsRoundtableTemplateInjectedInputs() string {
+	return In(i18n.Locale()).PrefsRoundtableTemplateInjectedInputs()
+}
+
+// PrefsRoundtableTemplateInjectedInputs says "Injected context (comma separated)"
+// in the language of msgs.
+func (msgs Messages) PrefsRoundtableTemplateInjectedInputs() string {
+	return Catalog.Format(msgs.locale, "prefsRoundtableTemplateInjectedInputs", nil)
+}
+
+// PrefsRoundtableTemplateValidatedInputs says "Required context (comma separated)"
+// in the language the app shows.
+func PrefsRoundtableTemplateValidatedInputs() string {
+	return In(i18n.Locale()).PrefsRoundtableTemplateValidatedInputs()
+}
+
+// PrefsRoundtableTemplateValidatedInputs says "Required context (comma separated)"
+// in the language of msgs.
+func (msgs Messages) PrefsRoundtableTemplateValidatedInputs() string {
+	return Catalog.Format(msgs.locale, "prefsRoundtableTemplateValidatedInputs", nil)
+}
+
+// PrefsRoundtableTemplateModes says "Modes (comma separated)"
+// in the language the app shows.
+func PrefsRoundtableTemplateModes() string { return In(i18n.Locale()).PrefsRoundtableTemplateModes() }
+
+// PrefsRoundtableTemplateModes says "Modes (comma separated)"
+// in the language of msgs.
+func (msgs Messages) PrefsRoundtableTemplateModes() string {
+	return Catalog.Format(msgs.locale, "prefsRoundtableTemplateModes", nil)
+}
+
+// PrefsRoundtableTemplateMaxInput says "Max input bytes"
+// in the language the app shows.
+func PrefsRoundtableTemplateMaxInput() string {
+	return In(i18n.Locale()).PrefsRoundtableTemplateMaxInput()
+}
+
+// PrefsRoundtableTemplateMaxInput says "Max input bytes"
+// in the language of msgs.
+func (msgs Messages) PrefsRoundtableTemplateMaxInput() string {
+	return Catalog.Format(msgs.locale, "prefsRoundtableTemplateMaxInput", nil)
+}
+
+// PrefsRoundtableTemplateCanary says "Canary percent"
+// in the language the app shows.
+func PrefsRoundtableTemplateCanary() string { return In(i18n.Locale()).PrefsRoundtableTemplateCanary() }
+
+// PrefsRoundtableTemplateCanary says "Canary percent"
+// in the language of msgs.
+func (msgs Messages) PrefsRoundtableTemplateCanary() string {
+	return Catalog.Format(msgs.locale, "prefsRoundtableTemplateCanary", nil)
+}
+
+// PrefsRoundtableSeatVersion says "Template v{template} · seat v{seat}"
+// in the language the app shows.
+func PrefsRoundtableSeatVersion(template string, seat string) string {
+	return In(i18n.Locale()).PrefsRoundtableSeatVersion(template, seat)
+}
+
+// PrefsRoundtableSeatVersion says "Template v{template} · seat v{seat}"
+// in the language of msgs.
+func (msgs Messages) PrefsRoundtableSeatVersion(template string, seat string) string {
+	return Catalog.Format(msgs.locale, "prefsRoundtableSeatVersion", map[string]any{"template": template, "seat": seat})
+}
+
+// PrefsRoundtableTemplateMultiSeat says "Allow multiple seats"
+// in the language the app shows.
+func PrefsRoundtableTemplateMultiSeat() string {
+	return In(i18n.Locale()).PrefsRoundtableTemplateMultiSeat()
+}
+
+// PrefsRoundtableTemplateMultiSeat says "Allow multiple seats"
+// in the language of msgs.
+func (msgs Messages) PrefsRoundtableTemplateMultiSeat() string {
+	return Catalog.Format(msgs.locale, "prefsRoundtableTemplateMultiSeat", nil)
+}
+
+// PrefsRoundtableTemplateClosesTurn says "May close a turn"
+// in the language the app shows.
+func PrefsRoundtableTemplateClosesTurn() string {
+	return In(i18n.Locale()).PrefsRoundtableTemplateClosesTurn()
+}
+
+// PrefsRoundtableTemplateClosesTurn says "May close a turn"
+// in the language of msgs.
+func (msgs Messages) PrefsRoundtableTemplateClosesTurn() string {
+	return Catalog.Format(msgs.locale, "prefsRoundtableTemplateClosesTurn", nil)
+}
+
+// RoundtablePlanDebate says "Debate mode"
+// in the language the app shows.
+func RoundtablePlanDebate() string { return In(i18n.Locale()).RoundtablePlanDebate() }
+
+// RoundtablePlanDebate says "Debate mode"
+// in the language of msgs.
+func (msgs Messages) RoundtablePlanDebate() string {
+	return Catalog.Format(msgs.locale, "roundtablePlanDebate", nil)
+}
+
+// RoundtablePlanModeDebate says "Debate"
+// in the language the app shows.
+func RoundtablePlanModeDebate() string { return In(i18n.Locale()).RoundtablePlanModeDebate() }
+
+// RoundtablePlanModeDebate says "Debate"
+// in the language of msgs.
+func (msgs Messages) RoundtablePlanModeDebate() string {
+	return Catalog.Format(msgs.locale, "roundtablePlanModeDebate", nil)
+}
+
+// RoundtableQualityPassed says "Quality gate passed"
+// in the language the app shows.
+func RoundtableQualityPassed() string { return In(i18n.Locale()).RoundtableQualityPassed() }
+
+// RoundtableQualityPassed says "Quality gate passed"
+// in the language of msgs.
+func (msgs Messages) RoundtableQualityPassed() string {
+	return Catalog.Format(msgs.locale, "roundtableQualityPassed", nil)
+}
+
+// RoundtableQualityFailed says "Quality gate failed: {errors}"
+// in the language the app shows.
+func RoundtableQualityFailed(errors string) string {
+	return In(i18n.Locale()).RoundtableQualityFailed(errors)
+}
+
+// RoundtableQualityFailed says "Quality gate failed: {errors}"
+// in the language of msgs.
+func (msgs Messages) RoundtableQualityFailed(errors string) string {
+	return Catalog.Format(msgs.locale, "roundtableQualityFailed", map[string]any{"errors": errors})
+}
+
+// RoundtablePlanNoReviewer says "No independent reviewer"
+// in the language the app shows.
+func RoundtablePlanNoReviewer() string { return In(i18n.Locale()).RoundtablePlanNoReviewer() }
+
+// RoundtablePlanNoReviewer says "No independent reviewer"
+// in the language of msgs.
+func (msgs Messages) RoundtablePlanNoReviewer() string {
+	return Catalog.Format(msgs.locale, "roundtablePlanNoReviewer", nil)
+}
+
+// RoundtablePlanReviewer says "Reviewer: {name}"
+// in the language the app shows.
+func RoundtablePlanReviewer(name string) string {
+	return In(i18n.Locale()).RoundtablePlanReviewer(name)
+}
+
+// RoundtablePlanReviewer says "Reviewer: {name}"
+// in the language of msgs.
+func (msgs Messages) RoundtablePlanReviewer(name string) string {
+	return Catalog.Format(msgs.locale, "roundtablePlanReviewer", map[string]any{"name": name})
+}
+
+// RoundtablePlanReviewerHint says "Runs before the close; pass needs 0-5 completeness, evidence and executability scores of at least 3."
+// in the language the app shows.
+func RoundtablePlanReviewerHint() string { return In(i18n.Locale()).RoundtablePlanReviewerHint() }
+
+// RoundtablePlanReviewerHint says "Runs before the close; pass needs 0-5 completeness, evidence and executability scores of at least 3."
+// in the language of msgs.
+func (msgs Messages) RoundtablePlanReviewerHint() string {
+	return Catalog.Format(msgs.locale, "roundtablePlanReviewerHint", nil)
+}
+
+// RoundtablePlanCanary says "Template canary: {percent}% of this meeting uses the new version."
+// in the language the app shows.
+func RoundtablePlanCanary(percent string) string {
+	return In(i18n.Locale()).RoundtablePlanCanary(percent)
+}
+
+// RoundtablePlanCanary says "Template canary: {percent}% of this meeting uses the new version."
+// in the language of msgs.
+func (msgs Messages) RoundtablePlanCanary(percent string) string {
+	return Catalog.Format(msgs.locale, "roundtablePlanCanary", map[string]any{"percent": percent})
+}
+
+// RoundtablePlanRollbackCanary says "Roll back canary seat ({percent}%)"
+// in the language the app shows.
+func RoundtablePlanRollbackCanary(percent string) string {
+	return In(i18n.Locale()).RoundtablePlanRollbackCanary(percent)
+}
+
+// RoundtablePlanRollbackCanary says "Roll back canary seat ({percent}%)"
+// in the language of msgs.
+func (msgs Messages) RoundtablePlanRollbackCanary(percent string) string {
+	return Catalog.Format(msgs.locale, "roundtablePlanRollbackCanary", map[string]any{"percent": percent})
+}
+
+// RoundtableReviewPending says "Independent review pending · {name}"
+// in the language the app shows.
+func RoundtableReviewPending(name string) string {
+	return In(i18n.Locale()).RoundtableReviewPending(name)
+}
+
+// RoundtableReviewPending says "Independent review pending · {name}"
+// in the language of msgs.
+func (msgs Messages) RoundtableReviewPending(name string) string {
+	return Catalog.Format(msgs.locale, "roundtableReviewPending", map[string]any{"name": name})
+}
+
+// RoundtableReviewPassed says "Independent review passed · {name}"
+// in the language the app shows.
+func RoundtableReviewPassed(name string) string {
+	return In(i18n.Locale()).RoundtableReviewPassed(name)
+}
+
+// RoundtableReviewPassed says "Independent review passed · {name}"
+// in the language of msgs.
+func (msgs Messages) RoundtableReviewPassed(name string) string {
+	return Catalog.Format(msgs.locale, "roundtableReviewPassed", map[string]any{"name": name})
+}
+
+// RoundtableReviewFailed says "Independent review failed · {name}"
+// in the language the app shows.
+func RoundtableReviewFailed(name string) string {
+	return In(i18n.Locale()).RoundtableReviewFailed(name)
+}
+
+// RoundtableReviewFailed says "Independent review failed · {name}"
+// in the language of msgs.
+func (msgs Messages) RoundtableReviewFailed(name string) string {
+	return Catalog.Format(msgs.locale, "roundtableReviewFailed", map[string]any{"name": name})
 }

@@ -35,13 +35,19 @@ func (a *app) roundtableLibrary() (roundtable.Library, error) {
 }
 
 func (w *roundtableWindow) newGroup() {
+	if !agentCapabilityEnabled {
+		w.creating = false
+		return
+	}
 	w.viewGeneration++
 	w.closeDrawer()
 	w.creating, w.topic, w.brief, w.err = true, "", "", ""
 	w.templateBrief = ""
 	w.createHumanChair = false
+	w.autoRoundLimit = roundtable.DefaultAutoRoundLimit
 	w.focusTopic = true
 	w.selected = map[string]roundtable.Participant{}
+	w.playbook = nil
 	w.inviteScroll = ui.ScrollState{}
 }
 
@@ -120,14 +126,61 @@ func (w *roundtableWindow) invitation(choice meetingSpeaker) (roundtable.Partici
 		return choice.Participant, !w.createHumanChair && choice.problem == ""
 	}
 	ref, selected := w.selected[choice.ID]
+	if choice.problem != "" {
+		return choice.Participant, selected
+	}
+	if !selected && !strings.HasPrefix(choice.ID, "agent:") {
+		// Preset and stable role IDs can describe the same seat while a
+		// template is applied. Keep them in sync so the picker never shows one
+		// selected row and stores a different one.
+		stable := stableRoleForMember(choice.ID)
+		for id, candidate := range w.selected {
+			if id != choice.ID && stableRoleForMember(id) == stable {
+				return candidate, true
+			}
+		}
+	}
 	return ref, selected
+}
+
+// unavailableSelection returns a visible reason while a selected seat still
+// points at a missing or disabled Agent. It lets the user fix that row before
+// the form silently drops it.
+func (w *roundtableWindow) unavailableSelection() string {
+	choices := w.a.meetingInvitations()
+	for _, choice := range choices {
+		if _, selected := w.invitation(choice); selected && choice.problem != "" {
+			if choice.ID == roundtable.ModeratorID {
+				continue
+			}
+			return locales.RoundtableInvitationsUnavailable()
+		}
+	}
+	return ""
+}
+
+func (w *roundtableWindow) moderatorProblem() string {
+	for _, choice := range w.a.meetingInvitations() {
+		if choice.ID == roundtable.ModeratorID {
+			return choice.problem
+		}
+	}
+	return ""
 }
 
 func (w *roundtableWindow) invitations(choices []meetingSpeaker) []roundtable.Participant {
 	var members []roundtable.Participant
 	for _, choice := range choices {
 		ref, selected := w.invitation(choice)
+		if selected && choice.problem != "" {
+			continue
+		}
 		if !selected || choice.problem != "" || ref.Provider != choice.Provider {
+			continue
+		}
+		if slices.ContainsFunc(members, func(member roundtable.Participant) bool {
+			return stableRoleForMember(member.ID) == stableRoleForMember(ref.ID)
+		}) {
 			continue
 		}
 		if ref.ID == roundtable.ModeratorID {
@@ -143,14 +196,51 @@ func (w *roundtableWindow) validInvitations(members []roundtable.Participant) bo
 	if len(members) > roundtable.MaxMembers {
 		return false
 	}
-	if len(members) != 0 && members[0].ID == roundtable.ModeratorID {
-		return !w.createHumanChair && len(members) == len(w.selected)+1
+	if w.unavailableSelection() != "" {
+		return false
 	}
-	return w.createHumanChair && len(members) == len(w.selected)
+	if len(members) != 0 && members[0].ID == roundtable.ModeratorID {
+		return !w.createHumanChair && len(members) == seatCount(w.selected)+1
+	}
+	return w.createHumanChair && (len(members) == seatCount(w.selected) || seatCount(w.selected) == 0)
+}
+
+func seatCount(selected map[string]roundtable.Participant) int {
+	seats := map[string]bool{}
+	for id := range selected {
+		seats[stableRoleForMember(id)] = true
+	}
+	return len(seats)
+}
+
+func stableRoleForMember(id string) string {
+	if roleID, ok := strings.CutPrefix(id, "roundtable:"); ok {
+		return roleID
+	}
+	presetID, ok := strings.CutPrefix(id, "preset:")
+	if !ok {
+		return id
+	}
+	for _, preset := range agentRolePresets {
+		if preset.id == presetID {
+			if role := preset.roundtableRoleID(); role != "" {
+				return role
+			}
+		}
+	}
+	return id
 }
 
 func (w *roundtableWindow) createGroup() {
 	members := w.invitations(w.a.meetingInvitations())
+	if len(w.selected) != 0 && (len(members) == 0 || len(members) < seatCount(w.selected)) {
+		w.err = locales.RoundtableTargetUnavailable()
+		return
+	}
+	if w.unavailableSelection() != "" {
+		w.err = locales.RoundtableInvitationsUnavailable()
+		return
+	}
 	if !w.validInvitations(members) {
 		w.err = locales.RoundtableTargetUnavailable()
 		return
@@ -160,7 +250,8 @@ func (w *roundtableWindow) createGroup() {
 		w.err = err.Error()
 		return
 	}
-	group, err := lib.CreateWithChair(w.topic, members, w.createHumanChair)
+	bindings := w.meetingBindings(members, w.a.meetingInvitations())
+	group, err := lib.CreateWithSnapshot(w.topic, w.announcement, w.welcome, w.autoRoundLimit, members, bindings, w.createHumanChair, nil)
 	if err == nil {
 		w.a.readSessionsNow()
 		var meeting *agentMeeting
@@ -171,6 +262,56 @@ func (w *roundtableWindow) createGroup() {
 		}
 	}
 	w.err = err.Error()
+}
+
+// meetingBindings snapshots the role, Agent, model and prompt selected for
+// each invited member. The record is written with the meeting, so reopening
+// it later does not depend on whatever the live settings say then.
+func (w *roundtableWindow) meetingBindings(members []roundtable.Participant, choices []meetingSpeaker) []roundtable.BindingSnapshot {
+	byID := make(map[string]meetingSpeaker, len(choices))
+	for _, choice := range choices {
+		byID[choice.ID] = choice
+	}
+	var bindings []roundtable.BindingSnapshot
+	for _, member := range members {
+		choice, ok := byID[member.ID]
+		if !ok {
+			continue
+		}
+		roleID := stableRoleForMember(member.ID)
+		if !roundtable.ValidRoleID(roleID) {
+			roleID = ""
+		}
+		prompt := choice.role.Prompt
+		if prompt == "" {
+			if role, ok := roundtable.LookupRoleExact(roleID); ok {
+				prompt = role.Norms
+			}
+		}
+		version := 0
+		if roleID != "" {
+			if role, ok := roundtable.LookupRoleExact(roleID); ok {
+				version = role.Version
+			}
+		}
+		bindings = append(bindings, roundtable.BindingSnapshot{
+			MemberID: member.ID,
+			RoleID:   roleID, RoleName: participantName(member, choice),
+			BindingID: member.Provider, AgentID: member.Provider,
+			Model: choice.role.Model, Prompt: prompt, Version: version,
+		})
+	}
+	return bindings
+}
+
+// participantName keeps a caller-supplied participant name in the snapshot.
+// Tests and older callers can create members without the live invitation, and
+// the meeting record still needs a stable display name for replay.
+func participantName(member roundtable.Participant, choice meetingSpeaker) string {
+	if strings.TrimSpace(member.Name) != "" {
+		return member.Name
+	}
+	return choice.Name
 }
 
 func (w *roundtableWindow) createView(c *ui.Context) {
@@ -215,6 +356,18 @@ func (w *roundtableWindow) inviteForm(c *ui.Context) {
 			w.focusTopic = false
 		}
 		ui.TextArea(c.Key("brief"), &w.brief).FillWidth().Height(62).FontSize(12.5).Label(locales.RoundtableBrief()).Placeholder(locales.RoundtableBrief())
+		ui.Row(c.Key("meeting-settings")).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+			generate := w.generatedAnnouncement()
+			if generate != "" && w.announcement != generate &&
+				actionButton(c.Key("generate-announcement"), locales.RoundtableAnnouncementGenerate(), iconSparkles).Clicked() {
+				w.announcement = generate
+			}
+			ui.Text(c, locales.RoundtableAutoRoundLimit()).FontSize(12).TextColor(p.muted).Grow(1)
+			limit := float64(w.autoRoundLimit)
+			if ui.Stepper(c, &limit, 1, roundtable.MaxAutoRoundLimit, 1).Label(locales.RoundtableAutoRoundLimit()).Changed() {
+				w.autoRoundLimit = int(limit)
+			}
+		})
 		w.createHumanChair, _ = w.chairPicker(c, w.createHumanChair, false)
 		inviteLimit := roundtable.MaxMembers
 		if !w.createHumanChair {
@@ -237,7 +390,7 @@ func (w *roundtableWindow) inviteForm(c *ui.Context) {
 					ref, selected := w.invitation(choice)
 					host := choice.ID == roundtable.ModeratorID
 					valid := choice.problem == "" && (!selected || ref.Provider == choice.Provider)
-					disabled := host || !selected && (!valid || len(w.selected) >= inviteLimit)
+					disabled := host || !selected && (!valid || seatCount(w.selected) >= inviteLimit)
 					row := ui.ButtonBase(c.Key(choice.ID)).Role(ui.RoleCheckBox).Checked(selected).Label(choice.Name).Description(choice.detail()).Disabled(disabled).
 						FillWidth().MinHeight(40).Radius(5).Padding(0, 9).AlignItems(ui.Center).Gap(6)
 					ink := p.text
@@ -272,6 +425,9 @@ func (w *roundtableWindow) inviteForm(c *ui.Context) {
 							w.selected[choice.ID] = choice.Participant
 						}
 					}
+					if strings.HasPrefix(choice.ID, "role:") || strings.HasPrefix(choice.ID, "roundtable:") {
+						ui.Text(c, choice.ID).FontSize(8.5).TextColor(p.faint).SingleLine().MaxWidth(150)
+					}
 				}
 			})
 		})
@@ -283,14 +439,18 @@ func (w *roundtableWindow) inviteForm(c *ui.Context) {
 			validInvitations := w.validInvitations(members)
 			count := len(members)
 			label := locales.RoundtableSelection(count)
-			if count > roundtable.MaxMembers {
+			if count > roundtable.MaxMembers && len(members) != 0 {
 				label += " / " + strconv.Itoa(roundtable.MaxMembers)
 			} else if !w.createHumanChair && (count == 0 || members[0].ID != roundtable.ModeratorID) {
+				label = locales.RoundtableModeratorUnavailable()
+			} else if !w.createHumanChair && w.moderatorProblem() != "" {
 				label = locales.RoundtableModeratorUnavailable()
 			} else if !validInvitations {
 				label = locales.RoundtableInvitationsUnavailable()
 			}
-			if length := utf8.RuneCountInString(w.topic); length > roundtable.MaxTopicRunes {
+			if problem := w.unavailableSelection(); problem != "" {
+				label = problem
+			} else if length := utf8.RuneCountInString(w.topic); length > roundtable.MaxTopicRunes {
 				label = locales.RoundtableTopic() + "  " + strconv.Itoa(length) + " / " + strconv.Itoa(roundtable.MaxTopicRunes)
 			}
 			ui.Text(c, label).FontSize(12).TextColor(p.muted).Grow(1).MinWidth(0)

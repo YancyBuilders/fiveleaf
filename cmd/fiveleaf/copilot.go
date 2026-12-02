@@ -48,6 +48,9 @@ func (a *app) copilotError(err error) {
 }
 
 func (a *app) copilotProvider() (agentProvider, error) {
+	if !agentCapabilityEnabled {
+		return agentProvider{}, errors.New("Agent capabilities are disabled")
+	}
 	selection := a.settings.Copilot
 	provider := findChatProvider(selection.Agent, a.agentProviders())
 	switch {

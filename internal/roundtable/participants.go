@@ -15,10 +15,14 @@ func (group Group) CanInviteParticipant() bool {
 }
 
 func (room *Room) InviteParticipant(member Participant) (Group, error) {
+	return room.InviteParticipantWithBinding(member, BindingSnapshot{})
+}
+
+func (room *Room) InviteParticipantWithBinding(member Participant, binding BindingSnapshot) (Group, error) {
 	room.mu.Lock()
 	if room.archive == nil || !room.archive.group.hasModeratorSlot() {
 		room.mu.Unlock()
-		return room.Invite(member)
+		return room.InviteWithBinding(member, binding)
 	}
 	defer room.mu.Unlock()
 	if room.closed() {
@@ -29,6 +33,9 @@ func (room *Room) InviteParticipant(member Participant) (Group, error) {
 	}
 	group := room.archive.group
 	group.Members = append(slices.Clone(group.Members), member)
+	if binding.MemberID != "" {
+		group.Bindings = append(slices.Clone(group.Bindings), binding)
+	}
 	return room.archive.saveParticipants(group)
 }
 
@@ -65,6 +72,7 @@ func (room *Room) RemoveParticipant(id string) (Group, error) {
 		return Group{}, ErrUnknownAgent
 	}
 	group.Members = slices.Delete(group.Members, index, index+1)
+	group.Bindings = slices.DeleteFunc(group.Bindings, func(binding BindingSnapshot) bool { return binding.MemberID == id })
 	if id == ModeratorID {
 		group.Options.HumanChair = true
 	}

@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="zh-Hans">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>圆桌会议 · 重新设计</title>
+<style>
+  :root {
+    --bg: #f6f5f2;
+    --panel: #fffefb;
+    --inset: #f1efea;
+    --text: #2b2a27;
+    --muted: #77736a;
+    --faint: #a8a39a;
+    --line: #e2ded6;
+    --accent: #3e6b52;
+    --accent-soft: #e7efe8;
+    --danger: #a14a3f;
+    --warn: #8a6327;
+    --radius: 10px;
+    color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #1b1c1a;
+      --panel: #222420;
+      --inset: #2a2c27;
+      --text: #e9e7e1;
+      --muted: #a5a198;
+      --faint: #77736a;
+      --line: #34362f;
+      --accent: #8ab59a;
+      --accent-soft: #2b382e;
+      --danger: #d98b80;
+      --warn: #d1a861;
+      color-scheme: dark;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 13px/1.45 -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  .window {
+    max-width: 1240px;
+    margin: 28px auto;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    overflow: hidden;
+  }
+  .titlebar {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 12px 16px;
+    border-bottom: 1px solid var(--line);
+    background: var(--panel);
+  }
+  .traffic { display: flex; gap: 6px; }
+  .traffic i { width: 10px; height: 10px; border-radius: 50%; background: var(--line); }
+  .title { font-weight: 600; font-size: 13px; }
+  .topic { color: var(--muted); font-size: 12px; }
+  .tabs { margin-left: auto; display: flex; gap: 2px; background: var(--inset); padding: 2px; border-radius: 7px; }
+  .tab { padding: 4px 10px; border-radius: 5px; font-size: 11.5px; color: var(--muted); }
+  .tab.on { background: var(--panel); color: var(--text); box-shadow: 0 1px 2px rgba(0,0,0,.06); }
+  .body { display: grid; grid-template-columns: 220px 1fr 270px; min-height: 700px; }
+  .col { min-width: 0; }
+  .left { border-right: 1px solid var(--line); padding: 14px 12px; background: var(--panel); }
+  .center { display: flex; flex-direction: column; background: var(--panel); }
+  .right { border-left: 1px solid var(--line); padding: 14px 12px; background: var(--panel); }
+  h2 { font-size: 10.5px; font-weight: 600; letter-spacing: .04em; color: var(--faint); text-transform: uppercase; margin: 14px 4px 8px; }
+  h2:first-child { margin-top: 0; }
+  .role {
+    display: flex; align-items: center; gap: 8px; padding: 7px 8px; border-radius: 7px; margin-bottom: 2px;
+  }
+  .role:hover { background: var(--inset); }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); flex: none; }
+  .dot.wait { background: var(--line); }
+  .dot.gate { background: var(--warn); }
+  .role .name { font-size: 12px; flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .role .id { font: 9.5px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--faint); margin: 2px 0 0 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .badge { font-size: 9.5px; color: var(--muted); border: 1px solid var(--line); padding: 1px 4px; border-radius: 3px; flex: none; }
+  .badge.ink { color: var(--accent); border-color: transparent; background: var(--accent-soft); }
+  .thread { flex: 1; padding: 18px 22px; overflow: auto; }
+  .turn { margin-bottom: 18px; }
+  .who { display: flex; align-items: baseline; gap: 6px; margin-bottom: 4px; }
+  .who b { font-size: 12px; font-weight: 600; }
+  .who span { font: 10px/1 ui-monospace, Menlo, monospace; color: var(--faint); }
+  .say { color: var(--text); font-size: 13px; white-space: pre-wrap; }
+  .say.muted { color: var(--muted); }
+  .handoff { margin: 6px 0 18px 18px; padding: 9px 12px; border-left: 2px solid var(--accent); background: var(--accent-soft); border-radius: 0 6px 6px 0; font-size: 12px; color: var(--text); }
+  .handoff small { display: block; color: var(--muted); font-size: 10.5px; margin-top: 3px; }
+  .card { border: 1px solid var(--line); border-radius: var(--radius); padding: 11px 12px; margin-bottom: 10px; background: var(--panel); }
+  .card h3 { font-size: 11px; font-weight: 600; margin: 0 0 8px; color: var(--muted); display: flex; justify-content: space-between; }
+  .kv { display: grid; grid-template-columns: 72px 1fr; gap: 5px 8px; font-size: 11.5px; }
+  .kv dt { color: var(--faint); }
+  .kv dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+  .tag { display: inline-block; font: 10px/1.5 ui-monospace, Menlo, monospace; padding: 1px 5px; background: var(--inset); border-radius: 3px; color: var(--muted); margin: 0 3px 3px 0; }
+  .conflict { border: 1px solid var(--line); border-radius: 8px; overflow: hidden; margin-bottom: 8px; }
+  .conflict .head { padding: 6px 9px; background: var(--inset); font-size: 11.5px; display: flex; justify-content: space-between; gap: 8px; }
+  .conflict .head em { font-style: normal; color: var(--warn); font-size: 10px; flex: none; }
+  .conflict .positions { padding: 7px 9px; font-size: 11px; color: var(--muted); display: grid; gap: 5px; }
+  .conflict .positions b { color: var(--text); font-weight: 500; }
+  .gate { border-left: 3px solid var(--accent); padding: 8px 10px; background: var(--accent-soft); border-radius: 0 6px 6px 0; font-size: 11.5px; margin-bottom: 10px; }
+  .gate .score { color: var(--text); font-weight: 600; }
+  .composer { border-top: 1px solid var(--line); padding: 11px 22px; color: var(--faint); font-size: 12.5px; display: flex; align-items: center; gap: 8px; }
+  .composer .pill { font-size: 10px; border: 1px solid var(--line); border-radius: 4px; padding: 1px 5px; color: var(--muted); }
+  .legend { padding: 10px 22px; border-top: 1px solid var(--line); color: var(--faint); font-size: 10.5px; display: flex; gap: 16px; flex-wrap: wrap; }
+  @media (max-width: 980px) {
+    .body { grid-template-columns: 180px 1fr; }
+    .right { display: none; }
+  }
+</style>
+<div class="window">
+  <div class="titlebar">
+    <div class="traffic"><i></i><i></i><i></i></div>
+    <div>
+      <div class="title">圆桌 · 方案评审</div>
+      <div class="topic">为本地索引方案定下取舍</div>
+    </div>
+    <div class="tabs"><div class="tab on">对话</div><div class="tab">黑板</div><div class="tab">执行图</div></div>
+  </div>
+  <div class="body">
+    <div class="col left">
+      <h2>本轮席位</h2>
+      <div class="role"><i class="dot"></i><div style="flex:1;min-width:0"><div class="name">产品·起草·中立</div><div class="id">role_product_draft_neutral_v1</div></div><span class="badge ink">draft</span></div>
+      <div class="role"><i class="dot"></i><div style="flex:1;min-width:0"><div class="name">研究·分析·中立</div><div class="id">role_research_analyze_neutral_v1</div></div><span class="badge">analyze</span></div>
+      <div class="role"><i class="dot"></i><div style="flex:1;min-width:0"><div class="name">工程·审阅·挑错</div><div class="id">role_engineering_review_contrarian_v1</div></div><span class="badge">review</span></div>
+      <div class="role"><i class="dot wait"></i><div style="flex:1;min-width:0"><div class="name">质量·验收·保守</div><div class="id">role_qa_verify_conservative_v1@r2#s1</div></div><span class="badge">review</span></div>
+      <div class="role"><i class="dot gate"></i><div style="flex:1;min-width:0"><div class="name">风险·把关·底线</div><div class="id">role_risk_gate_guardrail_v1</div></div><span class="badge">gate</span></div>
+      <h2>主持人</h2>
+      <div class="role"><i class="dot wait"></i><div style="flex:1;min-width:0"><div class="name">调度规则</div><div class="id">不占业务角色席位</div></div></div>
+    </div>
+    <div class="col center">
+      <div class="thread">
+        <div class="turn">
+          <div class="who"><b>你</b><span>目标</span></div>
+          <div class="say">为“本地索引”方案定取舍：先给出方案，再找最可能返工的风险，最后验收。</div>
+        </div>
+        <div class="handoff">拆解：draft → analyze → review ×2 → gate<br><small>主持人只输出带标签的子任务，不产出业务结论。</small></div>
+        <div class="turn">
+          <div class="who"><b>产品·起草·中立</b><span>@r1#s1</span></div>
+          <div class="say">方案 A：本地建索引，首次启动慢，后续查询稳定；代价是磁盘占用和迁移成本。</div>
+        </div>
+        <div class="handoff">交给研究：补齐磁盘、启动和迁移的实测依据。<br><small>输入契约：goal + proposal；输出 schema：findings。</small></div>
+        <div class="turn">
+          <div class="who"><b>研究·分析·中立</b><span>@r1#s2</span></div>
+          <div class="say">实测显示，冷启动多 1.8s，查询快 4 倍；迁移可后台完成。证据：bench/index.json。</div>
+        </div>
+        <div class="handoff">并行交给两位审阅：一位挑返工风险，一位验收边界。<br><small>两位席位互不可见草稿。</small></div>
+        <div class="turn">
+          <div class="who"><b>工程·审阅·挑错</b><span>@r2#s1</span></div>
+          <div class="say">主要风险不是性能，而是版本升级时的索引重建。建议先写迁移失败的回滚路径，再谈上线。</div>
+        </div>
+        <div class="turn">
+          <div class="who"><b>质量·验收·保守</b><span>@r2#s2 · 等待席位</span></div>
+          <div class="say muted">将由同一批证据独立复核，不读取审阅者草稿。</div>
+        </div>
+      </div>
+      <div class="composer"><span class="pill">@ 点名</span>继续讨论，或直接发布结论…</div>
+      <div class="legend"><span>● 已完成</span><span>○ 等待席位</span><span>◆ 质量门</span><span>角色 ID 与显示名分离</span></div>
+    </div>
+    <div class="col right">
+      <div class="card">
+        <h3>本轮黑板 <span>r2 · 串行</span></h3>
+        <dl class="kv">
+          <dt>目标</dt><dd>本地索引方案取舍</dd>
+          <dt>输入</dt><dd>方案 A、bench/index.json</dd>
+          <dt>发现</dt><dd>冷启动 +1.8s，查询 ×4</dd>
+          <dt>未决</dt><dd>升级时的索引重建</dd>
+        </dl>
+      </div>
+      <div class="card">
+        <h3>冲突 <span>1 open</span></h3>
+        <div class="conflict">
+          <div class="head">是否先做本地索引<span><em>open</em></span></div>
+          <div class="positions">
+            <div><b>支持：</b>查询收益明确，迁移可后台。</div>
+            <div><b>反对：</b>升级重建没有回滚路径。</div>
+          </div>
+        </div>
+      </div>
+      <div class="gate">
+        <div>质量门 · 规则门 <span class="score">通过</span></div>
+        <div style="color:var(--muted);margin-top:3px">审核门 3.8 / 5 · 证据引用 4 条</div>
+      </div>
+      <div class="card">
+        <h3>命中标签</h3>
+        <span class="tag">phase:draft</span><span class="tag">cap:diverge</span><span class="tag">phase:analyze</span><span class="tag">cap:research</span><span class="tag">phase:review</span><span class="tag">cap:critique</span>
+      </div>
+    </div>
+  </div>
+</div>
+</html>

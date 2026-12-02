@@ -5,7 +5,9 @@ import (
 	"cmp"
 	"encoding/json"
 	"fmt"
+	"hash/fnv"
 	"io"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -17,6 +19,7 @@ const (
 	MaxAgentRoleAgentBytes  = 256
 	MaxAgentRoleModelBytes  = 1024
 	MaxAgentRolePromptBytes = 64 << 10
+	MaxRoleVersionLog       = 20
 )
 
 // AgentRole reuses an agent with a model and prompt. An empty model leaves
@@ -41,9 +44,82 @@ func (config CopilotConfig) Validate() error {
 }
 
 type AgentRoleOverride struct {
-	Agent  string  `json:"agent,omitempty"`
-	Model  string  `json:"model,omitempty"`
-	Prompt *string `json:"prompt,omitempty"`
+	Agent      string              `json:"agent,omitempty"`
+	Model      string              `json:"model,omitempty"`
+	Prompt     *string             `json:"prompt,omitempty"`
+	Version    int                 `json:"version,omitempty"`
+	VersionLog []RoleVersionRecord `json:"versionLog,omitempty"`
+	// CanaryPercent sends this fraction of new plans to Version while the
+	// rest keep the version recorded in Version. It is deterministic per
+	// meeting, so one meeting never switches templates mid-run.
+	CanaryPercent int `json:"canaryPercent,omitempty"`
+}
+
+// RoleVersionRecord keeps the prompt and binding that one template version
+// ran with, so a later update can be rolled back without editing history.
+type RoleVersionRecord struct {
+	Version int     `json:"version"`
+	Prompt  *string `json:"prompt,omitempty"`
+	Agent   string  `json:"agent,omitempty"`
+	Model   string  `json:"model,omitempty"`
+}
+
+// RollbackTrialVersion restores the last saved snapshot, clearing the canary
+// flag. A failed canary must not keep sending new meetings to the same
+// template version.
+func RollbackTrialVersion(override AgentRoleOverride) AgentRoleOverride {
+	if len(override.VersionLog) == 0 {
+		return override
+	}
+	original := override
+	record := override.VersionLog[len(override.VersionLog)-1]
+	override.VersionLog = override.VersionLog[:len(override.VersionLog)-1]
+	override.Version = record.Version
+	override.Agent = record.Agent
+	if override.Agent == "" {
+		override.Agent = original.Agent
+	}
+	override.Model = record.Model
+	override.Prompt = record.Prompt
+	override.CanaryPercent = 0
+	return override
+}
+
+// ApplyCanaryVersion selects a trial template version for one meeting and
+// records the version it replaced, so a failed trial can be rolled back.
+func ApplyCanaryVersion(override AgentRoleOverride, stableVersion, newVersion, percent int, seed, roleID string) AgentRoleOverride {
+	if percent <= 0 || newVersion <= stableVersion {
+		return override
+	}
+	chosen := stableVersion
+	if percent >= 100 || canaryHashPercent(seed+"|"+roleID) < percent {
+		chosen = newVersion
+	}
+	if chosen == stableVersion {
+		return override
+	}
+	if len(override.VersionLog) == 0 || override.VersionLog[len(override.VersionLog)-1].Version != stableVersion {
+		value := override.Prompt
+		override.VersionLog = append(slices.Clone(override.VersionLog), RoleVersionRecord{
+			Version: stableVersion, Agent: override.Agent, Model: override.Model, Prompt: value,
+		})
+	}
+	override.Version = chosen
+	override.CanaryPercent = percent
+	return override
+}
+
+// CanaryRollbackNeeded reports whether a failed trial should return to the
+// stable template. Only canary seats roll back; a normal seat keeps its saved
+// failure for the user to inspect.
+func CanaryRollbackNeeded(override AgentRoleOverride, planFailed bool) bool {
+	return planFailed && override.CanaryPercent > 0 && len(override.VersionLog) != 0
+}
+
+func canaryHashPercent(input string) int {
+	hash := fnv.New32a()
+	_, _ = hash.Write([]byte(input))
+	return int(hash.Sum32() % 100)
 }
 
 func (override AgentRoleOverride) Resolve(agent, prompt string) AgentRole {
@@ -54,7 +130,30 @@ func (override AgentRoleOverride) Resolve(agent, prompt string) AgentRole {
 }
 
 func (override AgentRoleOverride) Validate() error {
+	if len(override.VersionLog) > MaxRoleVersionLog {
+		return fmt.Errorf("a role keeps at most %d version snapshots", MaxRoleVersionLog)
+	}
+	if override.CanaryPercent < 0 || override.CanaryPercent > 100 {
+		return fmt.Errorf("a role canary must be between 0 and 100 percent")
+	}
+	seen := map[int]bool{}
+	for _, record := range override.VersionLog {
+		if record.Version < 1 || record.Version > 1_000_000 || seen[record.Version] {
+			return fmt.Errorf("role version snapshots must use unique positive versions")
+		}
+		seen[record.Version] = true
+		if record.Prompt != nil && len(*record.Prompt) > MaxAgentRolePromptBytes {
+			return fmt.Errorf("a role version prompt is too large")
+		}
+	}
 	return override.Resolve("", "").validate(true)
+}
+
+// EmptyAgentRoleOverride reports whether an override carries no binding or
+// prompt of its own. Version snapshots alone still count as a real override.
+func EmptyAgentRoleOverride(override AgentRoleOverride) bool {
+	return override.Agent == "" && override.Model == "" && override.Prompt == nil && override.Version == 0 &&
+		len(override.VersionLog) == 0 && override.CanaryPercent == 0
 }
 
 // Validate checks syntax without requiring the agent to be installed. A role
@@ -123,14 +222,16 @@ func decodeAgentRoles(raw []byte) (map[string]AgentRole, error) {
 
 func ValidateAgentRolePresets(presets map[string]AgentRoleOverride) error {
 	for id, override := range presets {
-		switch id {
-		case "explore", "plan", "implement", "test", "review", "diagnose", "document",
-			"requirements", "interaction", "compatibility", "moderate":
-		default:
-			return fmt.Errorf("unknown built-in role %q", id)
+		if !IsInstalledRoleID(id) {
+			switch id {
+			case "explore", "plan", "implement", "test", "review", "diagnose", "document",
+				"requirements", "interaction", "compatibility", "moderate", "risk", "close":
+			default:
+				return fmt.Errorf("unknown built-in role %q", id)
+			}
 		}
 		if err := override.Validate(); err != nil {
-			return fmt.Errorf("built-in role %q: %w", id, err)
+			return fmt.Errorf("role %q: %w", id, err)
 		}
 	}
 	return nil

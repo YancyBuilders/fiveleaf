@@ -361,18 +361,18 @@ func TestAgentContextUsageFollowsCompletedTurnReports(t *testing.T) {
 	}
 }
 
-func TestAgentContextCodexUsesInputSplit(t *testing.T) {
-	usage := acp.UsageState{Used: 24574, Size: 996147}
-	prompt := acp.PromptUsage{Input: 20343, CachedInput: 4224}
-	if got := agentContextOccupancy(true, prompt, usage); got != (acp.UsageState{Used: 24567, Size: 996147}) {
-		t.Fatalf("Codex context = %+v, want input split", got)
+func TestAgentContextCodexKeepsLatestRequestOccupancy(t *testing.T) {
+	hs, _ := agentRoleHarness(t, "usage-cumulative-prompt")
+	chat := hs.a.agent
+	connectAgentModelTest(t, hs)
+	hs.settle()
+	lifecycleSend(t, hs, "run a multi-step task")
+	if chat.err != "" {
+		t.Fatal(chat.err)
 	}
-	if got := agentContextOccupancy(false, prompt, usage); got != usage {
-		t.Fatalf("Pi context = %+v, want adapter report", got)
-	}
-	if got := agentContextOccupancy(true, acp.PromptUsage{}, usage); got != usage {
-		t.Fatalf("missing Codex split = %+v, want fallback", got)
-	}
+	hs.untilLong("latest request occupancy", func() bool {
+		return chat.contextUsage != nil && *chat.contextUsage == (acp.UsageState{Used: 17234, Size: 128000})
+	})
 }
 
 func TestAgentContextPiModelSwitchKeepsReportedWindow(t *testing.T) {

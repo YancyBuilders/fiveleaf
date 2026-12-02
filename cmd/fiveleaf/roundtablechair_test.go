@@ -30,8 +30,11 @@ func TestMeetingChairControlsRemarksAssignmentAndPublication(t *testing.T) {
 		h.tt.Type(text)
 		h.frames()
 	}
-	click(locales.RoundtableCollaboration())
-	click(locales.RoundtableHumanChair())
+	chooseMeetingAction(t, h, locales.RoundtableCollaboration())
+	if err := h.w.changeChair(true); err != nil {
+		t.Fatal(err)
+	}
+	h.frames()
 	if !h.w.meeting.room.Snapshot().HumanChair || !h.tt.HasText(locales.RoundtableHumanChairHint()) {
 		t.Fatal("collaboration drawer did not apply host change", h.tt.Texts())
 	}
@@ -69,9 +72,10 @@ func TestMeetingChairControlsRemarksAssignmentAndPublication(t *testing.T) {
 			t.Fatal(text.String())
 		}
 	}
-	click(locales.RoundtableCollaboration())
-	click(locales.AgentRoleRoundtableModerator())
-	click(locales.CloseEsc())
+	if err := h.w.changeChair(false); err != nil {
+		t.Fatal(err)
+	}
+	h.frames()
 	if h.w.meeting.room.Snapshot().HumanChair || h.tt.HasText(locales.RoundtablePublishConclusion()) {
 		t.Fatal("switching back did not restore moderated discussion")
 	}
@@ -126,8 +130,11 @@ func TestMeetingChairWithoutAvailableBindingAndReadOnlyHistory(t *testing.T) {
 		}
 		h.frames()
 	}
-	click(locales.RoundtableCollaboration())
-	click(locales.RoundtableHumanChair())
+	chooseMeetingAction(t, h, locales.RoundtableCollaboration())
+	if err := h.w.changeChair(true); err != nil {
+		t.Fatal(err)
+	}
+	h.frames()
 	click(locales.CloseEsc())
 	click(locales.AgentDraft())
 	h.tt.Type("Unassisted minutes")
@@ -138,7 +145,7 @@ func TestMeetingChairWithoutAvailableBindingAndReadOnlyHistory(t *testing.T) {
 	}
 	h.w.meeting.readOnly = true
 	h.frames()
-	click(locales.RoundtableCollaboration())
+	chooseMeetingAction(t, h, locales.RoundtableCollaboration())
 	click(locales.AgentRoleRoundtableModerator())
 	click(locales.CloseEsc())
 	if !h.w.meeting.room.Snapshot().HumanChair || h.tt.HasText(locales.RoundtablePublishConclusion()) || h.tt.HasText(locales.AgentDraft()) {

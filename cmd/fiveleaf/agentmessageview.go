@@ -2,7 +2,9 @@ package main
 
 import (
 	"math"
+	"strconv"
 	"strings"
+	"time"
 
 	"fiveleaf/locales"
 	"github.com/egoist/mygo/ui"
@@ -40,6 +42,15 @@ func (s *agentChat) observeOutput() bool {
 			changed = true
 		}
 	}
+	for _, subagent := range s.subagents {
+		if subagent == nil {
+			continue
+		}
+		if subagent.observedState != subagent.status || subagent.observedTitle != subagent.title {
+			subagent.observedState, subagent.observedTitle = subagent.status, subagent.title
+			changed = true
+		}
+	}
 	return changed
 }
 
@@ -73,6 +84,44 @@ func agentMessageVisible(message *agentMessage) bool {
 	return true
 }
 
+func agentMessageElapsed(message *agentMessage) string {
+	if message == nil || message.startedAt.IsZero() {
+		return ""
+	}
+	end := message.finishedAt
+	if end.IsZero() {
+		end = time.Now()
+	}
+	elapsed := end.Sub(message.startedAt)
+	if elapsed < time.Second || elapsed > 24*time.Hour {
+		return ""
+	}
+	if elapsed < time.Minute {
+		return strconv.FormatFloat(elapsed.Seconds(), 'f', 1, 64) + "s"
+	}
+	return strconv.Itoa(int(elapsed.Minutes())) + "m" + strconv.Itoa(int(elapsed.Seconds())%60) + "s"
+}
+
+func renderedSubagentMessages(chat *agentChat) map[*agentSubagent]bool {
+	seen := make(map[*agentSubagent]bool)
+	for _, message := range chat.messages {
+		if message != nil && message.subagent != nil {
+			seen[message.subagent] = true
+		}
+	}
+	return seen
+}
+
+func unrenderedSubagents(chat *agentChat, seen map[*agentSubagent]bool) []*agentSubagent {
+	var out []*agentSubagent
+	for _, child := range chat.subagents {
+		if child != nil && !seen[child] {
+			out = append(out, child)
+		}
+	}
+	return out
+}
+
 func (a *app) agentMessageView(c *ui.Context, chat *agentChat, message *agentMessage, streaming bool) {
 	p, m := a.pal, a.pal.metricsOr()
 	thought := message.role == "thought" || message.role == "thinking"
@@ -83,42 +132,57 @@ func (a *app) agentMessageView(c *ui.Context, chat *agentChat, message *agentMes
 	}
 	if thought {
 		ink := agentThoughtColor(p)
-		ui.Row(c.Key("body")).Gap(m.gap).FillWidth().MinWidth(0).AlignItems(ui.Start).Children(func() {
+		ui.Column(c.Key("body")).FillWidth().MinWidth(0).Children(func() {
 			open := streaming
 			if message.expansionSet {
 				open = message.expanded
 			}
-			button := ui.ButtonBase(c.Key("details-toggle")).Label(locales.AgentThought()).Expanded(open).
-				Size(24, 24).Shrink(0).Center().Radius(m.radius).Cursor(ui.CursorPointer).Tooltip(locales.AgentReviewReasoning())
+			label := locales.AgentThought()
+			if elapsed := agentMessageElapsed(message); elapsed != "" {
+				label += " " + elapsed
+			}
+			head := ui.Row(c.Key("thought-head")).FillWidth().MinWidth(0).Gap(m.gap).AlignItems(ui.Center).
+				Padding(0, 2).Radius(m.radius)
 			if chat.focusThought == message {
 				chat.focusThought = nil
-				button.Focus().ScrollIntoView()
+				head.ScrollIntoView()
 			}
-			if button.Hovered() || button.Pressed() {
-				button.Background(p.hover)
+			if head.Hovered() {
+				head.Background(p.hover)
 			}
-			button.Children(func() {
+			head.Children(func() {
+				toggle := ui.ButtonBase(c.Key("thought-toggle")).Shrink(0).Padding(0, 2).Radius(m.radius).
+					Cursor(ui.CursorPointer).Label(label).Expanded(open)
+				if toggle.Hovered() || toggle.FocusVisible() || toggle.Pressed() {
+					toggle.Background(p.hover)
+				}
+				if toggle.Clicked() {
+					message.expanded, message.expansionSet = !open, true
+					a.invalidate()
+				}
+				toggle.Children(func() {
+					ui.Text(c.Key("thought-label"), label).FontSize(m.textSmall).TextColor(ink).Shrink(0)
+				})
+				ui.Spacer(c).Grow(1)
+				if !open {
+					excerpt, clipped := agentVisibleText(strings.TrimSpace(message.text), 384)
+					line, _, multiline := strings.Cut(excerpt, "\n")
+					if clipped || multiline {
+						line += "…"
+					}
+					ui.Text(c.Key("preview"), line).FontSize(m.textSmall).TextColor(ink).
+						SingleLine().MinWidth(0).Shrink(1).AlignSelf(ui.Center)
+				}
 				icon := iconChevronRight
 				if open {
 					icon = iconChevronDown
 				}
-				ui.Icon(c, icon).FontSize(m.textSmall + 1).TextColor(ink)
+				ui.Icon(c.Key("thought-chevron"), icon).FontSize(m.textSmall + 1).TextColor(ink).Shrink(0)
 			})
-			if button.Clicked() {
-				message.expanded, message.expansionSet = !open, true
-				a.invalidate()
-			}
 			if open {
-				ui.Column(c.Key("message-content")).Grow(1).MinWidth(0).Children(func() {
+				ui.Column(c.Key("message-content")).FillWidth().MinWidth(0).Padding(m.gap, m.gap*3, 0, 0).Children(func() {
 					a.agentMessageContent(c, message, p, streaming, true)
 				})
-			} else {
-				excerpt, clipped := agentVisibleText(strings.TrimSpace(message.text), 384)
-				line, _, multiline := strings.Cut(excerpt, "\n")
-				if clipped || multiline {
-					line += "…"
-				}
-				ui.Text(c.Key("preview"), line).FontSize(m.textSmall).TextColor(ink).SingleLine().Grow(1).MinWidth(0).AlignSelf(ui.Center)
 			}
 		})
 		return

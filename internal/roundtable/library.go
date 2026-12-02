@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -19,6 +20,12 @@ import (
 
 const MaxTopicRunes = 120
 
+const (
+	MaxAnnouncementBytes  = 8000
+	DefaultAutoRoundLimit = 4
+	MaxAutoRoundLimit     = 10
+)
+
 var errMemberLimit = errors.New("meeting member limit reached")
 
 type Participant struct {
@@ -27,19 +34,51 @@ type Participant struct {
 	Provider string `json:"provider"`
 }
 
+// BindingSnapshot records the role and Agent binding a meeting member used at
+// creation. It lives beside Members so existing records and positional
+// literals stay valid while history stops depending on the live settings.
+type BindingSnapshot struct {
+	MemberID  string `json:"memberId"`
+	RoleID    string `json:"roleId,omitempty"`
+	RoleName  string `json:"roleName,omitempty"`
+	BindingID string `json:"bindingId,omitempty"`
+	AgentID   string `json:"agentId,omitempty"`
+	Model     string `json:"model,omitempty"`
+	Prompt    string `json:"prompt,omitempty"`
+	Version   int    `json:"version,omitempty"`
+}
+
 type Group struct {
-	ID           string        `json:"id"`
-	Topic        string        `json:"topic"`
-	Members      []Participant `json:"members"`
-	Created      time.Time     `json:"created"`
-	Updated      time.Time     `json:"-"`
-	Options      Options       `json:"options"`
-	SystemPrompt string        `json:"systemPrompt,omitempty"`
+	ID             string            `json:"id"`
+	Topic          string            `json:"topic"`
+	Announcement   string            `json:"announcement,omitempty"`
+	Welcome        string            `json:"welcome,omitempty"`
+	AutoRoundLimit int               `json:"autoRoundLimit,omitempty"`
+	Members        []Participant     `json:"members"`
+	Bindings       []BindingSnapshot `json:"bindings,omitempty"`
+	Created        time.Time         `json:"created"`
+	Updated        time.Time         `json:"-"`
+	Options        Options           `json:"options"`
+	SystemPrompt   string            `json:"systemPrompt,omitempty"`
+	Playbook       *Playbook         `json:"playbook,omitempty"`
+	Plan           *Plan             `json:"plan,omitempty"`
+}
+
+type blackboardFile struct {
+	Goal    string             `json:"goal,omitempty"`
+	Records []BlackboardRecord `json:"records,omitempty"`
 }
 
 type Library struct {
 	dir     string
 	Project string
+}
+
+func (r *Room) projectRootLocked() string {
+	if r.archive == nil {
+		return ""
+	}
+	return r.archive.library.Project
 }
 
 func projectKey(root string) string {
@@ -147,18 +186,57 @@ func (group Group) validate() error {
 	if group.HasModerator() {
 		limit++
 	}
-	if !validGroupID(group.ID) || !ValidTopic(group.Topic) || len(group.Members) == 0 && !group.Options.HumanChair || len(group.Members) > limit || len(group.SystemPrompt) > MaxSystemPromptBytes {
+	if !validGroupID(group.ID) || !ValidTopic(group.Topic) || len(group.Members) == 0 && !group.Options.HumanChair || len(group.Members) > limit || len(group.SystemPrompt) > MaxSystemPromptBytes ||
+		len(group.Announcement) > MaxAnnouncementBytes || len(group.Welcome) > MaxAnnouncementBytes || group.AutoRoundLimit < 0 || group.AutoRoundLimit > MaxAutoRoundLimit {
 		return errors.New("invalid roundtable topic or invitations")
 	}
 	seen := make(map[string]bool, len(group.Members))
 	for _, member := range group.Members {
 		id := strings.ToLower(member.ID)
-		if seen[id] || strings.TrimSpace(id) == "" || strings.TrimSpace(member.Name) == "" || member.Provider == "" || len(member.ID)+len(member.Name)+len(member.Provider) > 4096 {
+		if seen[id] || strings.TrimSpace(id) == "" || strings.TrimSpace(member.Name) == "" || member.Provider == "" ||
+			len(member.ID)+len(member.Name)+len(member.Provider) > 4096 {
 			return errors.New("invalid or duplicate roundtable member")
 		}
 		seen[id] = true
 	}
+	bindings := make(map[string]bool, len(group.Bindings))
+	for _, binding := range group.Bindings {
+		id := strings.ToLower(binding.MemberID)
+		if !seen[id] || bindings[id] || len(binding.MemberID)+len(binding.RoleID)+len(binding.RoleName)+len(binding.AgentID)+len(binding.Model)+len(binding.Prompt) > 8192 ||
+			binding.Version < 0 {
+			return errors.New("invalid or duplicate roundtable binding")
+		}
+		bindings[id] = true
+	}
+	if group.Playbook != nil {
+		if err := group.Playbook.Validate(); err != nil {
+			return err
+		}
+		for _, step := range group.Playbook.Steps {
+			if !slices.ContainsFunc(group.Members, func(member Participant) bool {
+				return member.ID == step.RoleID || member.ID == "roundtable:"+step.RoleID
+			}) {
+				return errors.New("a playbook role is not invited to the meeting")
+			}
+		}
+	}
+	if group.Plan != nil {
+		if err := ValidatePlan(*group.Plan); err != nil {
+			return err
+		}
+	}
 	return nil
+}
+
+// BindingFor returns the creation-time snapshot for a meeting member. Older
+// meetings have no snapshot and fall back to live settings.
+func (group Group) BindingFor(memberID string) (BindingSnapshot, bool) {
+	for _, binding := range group.Bindings {
+		if binding.MemberID == memberID {
+			return binding, true
+		}
+	}
+	return BindingSnapshot{}, false
 }
 
 func writeRecord(path string, value any) error {
@@ -182,12 +260,40 @@ func (lib Library) Create(topic string, members []Participant) (Group, error) {
 }
 
 func (lib Library) CreateWithChair(topic string, members []Participant, human bool) (Group, error) {
+	return lib.CreateWithPlaybook(topic, members, human, nil)
+}
+
+// CreateWithPlaybook stores the role prompts with the meeting so reopening it
+// later does not depend on a role still being installed on this machine.
+func (lib Library) CreateWithPlaybook(topic string, members []Participant, human bool, playbook *Playbook) (Group, error) {
+	return lib.CreateWithSettings(topic, "", DefaultAutoRoundLimit, members, human, playbook)
+}
+
+// CreateWithSettings also stores the meeting announcement and automatic round
+// limit, so a new meeting starts with the group rules PiBot-style.
+func (lib Library) CreateWithSettings(topic, announcement string, autoRoundLimit int, members []Participant, human bool, playbook *Playbook) (Group, error) {
+	return lib.CreateWithWelcome(topic, announcement, "", autoRoundLimit, members, human, playbook)
+}
+
+// CreateWithWelcome also stores the first-visit brief shown before any message
+// exists, so a group can explain how to start without spending a turn.
+func (lib Library) CreateWithWelcome(topic, announcement, welcome string, autoRoundLimit int, members []Participant, human bool, playbook *Playbook) (Group, error) {
+	return lib.CreateWithSnapshot(topic, announcement, welcome, autoRoundLimit, members, nil, human, playbook)
+}
+
+// CreateWithSnapshot writes the member bindings in the same atomic group
+// record as the meeting. A second write would leave a window where a meeting
+// is openable without the role/Agent snapshot it was created with.
+func (lib Library) CreateWithSnapshot(topic, announcement, welcome string, autoRoundLimit int, members []Participant, bindings []BindingSnapshot, human bool, playbook *Playbook) (Group, error) {
 	now := time.Now()
 	options := Options{ContextMessages: DefaultMemoryWindow, HumanChair: human}
 	if slices.ContainsFunc(members, func(member Participant) bool { return member.ID == ModeratorID }) {
 		options.MaxHops = MaxTasksPerTurn
 	}
-	group := Group{ID: rand.Text(), Topic: strings.TrimSpace(topic), Members: slices.Clone(members), Created: now, Updated: now, Options: normalizeOptions(options)}
+	if playbook != nil {
+		options.HumanChair = human
+	}
+	group := Group{ID: rand.Text(), Topic: strings.TrimSpace(topic), Announcement: announcement, Welcome: welcome, AutoRoundLimit: autoRoundLimit, Members: slices.Clone(members), Bindings: slices.Clone(bindings), Created: now, Updated: now, Options: normalizeOptions(options), Playbook: playbook}
 	if err := group.validate(); err != nil {
 		return Group{}, err
 	}
@@ -225,12 +331,24 @@ func (lib Library) Group(id string) (Group, error) {
 		return Group{}, errors.New("roundtable ID does not match its directory")
 	}
 	group.Updated = group.Created
+	if group.AutoRoundLimit == 0 {
+		group.AutoRoundLimit = DefaultAutoRoundLimit
+	}
 	if info, err := os.Stat(filepath.Join(dir, "messages")); err == nil {
 		group.Updated = info.ModTime()
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return Group{}, err
 	}
 	return group, group.validate()
+}
+
+// UpdateGroup persists group-level metadata that does not change step
+// progress. Callers use it for the creation-time binding snapshot.
+func (lib Library) UpdateGroup(group Group) error {
+	if err := group.validate(); err != nil {
+		return err
+	}
+	return writeRecord(filepath.Join(lib.dir, group.ID, "group.json"), group)
 }
 
 func (lib Library) Delete(id string) error {
@@ -351,6 +469,7 @@ type archive struct {
 	dir     string
 	group   Group
 	library Library
+	board   blackboardFile
 	filesMu sync.Mutex
 	files   []string
 }
@@ -359,12 +478,81 @@ func messageFile(message Message) string {
 	return message.Time.UTC().Format("20060102T150405.000000000") + "-" + message.ID + ".json"
 }
 
+func (store *archive) writeInput(message Message) (string, error) {
+	if len(message.Task.Input) > MaxMessageBytes {
+		return "", ErrTooLarge
+	}
+	dir := filepath.Join(store.dir, "inputs")
+	if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
+		return "", err
+	}
+	name := messageFile(message) + ".brief"
+	if err := os.WriteFile(filepath.Join(dir, name), []byte(message.Task.Input), 0o600); err != nil {
+		return "", err
+	}
+	return name, nil
+}
+
+func (store *archive) readInput(name string) (string, error) {
+	if name == "" || strings.ContainsAny(name, "/\\") || strings.HasPrefix(name, ".") {
+		return "", os.ErrNotExist
+	}
+	raw, err := os.ReadFile(filepath.Join(store.dir, "inputs", name))
+	if err != nil {
+		return "", err
+	}
+	if len(raw) > MaxMessageBytes {
+		return "", ErrTooLarge
+	}
+	return string(raw), nil
+}
+
 func (store *archive) append(message Message) error {
 	dir := filepath.Join(store.dir, "messages")
 	if err := os.Mkdir(dir, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
 		return err
 	}
+	if message.Task != nil && message.Task.Input != "" {
+		name, err := store.writeInput(message)
+		if err != nil {
+			return err
+		}
+		message.Task = cloneTask(*message.Task)
+		message.Task.Input, message.Task.InputRef = "", name
+	}
 	return writeRecord(filepath.Join(dir, messageFile(message)), message)
+}
+
+// cloneTask keeps archive persistence from mutating the live in-memory task.
+func cloneTask(task Task) *Task {
+	task.Tools = slices.Clone(task.Tools)
+	return &task
+}
+
+func (store *archive) appendBlackboard(record BlackboardRecord) error {
+	store.board.Records = append(store.board.Records, record)
+	if len(store.board.Records) > MaxPlaybookSteps*4 {
+		store.board.Records = slices.Clone(store.board.Records[len(store.board.Records)-MaxPlaybookSteps*4:])
+	}
+	return writeRecord(filepath.Join(store.dir, "blackboard.json"), store.board)
+}
+
+func (store *archive) loadBlackboard() (blackboardFile, error) {
+	raw, err := os.ReadFile(filepath.Join(store.dir, "blackboard.json"))
+	if errors.Is(err, os.ErrNotExist) {
+		return blackboardFile{}, nil
+	}
+	if err != nil {
+		return blackboardFile{}, err
+	}
+	var board blackboardFile
+	if err := json.Unmarshal(raw, &board); err != nil {
+		return blackboardFile{}, fmt.Errorf("reading roundtable blackboard: %w", err)
+	}
+	if len(board.Records) > MaxPlaybookSteps*4 {
+		board.Records = board.Records[len(board.Records)-MaxPlaybookSteps*4:]
+	}
+	return board, nil
 }
 
 func (store *archive) page(before string, limit int) ([]Message, bool, error) {
@@ -403,12 +591,11 @@ func (store *archive) selectPage(before string, limit int, include func(Message)
 }
 
 func (store *archive) readPage(files []string, limit int, include func(Message) bool) ([]Message, bool, error) {
-	dir := filepath.Join(store.dir, "messages")
 	var page []Message
 	var size int
 	index := len(files) - 1
 	for ; index >= 0 && len(page) < limit; index-- {
-		message, err := readArchivedMessage(dir, files[index])
+		message, err := store.readArchivedMessage(files[index])
 		if err != nil {
 			return nil, false, err
 		}
@@ -448,6 +635,17 @@ func readArchivedMessage(dir, name string) (Message, error) {
 	return message, nil
 }
 
+func (store *archive) readArchivedMessage(name string) (Message, error) {
+	message, err := readArchivedMessage(filepath.Join(store.dir, "messages"), name)
+	if err != nil || message.Task == nil || message.Task.InputRef == "" {
+		return message, err
+	}
+	if text, err := store.readInput(message.Task.InputRef); err == nil {
+		message.Task.Input = text
+	}
+	return message, nil
+}
+
 func (store *archive) configure(options Options, system string) error {
 	group := store.group
 	group.Options, group.SystemPrompt = options, system
@@ -458,7 +656,425 @@ func (store *archive) configure(options Options, system string) error {
 	return nil
 }
 
+// SetRoomSettings saves the meeting-level announcement and automatic round
+// limit. It refuses to change them while a turn is running so the coordinator
+// never works from settings that changed mid-turn.
+func (room *Room) SetRoomSettings(announcement string, autoRoundLimit int) (Group, error) {
+	if len(announcement) > MaxAnnouncementBytes {
+		return Group{}, errors.New("roundtable announcement is too long")
+	}
+	if autoRoundLimit < 1 || autoRoundLimit > MaxAutoRoundLimit {
+		return Group{}, errors.New("roundtable round limit must be between 1 and 10")
+	}
+	room.mu.Lock()
+	defer room.mu.Unlock()
+	if room.closed() {
+		return Group{}, ErrClosed
+	}
+	if room.chain != nil {
+		return Group{}, ErrTurnActive
+	}
+	if room.archive == nil {
+		return Group{}, errors.New("meeting has no saved settings")
+	}
+	group := room.archive.group
+	group.Announcement, group.AutoRoundLimit = announcement, autoRoundLimit
+	if err := group.validate(); err != nil {
+		return Group{}, err
+	}
+	if err := writeRecord(filepath.Join(room.archive.dir, "group.json"), group); err != nil {
+		return Group{}, err
+	}
+	room.archive.group = group
+	return group, nil
+}
+
+// SetPlan stores a draft plan for confirmation. A new plan cannot replace one
+// that is already running.
+func (room *Room) SetPlan(plan Plan) (Group, error) {
+	if err := ValidatePlan(plan); err != nil {
+		return Group{}, err
+	}
+	if plan.Status == PlanDraft {
+		if err := validatePlanInputs(plan); err != nil {
+			return Group{}, err
+		}
+	}
+	room.mu.Lock()
+	defer room.mu.Unlock()
+	if room.closed() {
+		return Group{}, ErrClosed
+	}
+	if room.archive == nil {
+		return Group{}, errors.New("meeting has no saved settings")
+	}
+	if room.archive.group.Plan != nil && (room.archive.group.Plan.Status == PlanRunning || room.archive.group.Plan.Status == PlanDone) {
+		return Group{}, ErrPlanRunning
+	}
+	group := room.archive.group
+	group.Plan = &plan
+	if err := writeRecord(filepath.Join(room.archive.dir, "group.json"), group); err != nil {
+		return Group{}, err
+	}
+	room.archive.group, room.playbook = group, nil
+	room.notifyLocked()
+	return group, nil
+}
+
+// ConfirmPlan marks a draft plan ready. Execution still runs through the
+// existing discussion loop; the plan supplies step order and acceptance.
+func (room *Room) ConfirmPlan() (Group, error) {
+	room.mu.Lock()
+	defer room.mu.Unlock()
+	if room.closed() {
+		return Group{}, ErrClosed
+	}
+	if room.archive == nil || room.archive.group.Plan == nil {
+		return Group{}, ErrPlan
+	}
+	group := room.archive.group
+	plan := *group.Plan
+	if plan.Status != PlanDraft {
+		return Group{}, ErrPlan
+	}
+	plan.Status = PlanConfirmed
+	group.Plan = &plan
+	if err := writeRecord(filepath.Join(room.archive.dir, "group.json"), group); err != nil {
+		return Group{}, err
+	}
+	room.archive.group = group
+	room.notifyLocked()
+	return group, nil
+}
+
+// ReopenFailedPlan returns a stopped plan to draft so the user can adjust the
+// failed step. Passed results are kept; the next confirmed run skips them.
+func (room *Room) ReopenFailedPlan() (Group, error) {
+	room.mu.Lock()
+	defer room.mu.Unlock()
+	if room.closed() {
+		return Group{}, ErrClosed
+	}
+	if room.archive == nil || room.archive.group.Plan == nil {
+		return Group{}, ErrPlan
+	}
+	group := room.archive.group
+	plan := *group.Plan
+	if plan.Status != PlanFailed && plan.Status != PlanPaused {
+		return Group{}, fmt.Errorf("%w: only a failed plan can be reopened", ErrPlan)
+	}
+	plan = RetryPlanFailures(plan)
+	group.Plan = &plan
+	if err := writeRecord(filepath.Join(room.archive.dir, "group.json"), group); err != nil {
+		return Group{}, err
+	}
+	room.archive.group, room.playbook = group, nil
+	room.notifyLocked()
+	return group, nil
+}
+
+// StartConfirmedPlan switches a confirmed plan to running and exposes the
+// derived playbook to the room. Persisting the status keeps a reopened meeting
+// on the same plan instead of silently starting a fresh one.
+func (room *Room) StartConfirmedPlan() (Group, error) {
+	room.mu.Lock()
+	defer room.mu.Unlock()
+	if room.closed() {
+		return Group{}, ErrClosed
+	}
+	if room.archive == nil || room.archive.group.Plan == nil {
+		return Group{}, ErrPlan
+	}
+	group := room.archive.group
+	plan := *group.Plan
+	if plan.Status != PlanConfirmed {
+		return Group{}, ErrPlan
+	}
+	playbook, err := PlanPlaybook(plan)
+	if err != nil {
+		return Group{}, err
+	}
+	plan.Status = PlanRunning
+	group.Plan = &plan
+	if err := writeRecord(filepath.Join(room.archive.dir, "group.json"), group); err != nil {
+		return Group{}, err
+	}
+	room.archive.group, room.playbook = group, playbook
+	room.notifyLocked()
+	return group, nil
+}
+
+// RecordPlanResult stores the outcome of one plan step. It is called after an
+// adapter reply so the plan view can show passed or failed steps.
+func (room *Room) RecordPlanResult(result PlanResult) (Group, error) {
+	room.mu.Lock()
+	defer room.mu.Unlock()
+	if room.closed() {
+		return Group{}, ErrClosed
+	}
+	if room.archive == nil || room.archive.group.Plan == nil {
+		return Group{}, ErrPlan
+	}
+	group := room.archive.group
+	plan := *group.Plan
+	if plan.Status != PlanRunning && plan.Status != PlanConfirmed {
+		return Group{}, ErrPlan
+	}
+	results := slices.Clone(plan.Results)
+	if index := slices.IndexFunc(results, func(existing PlanResult) bool { return existing.StepID == result.StepID }); index >= 0 {
+		results[index] = result
+	} else {
+		results = append(results, result)
+	}
+	plan.Results = results
+	if result.Status == StepPassed {
+		if step, ok := planStep(plan, result.StepID); ok {
+			if role, ok := planStepRole(plan, step); ok && role.Phase == PhaseClose {
+				version := step.OwnerVersion
+				if version == 0 {
+					version = role.Version
+				}
+				plan.RecordDecision(step, role, version, result.Text)
+			}
+		}
+	}
+	allPassed := true
+	for _, step := range plan.Steps {
+		if !slices.ContainsFunc(results, func(saved PlanResult) bool {
+			return saved.StepID == step.ID && saved.Status == StepPassed
+		}) {
+			allPassed = false
+			break
+		}
+	}
+	if allPassed {
+		board := BuildBlackboard(Snapshot{Messages: slices.Clone(room.messages), Blackboard: slices.Clone(room.archive.board.Records), Goal: room.archive.board.Goal})
+		plan.Board = &board
+		gate := RunQualityGate(plan)
+		plan.Quality = &gate
+		if gate.Passed {
+			plan.Status = PlanDone
+		} else {
+			plan.Status = PlanFailed
+		}
+	} else if result.Status == StepFailed {
+		plan.Status = PlanPaused
+	}
+	if plan.Status == PlanDone || plan.Status == PlanFailed || plan.Status == PlanPaused {
+		plan.Reflection = planReflection(plan)
+	}
+	group.Plan = &plan
+	if err := writeRecord(filepath.Join(room.archive.dir, "group.json"), group); err != nil {
+		return Group{}, err
+	}
+	room.archive.group = group
+	room.notifyLocked()
+	return group, nil
+}
+
+// PlanPlaybook turns a confirmed plan into a playbook. Serial plans keep the
+// dependency order; parallel plans group ready steps into read-only batches.
+// A missing owner or a cycle is rejected before any adapter runs.
+func PlanPlaybook(plan Plan) (*Playbook, error) {
+	if plan.Status != PlanConfirmed {
+		return nil, fmt.Errorf("%w: plan is not confirmed", ErrPlan)
+	}
+	return PlanPlaybookConfirmed(plan)
+}
+
+// PlanPlaybookConfirmed builds the playbook for a confirmed or running plan.
+// A reopened meeting keeps its plan status and needs the same steps to resume.
+func PlanPlaybookConfirmed(plan Plan) (*Playbook, error) {
+	if err := ValidatePlan(plan); err != nil {
+		return nil, err
+	}
+	remaining := slices.Clone(plan.Steps)
+	remaining = slices.DeleteFunc(remaining, func(step PlanStep) bool {
+		result := planResult(plan, step.ID)
+		return result != nil && result.Status == StepPassed
+	})
+	reviewDue := plan.Reviewer != "" && (plan.Review.Reviewer != plan.Reviewer || !plan.Review.Passed || strings.TrimSpace(plan.Review.Text) == "")
+	if len(remaining) == 0 && !reviewDue {
+		return nil, fmt.Errorf("%w: every step already passed", ErrPlan)
+	}
+	type orderedStep struct {
+		step   PlanStep
+		batch  int
+		review bool
+	}
+	var ordered []orderedStep
+	passed := map[string]bool{}
+	for _, step := range plan.Steps {
+		if result := planResult(plan, step.ID); result != nil && result.Status == StepPassed {
+			passed[step.ID] = true
+		}
+	}
+	done := maps.Clone(passed)
+	for len(remaining) != 0 {
+		var ready []PlanStep
+		for _, step := range remaining {
+			ok := true
+			for _, dependency := range step.DependsOn {
+				if !done[dependency] {
+					ok = false
+					break
+				}
+			}
+			if ok {
+				ready = append(ready, step)
+			}
+		}
+		if len(ready) == 0 {
+			return nil, fmt.Errorf("%w: dependency cycle", ErrPlan)
+		}
+		if plan.Parallel {
+			batch := len(ordered)
+			for _, step := range OrderParallelBatch(ready) {
+				ordered = append(ordered, orderedStep{step: step, batch: batch})
+				done[step.ID] = true
+			}
+			remaining = slices.DeleteFunc(remaining, func(step PlanStep) bool { return done[step.ID] })
+			continue
+		}
+		ordered = append(ordered, orderedStep{step: ready[0]})
+		done[ready[0].ID] = true
+		remaining = slices.DeleteFunc(remaining, func(step PlanStep) bool { return step.ID == ready[0].ID })
+	}
+	if reviewDue {
+		reviewer, ok := resolvePlanRole(plan, plan.Reviewer)
+		dynamic, dynamicOK := plan.DynamicReviewer()
+		if !ok && dynamicOK {
+			reviewer = Role{
+				ID: dynamic.ID, Name: dynamic.Name, Version: 1, Phase: dynamic.Phase,
+				Capabilities: slices.Clone(dynamic.Caps), Modes: slices.Clone(dynamic.Modes), Norms: dynamic.Norms,
+				Identity: dynamic.Identity, Limits: slices.Clone(dynamic.Limits),
+				Expects: slices.Clone(dynamic.Expects), Requires: slices.Clone(dynamic.Requires),
+				Forbidden: slices.Clone(dynamic.Forbidden), Output: slices.Clone(dynamic.Output),
+				OutputFormat: dynamic.OutputFormat, OutputSchema: dynamic.OutputSchema,
+				Examples: slices.Clone(dynamic.Examples),
+			}
+		}
+		if strings.TrimSpace(reviewer.ID) == "" {
+			return nil, fmt.Errorf("%w: unknown reviewer %q", ErrPlan, plan.Reviewer)
+		}
+		insert := len(ordered)
+		closeAt := -1
+		for index := range ordered {
+			role, _ := planStepRole(plan, ordered[index].step)
+			if role.Phase == PhaseClose {
+				closeAt = index
+			}
+		}
+		if closeAt >= 0 {
+			insert = closeAt
+		}
+		batch := 0
+		if plan.Parallel {
+			for index := range ordered {
+				batch = max(batch, ordered[index].batch+1)
+			}
+			for index := insert; index < len(ordered); index++ {
+				ordered[index].batch = batch + 1
+			}
+			if insert > 0 && ordered[insert-1].batch != batch {
+				batch = ordered[insert-1].batch + 1
+				for index := insert; index < len(ordered); index++ {
+					ordered[index].batch = batch
+				}
+			}
+		}
+		review := PlanStep{
+			Title: "Independent review", Owner: plan.Reviewer, OwnerVersion: reviewer.Version,
+			Task: reviewAssignment, Prompt: reviewer.Norms, Kind: StepVerify,
+		}
+		if dynamicOK {
+			value := dynamic
+			review.Dynamic = &value
+		}
+		ordered = slices.Insert(ordered, insert, orderedStep{step: review, batch: batch, review: true})
+	}
+	steps := make([]PlaybookStep, 0, len(ordered))
+	batches := map[int]int{}
+	if plan.Parallel {
+		for _, item := range ordered {
+			batches[item.batch]++
+		}
+	}
+	for _, item := range ordered {
+		step := item.step
+		role, ok := planStepRole(plan, step)
+		if !ok {
+			return nil, fmt.Errorf("%w: unknown owner %q", ErrPlan, step.Owner)
+		}
+		version := StepVersionForGroup(step, plan.ID, plan.CanaryGroup)
+		if version == 0 {
+			version = role.Version
+		}
+		prompt := step.Prompt
+		if strings.TrimSpace(prompt) == "" {
+			prompt = role.Norms
+		}
+		canaryPrompt := ""
+		if step.CanaryPrompt != "" && version == step.Canary {
+			prompt, canaryPrompt = step.CanaryPrompt, step.CanaryPrompt
+		}
+		assignment := step.Task
+		inputShare := StepWeight(step)
+		evidence := ""
+		if item.review {
+			evidence = PlanEvidenceBrief(plan)
+		}
+		instance := step.Instance
+		if instance == "" {
+			instance = planStepInstance(plan, step)
+		}
+		steps = append(steps, PlaybookStep{RoleID: step.Owner, Phase: role.Phase, Version: version, PlanStep: step.ID,
+			Instance: instance, Review: item.review, Evidence: evidence, Batch: item.batch, BatchSize: batches[item.batch], Dynamic: step.Dynamic,
+			Prompt: prompt, Assignment: assignment, Expects: slices.Clone(role.Expects), Forbidden: slices.Clone(role.Forbidden),
+			Requires: slices.Clone(role.Requires), Identity: role.Identity, Limits: slices.Clone(role.Limits),
+			MaxInput: role.MaxInput, Output: slices.Clone(role.Output), OutputFormat: role.OutputFormat,
+			OutputSchema: role.OutputSchema, Examples: slices.Clone(role.Examples),
+			Canary: step.Canary, CanaryPrompt: canaryPrompt,
+			CanaryPercent: step.CanaryPercent,
+			NeedsUpstream: len(step.DependsOn) != 0, StanceStrength: step.StanceStrength, InputShare: inputShare})
+	}
+	mode := PlaybookSerial
+	if plan.Parallel {
+		mode = PlaybookParallel
+	} else if plan.Debate {
+		mode = PlaybookDebate
+	}
+	playbook := &Playbook{Mode: mode, Steps: steps}
+	if err := playbook.Validate(); err != nil {
+		return nil, err
+	}
+	return playbook, nil
+}
+
+// planStepInstance names one plan seat. An owner used once keeps #s1; a
+// repeated owner gets a distinct seat for each later step, so the close role
+// is never mistaken for a second seat.
+func planStepInstance(plan Plan, step PlanStep) string {
+	seat := 0
+	for _, candidate := range plan.Steps {
+		if candidate.Owner == step.Owner {
+			seat++
+		}
+		if candidate.ID == step.ID {
+			break
+		}
+	}
+	return InstanceName(step.Owner, 1, max(1, seat))
+}
+
 func (room *Room) Invite(member Participant) (Group, error) {
+	return room.InviteWithBinding(member, BindingSnapshot{})
+}
+
+// InviteWithBinding adds a member and its creation-time snapshot in one
+// write. An empty snapshot keeps the old Invite behavior for callers that
+// only know the member.
+func (room *Room) InviteWithBinding(member Participant, binding BindingSnapshot) (Group, error) {
 	room.mu.Lock()
 	defer room.mu.Unlock()
 	if room.closed() {
@@ -472,6 +1088,9 @@ func (room *Room) Invite(member Participant) (Group, error) {
 		return Group{}, errMemberLimit
 	}
 	group.Members = append(slices.Clone(group.Members), member)
+	if binding.MemberID != "" {
+		group.Bindings = append(slices.Clone(group.Bindings), binding)
+	}
 	if err := group.validate(); err != nil {
 		return Group{}, err
 	}
@@ -495,6 +1114,10 @@ func (store *archive) clear(memory memoryRecord) error {
 		}
 		return err
 	}
+	store.board = blackboardFile{}
+	if err := writeRecord(filepath.Join(store.dir, "blackboard.json"), store.board); err != nil {
+		return err
+	}
 	if renamed == nil {
 		os.RemoveAll(old)
 	}
@@ -512,11 +1135,26 @@ func (lib Library) OpenRoom(group Group, members []Member) (*Room, error) {
 	if _, err := os.Stat(filepath.Join(store.dir, "group.json")); err != nil {
 		return nil, err
 	}
+	board, err := store.loadBlackboard()
+	if err != nil {
+		return nil, err
+	}
+	store.board = board
 	messages, earlier, err := store.page("", MaxHistoryMessages)
 	if err != nil {
 		return nil, err
 	}
 	room := newRoom(members, group.Options)
+	if group.Playbook != nil {
+		room.playbook = group.Playbook.Clone()
+	}
+	if group.Plan != nil && (group.Plan.Status == PlanConfirmed || group.Plan.Status == PlanRunning) {
+		plan := *group.Plan
+		plan.Status = PlanConfirmed
+		if playbook, err := PlanPlaybookConfirmed(plan); err == nil {
+			room.playbook = playbook
+		}
+	}
 	room.archive, room.messages, room.earlier, room.system = store, messages, earlier, group.SystemPrompt
 	if err := room.loadMemory(); err != nil {
 		return nil, err
@@ -586,6 +1224,31 @@ func (room *Room) EarlierOverviewPage(before Message, limit int) (OverviewPage, 
 		}
 	}
 	return OverviewPage{Messages: messages, TaskContext: details, HasEarlier: more}, nil
+}
+
+// FullInputs reads the complete injected brief for the visible task records.
+// The snapshot itself keeps only a bounded copy, so replaying one node does
+// not require loading the whole archive into every meeting.
+func (r *Room) FullInputs(messages []Message) map[string]string {
+	inputs := map[string]string{}
+	if r.archive == nil {
+		return inputs
+	}
+	for _, message := range messages {
+		if message.Task == nil || message.Role != "task" || message.ID == "" {
+			continue
+		}
+		full, err := r.archive.readArchivedMessage(messageFile(message))
+		if err != nil || full.Task == nil || full.Task.InputRef == "" {
+			continue
+		}
+		text, err := r.archive.readInput(full.Task.InputRef)
+		if err != nil || text == "" {
+			continue
+		}
+		inputs[message.ID] = text
+	}
+	return inputs
 }
 
 func (room *Room) EarlierTurnPrefix(first Message) ([]Message, error) {

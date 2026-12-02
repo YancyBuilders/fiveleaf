@@ -30,45 +30,50 @@ func TestMeetingInspectorInvitesAndReturnsToChatInNarrowPane(t *testing.T) {
 	if _, ok := h.tt.Find(locales.RoundtableMembersHeading()); ok {
 		t.Fatal("narrow chat should start with its inspector folded")
 	}
-	click(locales.RoundtableMemberPanel())
+	h.w.inspector.setVisible(true)
+	h.frames()
 	click(locales.RoundtableInvite())
 	click(locales.RoundtableBackToMembers())
 	click(locales.RoundtableInvite())
 	if !h.tt.Focused(locales.RoundtableFindMembers()) {
 		t.Fatal("the invitation filter did not receive focus")
 	}
-	h.tt.Type(locales.AgentRoleTester())
+	h.tt.Type("质量·验收·保守")
 	h.frames()
-	click(locales.RoundtableAddMember(locales.AgentRoleTester()))
+	click(locales.RoundtableAddMember("质量·验收·保守"))
 	meeting := h.w.meeting
 	saved, err := meeting.library.Group(meeting.group.ID)
-	if err != nil || !slices.ContainsFunc(saved.Members, func(ref roundtable.Participant) bool { return ref.ID == "preset:test" }) {
+	if err != nil || !slices.ContainsFunc(saved.Members, func(ref roundtable.Participant) bool {
+		return ref.ID == "roundtable:role_qa_verify_conservative_v1"
+	}) {
 		t.Fatal("missing saved invitation", err, saved.Members)
 	}
-	click(locales.AgentRoleTester())
-	if h.w.expandedTask != "" || !h.tt.HasText(locales.RoundtableMemberTasks(locales.AgentRoleTester())) || !h.tt.HasText(locales.RoundtableNoTasks()) {
+	click("质量·验收·保守")
+	if h.w.expandedTask != "" || !h.tt.HasText(locales.RoundtableMemberTasks("质量·验收·保守")) || !h.tt.HasText(locales.RoundtableNoTasks()) {
 		t.Fatal("invited member has no task history")
 	}
 	click(locales.RoundtableBackToMembers())
 	click(locales.RoundtableGraphView())
-	click(locales.RoundtableMemberPanel())
-	click(locales.AgentRoleTester())
+	h.w.inspector.setVisible(true)
+	h.frames()
+	click("质量·验收·保守")
 	click(locales.RoundtableAskMember())
-	if h.w.view != roundtableViewChat || h.w.target != "preset:test" || !h.tt.Focused(locales.AgentDraft()) {
+	if h.w.view != roundtableViewChat || h.w.target != "roundtable:role_qa_verify_conservative_v1" || !h.tt.Focused(locales.AgentDraft()) {
 		t.Fatal("direct question did not return to the editor composer")
 	}
-	click(locales.RoundtableCollaboration())
-	click(locales.RoundtableExpandReplies())
+	chooseMeetingAction(t, h, locales.RoundtableCollaboration())
+	clickActionsControl(t, h, locales.RoundtableExpandReplies())
 	if !h.w.showFullReplies {
 		t.Fatal("reply preference did not change")
 	}
-	click(locales.AgentClearChat())
+	clickActionsControl(t, h, locales.AgentClearChat())
 	if !h.tt.HasText(locales.RoundtableClearConfirm()) {
 		t.Fatal("the collaboration drawer did not ask for confirmation")
 	}
 	h.tt.Key(0, ui.KeyEscape)
 	h.frames()
-	click(locales.RoundtableMemberPanel())
+	h.w.inspector.setVisible(true)
+	h.frames()
 	if h.tt.HasText(locales.RoundtableClearConfirm()) || h.tt.HasText(locales.AgentClearChat()) {
 		t.Fatal("closing the drawer left its destructive action in the inspector")
 	}

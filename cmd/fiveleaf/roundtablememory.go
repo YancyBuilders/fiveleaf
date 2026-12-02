@@ -22,10 +22,10 @@ type meetingMemoryEditor struct {
 }
 
 func (w *roundtableWindow) openMeetingMemory() {
-	if w.drawer != meetingDrawerMemory {
+	if w.drawer != meetingDrawerActions {
 		w.inspector.memory.archive = meetingMemoryDays{}
 	}
-	w.openDrawer(meetingDrawerMemory)
+	w.openDrawer(meetingDrawerActions)
 	w.inspector.memory.focus = w.inspector.memory.editing
 }
 
@@ -123,53 +123,66 @@ func (w *roundtableWindow) changeMemory(change func(*roundtable.Room) error, don
 }
 
 func (w *roundtableWindow) memoryPanel(c *ui.Context, snapshot roundtable.Snapshot) {
+	ui.Scroll(c.Key("memory-content")).Grow(1).FillWidth().MinHeight(0).TrackScroll(&w.inspector.memory.scroll).Padding(12).Children(func() {
+		w.memoryContent(c, snapshot)
+	})
+	if w.inspector.memory.err != "" {
+		ui.Text(c, w.inspector.memory.err).FontSize(12).TextColor(w.pal.dangerFg).Selectable().Padding(4, 12)
+	}
+	if w.meeting.readOnly {
+		return
+	}
+	w.memoryFooter(c, snapshot)
+}
+
+func (w *roundtableWindow) memoryContent(c *ui.Context, snapshot roundtable.Snapshot) {
 	memory := w.meeting.room.Memory()
 	state, pal := &w.inspector.memory, w.pal
 	editable := !w.meeting.readOnly && !snapshot.Busy && w.meeting.changing == nil
-	ui.Scroll(c.Key("memory-content")).Grow(1).FillWidth().MinHeight(0).TrackScroll(&state.scroll).Padding(12).Children(func() {
-		ui.Column(c).FillWidth().Gap(9).Children(func() {
-			shared := memory.Shared
-			ui.Row(c).AlignItems(ui.Center).FillWidth().Gap(8).Children(func() {
-				label := ui.Text(c, locales.RoundtableShareMemory()).FontSize(13).FontWeight(600).TextColor(pal.text).Grow(1).MinWidth(0)
-				toggle := ui.Switch(c, &shared).Label(locales.RoundtableShareMemory()).Disabled(!editable)
-				if editable && (label.Clicked() || toggle.Changed()) {
-					w.changeMemory(func(room *roundtable.Room) error { return room.SetMemorySharing(!memory.Shared) }, nil)
-				}
-			})
-			hint := locales.RoundtableMemorySharingOn()
-			if !shared {
-				hint = locales.RoundtableMemorySharingOff()
+	ui.Column(c.Key("memory-column")).FillWidth().Gap(9).Children(func() {
+		shared := memory.Shared
+		ui.Row(c).AlignItems(ui.Center).FillWidth().Gap(8).Children(func() {
+			label := ui.Text(c, locales.RoundtableShareMemory()).FontSize(13).FontWeight(600).TextColor(pal.text).Grow(1).MinWidth(0)
+			toggle := ui.Switch(c, &shared).Label(locales.RoundtableShareMemory()).Disabled(!editable)
+			if editable && (label.Clicked() || toggle.Changed()) {
+				w.changeMemory(func(room *roundtable.Room) error { return room.SetMemorySharing(!memory.Shared) }, nil)
 			}
-			ui.Text(c, hint).FontSize(11.5).TextColor(pal.muted)
-			w.memoryWindow(c, memory.Window, editable && shared)
-			if snapshot.Busy && !w.meeting.readOnly {
-				ui.Text(c, locales.RoundtableMemoryBusy()).FontSize(11.5).TextColor(pal.muted)
-			}
-			if w.meeting.readOnly {
-				ui.Text(c, locales.SessionsMeetingReadOnly()).FontSize(11.5).TextColor(pal.muted)
-			}
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Padding(10, 0, 0, 0).Gap(5).Children(func() {
-				ui.Icon(c, meetingPinIcon).FontSize(13).TextColor(pal.accent)
-				ui.Text(c, locales.RoundtablePinnedNotesHeading()).FontSize(12.5).FontWeight(600).TextColor(pal.text).Grow(1).MinWidth(0)
-				if !w.meeting.readOnly && !state.editing && roundtableIconButton(c, "add-note", iconPlus, locales.RoundtableMemoryAdd(), pal).Disabled(!editable).Clicked() {
-					w.beginMemoryNote(roundtable.Message{})
-				}
-			})
-			if state.editing && !w.meeting.readOnly {
-				w.memoryNoteForm(c, editable)
-			}
-			if len(memory.Notes) == 0 && !state.editing {
-				ui.Text(c, locales.RoundtableMemoryNoNotes()).FontSize(11.5).TextColor(pal.muted)
-			}
-			for index := len(memory.Notes) - 1; index >= 0; index-- {
-				w.pinnedMemoryNote(c, memory.Notes[index], editable)
-			}
-			w.memoryDayList(c, snapshot, memory)
 		})
+		hint := locales.RoundtableMemorySharingOn()
+		if !shared {
+			hint = locales.RoundtableMemorySharingOff()
+		}
+		ui.Text(c, hint).FontSize(11.5).TextColor(pal.muted)
+		w.memoryWindow(c, memory.Window, editable && shared)
+		if snapshot.Busy && !w.meeting.readOnly {
+			ui.Text(c, locales.RoundtableMemoryBusy()).FontSize(11.5).TextColor(pal.muted)
+		}
+		if w.meeting.readOnly {
+			ui.Text(c, locales.SessionsMeetingReadOnly()).FontSize(11.5).TextColor(pal.muted)
+		}
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Padding(10, 0, 0, 0).Gap(5).Children(func() {
+			ui.Icon(c, meetingPinIcon).FontSize(13).TextColor(pal.accent)
+			ui.Text(c, locales.RoundtablePinnedNotesHeading()).FontSize(12.5).FontWeight(600).TextColor(pal.text).Grow(1).MinWidth(0)
+			if !w.meeting.readOnly && !state.editing && roundtableIconButton(c, "add-note", iconPlus, locales.RoundtableMemoryAdd(), pal).Disabled(!editable).Clicked() {
+				w.beginMemoryNote(roundtable.Message{})
+			}
+		})
+		if state.editing && !w.meeting.readOnly {
+			w.memoryNoteForm(c, editable)
+		}
+		if len(memory.Notes) == 0 && !state.editing {
+			ui.Text(c, locales.RoundtableMemoryNoNotes()).FontSize(11.5).TextColor(pal.muted)
+		}
+		for index := len(memory.Notes) - 1; index >= 0; index-- {
+			w.pinnedMemoryNote(c, memory.Notes[index], editable)
+		}
+		w.memoryDayList(c, snapshot, memory)
 	})
-	if state.err != "" {
-		ui.Text(c, state.err).FontSize(12).TextColor(pal.dangerFg).Selectable().Padding(4, 12)
-	}
+}
+
+func (w *roundtableWindow) memoryFooter(c *ui.Context, snapshot roundtable.Snapshot) {
+	state, pal := &w.inspector.memory, w.pal
+	editable := !w.meeting.readOnly && !snapshot.Busy && w.meeting.changing == nil
 	if w.meeting.readOnly {
 		return
 	}

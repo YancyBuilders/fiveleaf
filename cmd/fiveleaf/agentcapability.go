@@ -1,0 +1,45 @@
+package main
+
+import (
+	"slices"
+	"strings"
+
+	"fiveleaf/internal/settings"
+)
+
+func agentCapabilityAvailable() bool { return agentCapabilityEnabled }
+
+func agentCommand(id string) bool {
+	if agentCapabilityEnabled {
+		return true
+	}
+	return !strings.HasPrefix(id, "agent.") && !agentCommandID(id)
+}
+
+func agentCommandID(id string) bool {
+	switch id {
+	case "view.agent", "view.agentPage", "agent.configure", "agent.addSelection", "agent.addFile",
+		"agent.reviewChanges", "agent.addReview", "sel.copilotComplete", "git.copilotCommit":
+		return true
+	}
+	return false
+}
+
+func settingsCategories() []string {
+	if agentCapabilityEnabled {
+		return settings.Categories
+	}
+	return slices.DeleteFunc(slices.Clone(settings.Categories), func(category string) bool { return category == settings.CatAgent })
+}
+
+func settingsGroupAvailable(group prefGroup) bool {
+	return agentCapabilityEnabled || !slices.Contains(group.categories, settings.CatAgent)
+}
+
+func settingsFieldAvailable(field settings.Field) bool {
+	return agentCapabilityEnabled || field.Category != settings.CatAgent
+}
+
+func pluginCategoryAvailable(category pluginCategory) bool {
+	return agentCapabilityEnabled || category.id != "agents"
+}

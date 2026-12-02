@@ -2,6 +2,8 @@ package main
 
 import (
 	"cmp"
+	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -49,32 +51,37 @@ func meetingMemberTasks(snapshot roundtable.Snapshot) map[string]meetingMemberWo
 }
 
 func (w *roundtableWindow) members(c *ui.Context, snapshot roundtable.Snapshot, graph roundtable.Graph) {
-	p := w.pal
 	ui.Scroll(c.Key("roundtable-members")).TrackScroll(&w.membersScroll).FillWidth().Grow(1).MinHeight(0).MinWidth(0).Padding(0, 11, 12, 11).Children(func() {
-		ui.Column(c).FillWidth().MinWidth(0).Gap(6).Children(func() {
-			heading := func(label string) {
-				ui.Text(c, label).FontSize(10.5).FontWeight(550).TextColor(p.muted).Margin(10, 2, 0, 2)
-			}
-			heading(locales.RoundtableMemberStatus())
-			tasks := meetingMemberTasks(snapshot)
-			for _, speaker := range w.meeting.speakers {
-				w.memberCard(c, speaker, tasks[speaker.ID], snapshot)
-			}
-			heading(locales.RoundtableGroupStats())
-			if snapshot.HasEarlier {
-				ui.Text(c, locales.RoundtableLoadedScope()).FillWidth().MinWidth(0).FontSize(10).TextColor(p.muted)
-			}
-			w.memberStats(c, graph, len(w.meeting.room.Memory().Notes))
-			if sources := meetingEvidenceSources(snapshot); len(sources) > 0 {
-				heading(locales.RoundtableEvidenceSources())
-				for _, source := range sources {
-					ui.Row(c.Key(source)).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(6).Padding(6, 8).Radius(6).Border(1, p.border).Children(func() {
-						ui.Icon(c, iconFileText).FontSize(12).TextColor(p.muted).Shrink(0)
-						ui.Text(c, source).MinWidth(0).SingleLine().FontSize(10.5).TextColor(p.text).Tooltip(source).Selectable()
-					})
+		w.membersContent(c, snapshot, graph)
+	})
+}
+
+func (w *roundtableWindow) membersContent(c *ui.Context, snapshot roundtable.Snapshot, graph roundtable.Graph) {
+	p := w.pal
+	ui.Column(c.Key("roundtable-members-column")).FillWidth().MinWidth(0).Gap(6).Children(func() {
+		heading := func(label string) {
+			ui.Text(c, label).FontSize(10.5).FontWeight(550).TextColor(p.muted).Margin(10, 2, 0, 2)
+		}
+		heading(locales.RoundtableMemberStatus())
+		tasks := meetingMemberTasks(snapshot)
+		for _, speaker := range w.meeting.speakers {
+			w.memberCard(c, speaker, tasks[speaker.ID], snapshot)
+		}
+		heading(locales.RoundtableGroupStats())
+		if snapshot.HasEarlier {
+			ui.Text(c, locales.RoundtableLoadedScope()).FillWidth().MinWidth(0).FontSize(10).TextColor(p.muted)
+		}
+		w.memberStats(c, graph, len(w.meeting.room.Memory().Notes))
+		if sources := meetingEvidenceSources(snapshot); len(sources) > 0 {
+			heading(locales.RoundtableEvidenceSources())
+			for _, source := range sources {
+				button := ui.Button(c.Key("evidence-source:"+source), source).AlignSelf(ui.Start).MaxWidthPercent(100).MinWidth(0).
+					Tooltip(source).Cursor(ui.CursorPointer)
+				if button.Clicked() {
+					w.postWindow(func() { w.openEvidenceSource(source) })
 				}
 			}
-		})
+		}
 	})
 }
 
@@ -188,22 +195,53 @@ func (w *roundtableWindow) memberStats(c *ui.Context, graph roundtable.Graph, pi
 	}
 }
 
-var meetingEvidenceLocation = regexp.MustCompile(`(?m)^[\t ]*((?:[A-Za-z]:)?[\pL\pN_./\\~+-]+\.[\pL][\pL\pN]*(?::[1-9][0-9]*|#L[1-9][0-9]*(?:-L?[1-9][0-9]*)?))(?::|[\t \r]|$)`)
+var meetingEvidenceLocation = regexp.MustCompile(`(?:[A-Za-z]:)?[\pL\pN_./\\~+-]+\.[\pL][\pL\pN]*(?::[1-9][0-9]*|#L[1-9][0-9]*(?:-L?[1-9][0-9]*)?)(?::|[\t \r\n]|$)`)
+
+func meetingEvidenceMatches(s string) []string {
+	var matches []string
+	for _, candidate := range meetingEvidenceLocation.FindAllString(s, -1) {
+		candidate = strings.TrimRight(candidate, ": \t\r\n")
+		if candidate == "" || strings.Contains(candidate, "://") || strings.HasPrefix(candidate, "s://") {
+			continue
+		}
+		matches = append(matches, candidate)
+	}
+	return matches
+}
 
 func meetingEvidenceSources(snapshot roundtable.Snapshot) []string {
 	const limit = 6
 	var sources []string
 	collect := func(message roundtable.Message) {
-		if message.Task == nil {
-			return
+		var tools []roundtable.ToolRecord
+		if message.Task != nil {
+			tools = message.Task.Tools
 		}
-		for _, tool := range message.Task.Tools {
+		for _, tool := range tools {
 			for line := range strings.Lines(tool.Detail) {
 				if !strings.ContainsAny(line, ":#") {
 					continue
 				}
-				if match := meetingEvidenceLocation.FindStringSubmatch(line); match != nil && !slices.Contains(sources, match[1]) {
-					sources = append(sources, match[1])
+				for _, match := range meetingEvidenceMatches(line) {
+					if !slices.Contains(sources, match) {
+						sources = append(sources, match)
+						if len(sources) == limit {
+							return
+						}
+					}
+				}
+			}
+		}
+		for line := range strings.Lines(message.Text) {
+			if !meetingFlowConclusion(message) {
+				continue
+			}
+			if !strings.ContainsAny(line, ":#") {
+				continue
+			}
+			for _, match := range meetingEvidenceMatches(line) {
+				if !slices.Contains(sources, match) {
+					sources = append(sources, match)
 					if len(sources) == limit {
 						return
 					}
@@ -219,4 +257,37 @@ func meetingEvidenceSources(snapshot roundtable.Snapshot) []string {
 		collect(message)
 	}
 	return sources
+}
+
+func (w *roundtableWindow) openEvidenceSource(source string) {
+	relative, line := parseEvidenceSource(source)
+	path := w.a.resolvePath(relative)
+	info, err := os.Stat(path)
+	if err != nil {
+		w.a.fail("%s", locales.FailOpen(filepath.Base(path), err.Error()))
+		return
+	}
+	if !info.Mode().IsRegular() {
+		w.a.fail("%s", locales.FailOpen(filepath.Base(path), "not a file"))
+		return
+	}
+	w.a.openFile(path, true)
+	if line > 0 {
+		if editor := w.a.activeEditor(); editor != nil && editor.path == path {
+			editor.goToLine(line, 1)
+		}
+	}
+}
+
+func parseEvidenceSource(source string) (string, int) {
+	path := source
+	line := 0
+	if before, after, ok := strings.Cut(source, "#L"); ok {
+		path = before
+		line, _ = strconv.Atoi(strings.SplitN(after, "-", 2)[0])
+	} else if before, after, ok := strings.Cut(source, ":"); ok && !strings.Contains(before, `:`) {
+		path = before
+		line, _ = strconv.Atoi(after)
+	}
+	return path, line
 }

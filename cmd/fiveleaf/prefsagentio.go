@@ -22,6 +22,7 @@ type agentFileFormat struct {
 
 var agentFile = agentFileFormat{"fiveleaf-agents.json", locales.PrefsAgentImportTitle, locales.PrefsAgentExportTitle, (*settings.Prefs).ImportAgents, settings.Prefs.ExportAgents}
 var roleFile = agentFileFormat{"fiveleaf-roles.json", locales.PrefsRoleImport, locales.PrefsRoleExport, (*settings.Prefs).ImportRoles, exportRoleBundle}
+var roleTemplateFile = agentFileFormat{"fiveleaf-role-templates.json", locales.PrefsRoundtableTemplateInstall, locales.PrefsRoundtableTemplateExport, (*settings.Prefs).ImportRoleTemplates, settings.Prefs.ExportRoleTemplates}
 
 func exportRoleBundle(prefs settings.Prefs) ([]byte, error) {
 	templates := make(map[string]settings.RolePresetTemplate, len(agentRolePresets))
@@ -66,7 +67,8 @@ func (m *fiveleaf) importAgentFile(format agentFileFormat, raw []byte) error {
 	if err := format.read(&prefs, raw); err != nil {
 		return err
 	}
-	if len(prefs.AgentServers) != len(m.s.AgentServers) || len(prefs.AgentRoles) != len(m.s.AgentRoles) || len(prefs.AgentRolePresets) != len(m.s.AgentRolePresets) {
+	if len(prefs.AgentServers) != len(m.s.AgentServers) || len(prefs.AgentRoles) != len(m.s.AgentRoles) ||
+		len(prefs.AgentRolePresets) != len(m.s.AgentRolePresets) || len(prefs.RoleTemplates) != len(m.s.RoleTemplates) {
 		m.reload(prefs)
 		m.s.Changed()
 	}

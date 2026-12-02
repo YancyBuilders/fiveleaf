@@ -83,7 +83,8 @@ func TestRoundtableDrawerMemoryFocusAndEscape(t *testing.T) {
 		h.frames()
 	}
 	click(locales.RoundtableGraphView())
-	click(locales.RoundtableOpenMemory())
+	h.w.openMeetingMemory()
+	h.frames()
 	click(locales.RoundtableMemoryAdd())
 	h.tt.Type("Keep the current source")
 	if !h.tt.Focused(locales.RoundtableMemoryNote()) || h.w.inspector.memory.draft != "Keep the current source" || h.w.draft != "Meeting draft" {
@@ -94,12 +95,13 @@ func TestRoundtableDrawerMemoryFocusAndEscape(t *testing.T) {
 	if h.w.drawer != meetingDrawerClosed || h.tt.HasText(locales.RoundtableMemoryNote()) {
 		t.Fatal("Escape with the note field focused did not close the memory drawer")
 	}
-	click(locales.RoundtableOpenMemory())
+	h.w.openMeetingMemory()
+	h.frames()
 	if !h.tt.Focused(locales.RoundtableMemoryNote()) || h.w.inspector.memory.draft != "Keep the current source" {
 		t.Fatal("the note draft or its focus was lost on reopen")
 	}
 	click(locales.CloseEsc())
-	click(locales.RoundtableCollaboration())
+	chooseMeetingAction(t, h, locales.RoundtableCollaboration())
 	if !h.tt.HasText(locales.RoundtableChair()) || !h.tt.HasText(locales.RoundtableExpandReplies()) || h.tt.HasText(locales.AgentDraft()) {
 		t.Fatal("graph collaboration settings did not open in their own drawer")
 	}

@@ -38,7 +38,12 @@ func (a *app) openChatPageIn(col *column, at int, chat *agentChat) {
 	a.activate(col, at, true)
 }
 
-func (a *app) openAgentPage() { a.openChatPage(a.agent) }
+func (a *app) openAgentPage() {
+	if !agentCapabilityEnabled {
+		return
+	}
+	a.openChatPage(a.agent)
+}
 
 func (a *app) openChatPage(chat *agentChat) {
 	a.initChatTarget(chat)
@@ -63,7 +68,12 @@ func (a *app) freshChatPage(col *column, source *agentChat) {
 	a.openChatPageIn(col, col.active+1, chat)
 }
 
-func (a *app) newChatPage() { a.freshChatPage(a.column(), a.agent) }
+func (a *app) newChatPage() {
+	if !agentCapabilityEnabled {
+		return
+	}
+	a.freshChatPage(a.column(), a.agent)
+}
 
 func (a *app) newChatBeside(source *agentChat) {
 	col, _ := a.chatTab(source)
@@ -74,6 +84,9 @@ func (a *app) newChatBeside(source *agentChat) {
 }
 
 func (a *app) launchAgent() {
+	if !agentCapabilityEnabled {
+		return
+	}
 	chat := a.agent
 	for _, pending := range a.allAgentChats() {
 		if len(pending.permissions) > 0 {

@@ -123,6 +123,9 @@ func (pg *pluginsPage) setIndex(items []indexItem) {
 	pg.index, pg.shown, pg.shownFor = items, nil, pluginFilters{}
 	pg.categories = pg.categories[:0]
 	for index, category := range pluginCategories {
+		if !pluginCategoryAvailable(category) {
+			continue
+		}
 		indexed := slices.ContainsFunc(items, func(entry indexItem) bool {
 			return category.matches(entry.Category) || entry.Category == "" && category.impliedTags(entry.kinds)
 		})

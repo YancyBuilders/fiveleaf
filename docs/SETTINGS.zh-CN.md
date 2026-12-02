@@ -127,6 +127,9 @@ FIVELEAF_DATA_DIR=~/fiveleaf-test /Applications/FiveLeaf.app/Contents/MacOS/Five
 | `aiSecretFiles` | 无 | 内容不发送给 Copilot 的文件、路径、文件夹或通配模式 | **设置 → Agent → 行内补全和生成提交说明时排除的文件** |
 | `agentRolePresets` | `{}` | 按稳定 ID 保存的角色覆盖配置 | **设置 → Agent → 角色列表** |
 | `agentRoles` | `{}` | 命名角色及其 Agent、模型和提示词 | **设置 → Agent → 角色列表** |
+| `roleTemplates` | `{}` | 按稳定 ID 保存的圆桌角色模板定义 | **设置 → Agent → 角色列表** |
+| `roundtableAnnouncement` | `""` | 新建圆桌时自动带入的群规则 | **设置 → Agent → 默认群公告** |
+| `roundtableAutoRoundLimit` | `0` | 新建圆桌的自动轮次上限；`0` 使用应用默认值 | **设置 → Agent → 默认自动轮次** |
 | `formatOnSave` | 无 | 按语言配置的布尔值。`"*"` 表示手动保存时使用的默认值 | **设置 → 插件 → 格式化 → 保存时格式化** |
 | `formatters` | 无 | 同一语言有多个格式化程序时，指定使用哪个 | 仅此文件 |
 
@@ -267,7 +270,7 @@ FIVELEAF_DATA_DIR=~/fiveleaf-test /Applications/FiveLeaf.app/Contents/MacOS/Five
 
 使用第一个示例前请先安装 OpenCode。Gemini 示例需要 Node.js，首次连接时会下载指定版本的软件包。请先通过相应 Agent 的 CLI 登录，凭据和模型配置由该 Agent 管理。最后一个 CLI 示例需要已经安装并登录的 Claude CLI。Agent 对话目前使用本地项目文件夹。
 
-**导入… / 导出…** 用于交换 JSON 文件。仅含 `agentServers` 映射的文件使用 `version: 1`，还含有 `agentRoles` 自定义角色时使用 `version: 2`。改过内置角色的配置使用 `version: 3`，包含 `agentRolePresets`。有跟随当前 Agent 的命名角色时，导出使用 `version: 4`。导出文件只收录自定义定义与覆盖项。
+**导入… / 导出…** 用于交换 JSON 文件。仅含 `agentServers` 映射的文件使用 `version: 1`，还含有 `agentRoles` 自定义角色时使用 `version: 2`。改过内置角色的配置使用 `version: 3`，包含 `agentRolePresets`。有跟随当前 Agent 的命名角色时，导出使用 `version: 4`。Agent 席位带模板版本时使用 `version: 5`。导出文件只收录自定义定义与覆盖项。
 
 导出文件以私有权限写入，并包含相关的环境变量值。导入会合并新的 Agent ID 和角色名，并接受等效定义。遇到冲突或无效条目会拒绝整个导入。所有映射一起生效。注册和导入均不会启动程序。
 

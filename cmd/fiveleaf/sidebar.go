@@ -47,7 +47,7 @@ func (a *app) sidebar(c *ui.Context) {
 	if a.root == "" && view != "sessions" {
 		view = ""
 	}
-	scm, search, sessions, debug := view == "git", view == "search", view == "sessions", view == "debug"
+	scm, search, sessions, debug := view == "git", view == "search", agentCapabilityEnabled && view == "sessions", view == "debug"
 	pluginView := a.root != "" && a.pluginSidebarView() != ""
 	sb.Children(func() {
 		// The sidebar is a card of its own: it keeps its rounded corners
@@ -74,7 +74,9 @@ func (a *app) sidebar(c *ui.Context) {
 						if pending > 0 {
 							detail = locales.AgentPermission()
 						}
-						a.sidebarSwitch(c, iconAgent, locales.CmdViewSessions(), detail, sessions, pending, a.showSessions).ContextMenu(a.openChatsMenu)
+						if agentCapabilityEnabled {
+							a.sidebarSwitch(c, iconAgent, locales.CmdViewSessions(), detail, sessions, pending, a.showSessions).ContextMenu(a.openChatsMenu)
+						}
 						if len(plugins.toolboxPlugins()) > 0 && !a.settings.HideToolboxButton {
 							a.sidebarSwitch(c, iconToolbox, locales.ToolboxTitle(), "", false, 0, a.quickToolsPicker).Role(ui.RoleButton)
 						}

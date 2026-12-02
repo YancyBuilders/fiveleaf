@@ -16,7 +16,11 @@ func TestRemoveParticipantPreservesHistoryAndReinvites(t *testing.T) {
 	reviewer := Participant{"role:review", "Reviewer", "local"}
 	planner := Participant{"role:plan", "Planner", "local"}
 	moderator := Participant{ModeratorID, "Chair", "local"}
-	group, err := library.Create("Planning", []Participant{reviewer, planner})
+	group, err := library.CreateWithSnapshot("Planning", "", "", DefaultAutoRoundLimit,
+		[]Participant{reviewer, planner}, []BindingSnapshot{
+			{MemberID: reviewer.ID, RoleID: "role:review", AgentID: "local", Prompt: "Review"},
+			{MemberID: planner.ID, RoleID: "role:plan", AgentID: "local", Prompt: "Plan"},
+		}, false, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -50,6 +54,9 @@ func TestRemoveParticipantPreservesHistoryAndReinvites(t *testing.T) {
 	if err != nil || !slices.Equal(updated.Members, []Participant{planner, moderator}) {
 		t.Fatalf("removing the reviewer lost other invitations: %v, %+v", err, updated)
 	}
+	if len(updated.Bindings) != 1 || updated.Bindings[0].MemberID != planner.ID {
+		t.Fatalf("removing the reviewer lost or kept the wrong bindings: %+v", updated.Bindings)
+	}
 	if err := room.Discuss(group.Topic, "For the reviewer only", reviewer.ID); !errors.Is(err, ErrUnknownAgent) {
 		t.Fatalf("removed member is still routable: %v", err)
 	}
@@ -57,6 +64,9 @@ func TestRemoveParticipantPreservesHistoryAndReinvites(t *testing.T) {
 	saved, err := library.Group(group.ID)
 	if err != nil || !slices.Equal(saved.Members, updated.Members) || saved.SystemPrompt != "Keep the record" {
 		t.Fatalf("wrong saved group: %v, %+v", err, saved)
+	}
+	if len(saved.Bindings) != 1 || saved.Bindings[0].MemberID != planner.ID {
+		t.Fatalf("saved bindings did not follow the removed member: %+v", saved.Bindings)
 	}
 	untouched, err := library.Group(other.ID)
 	if err != nil || !slices.Equal(untouched.Members, []Participant{reviewer, planner}) {

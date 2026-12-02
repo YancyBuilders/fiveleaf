@@ -22,24 +22,12 @@ func (a *app) refreshAgentUsage(s *agentChat) {
 	if usage.Used == 0 && !s.sessionPrompted && s.contextUsage == nil {
 		return
 	}
-	if s.usesCodexThread() {
-		if tokens, found := s.client.PromptUsage(s.sessionID); found {
-			usage = agentContextOccupancy(true, tokens, usage)
-		}
-	}
 	if s.usesPiThread() && s.connected != nil {
 		if size, found := piContextWindow(s.connected.config, a.root, s.model(), usage.Size); found {
 			usage.Size = size
 		}
 	}
 	s.contextUsage = &usage
-}
-
-func agentContextOccupancy(codex bool, prompt acp.PromptUsage, usage acp.UsageState) acp.UsageState {
-	if codex && prompt.Input+prompt.CachedInput > 0 {
-		usage.Used = prompt.Input + prompt.CachedInput
-	}
-	return usage
 }
 
 func (s *agentChat) acceptContextUsage(usage acp.UsageState) {

@@ -197,6 +197,9 @@ func (h *pluginHost) Call(p *plugin.Plugin, method string, raw json.RawMessage) 
 	}
 	switch method {
 	case "commands.run":
+		if !agentCommand(args.ID) {
+			return nil, nil
+		}
 		if h.reg.CommandPlugin(args.ID) != nil {
 			var arg any
 			if args.Arg != "" {

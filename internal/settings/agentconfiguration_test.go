@@ -164,6 +164,19 @@ func TestAgentConfigurationFollowingRoleRoundTrip(t *testing.T) {
 	}
 }
 
+func TestAgentConfigurationSeatVersionRoundTrip(t *testing.T) {
+	source := Default().Prefs
+	source.AgentRolePresets["plan"] = AgentRoleOverride{Agent: "local", Version: 3}
+	raw, err := source.ExportAgents()
+	if err != nil || !bytes.Contains(raw, []byte(`"version": 5`)) {
+		t.Fatalf("export versioned seat: %s, %v", raw, err)
+	}
+	dest := Default().Prefs
+	if err := dest.ImportAgents(raw); err != nil || dest.AgentRolePresets["plan"].Version != 3 {
+		t.Fatalf("import versioned seat: %+v, %v", dest.AgentRolePresets, err)
+	}
+}
+
 func TestAgentConfigurationRolesRoundTrip(t *testing.T) {
 	source := Default().Prefs
 	source.AgentServers["cli"] = AgentServer{Command: "tool", Protocol: "cli"}

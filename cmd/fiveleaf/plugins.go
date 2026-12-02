@@ -785,13 +785,20 @@ func truncate(s string, n int) string {
 func (a *app) openGenerated(title, text string) {
 	a.untitled++
 	col := a.fileColumn()
-	a.addUntitled(col, a.untitled, text)
+	if isMarkdownPath(title) {
+		a.addGeneratedMarkdown(col, a.untitled, title, text)
+	} else {
+		a.addUntitled(col, a.untitled, text)
+	}
 	t := col.tabs[len(col.tabs)-1]
 	if t.ed != nil {
 		t.ed.title = title
 		t.ed.saved = t.ed.buf.Version()
 	}
 	a.activate(col, len(col.tabs)-1, true)
+	if ed := t.ed; ed != nil && isMarkdown(ed.document) {
+		a.setLive(ed, true)
+	}
 }
 
 // languageOf is the language plugins know a document by: the lexer's

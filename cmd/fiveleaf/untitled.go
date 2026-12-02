@@ -98,6 +98,18 @@ func (a *app) addUntitled(col *column, n int, text string) {
 	a.addTab(col, len(col.tabs), &colTab{ed: newEditor(doc)})
 }
 
+func (a *app) addGeneratedMarkdown(col *column, n int, title, text string) {
+	a.nextID++
+	doc := newDocument(a.nextID, "", "", highlight.New(highlight.Lexer(title), a.invalidate))
+	doc.title, doc.number = title, n
+	doc.buf.Set(text)
+	doc.indent = detectIndent(doc.buf.Snapshot(), "")
+	doc.measureWidest()
+	doc.markSaved()
+	a.docs = append(a.docs, doc)
+	a.addTab(col, len(col.tabs), &colTab{ed: newEditor(doc)})
+}
+
 // restoreUntitled opens in col the untitled document of the last session
 // that ts is the tab of, with the text kept of it, which it then no
 // longer needs.

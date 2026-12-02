@@ -121,8 +121,8 @@ func conclusionEvidenceRefs(evidence []roundtable.ToolRecord) []string {
 		}
 		for _, text := range []string{tool.Detail, tool.Note} {
 			text, _ = agentVisibleText(text, 16<<10)
-			for _, match := range meetingEvidenceLocation.FindAllStringSubmatch(text, limit) {
-				if ref := match[1]; len(ref) <= 512 && !slices.Contains(refs, ref) {
+			for _, ref := range meetingEvidenceMatches(text) {
+				if len(ref) <= 512 && !slices.Contains(refs, ref) {
 					refs = append(refs, ref)
 					if len(refs) == limit {
 						return refs
@@ -165,6 +165,10 @@ func (a *app) openConclusionChat(meeting *agentMeeting, ref roundtable.Participa
 			return
 		}
 		target.preset = &agentRolePresets[index]
+	case "roundtable":
+		if preset, ok := presetForRoundtableRole(name); ok {
+			target.preset = &preset
+		}
 	}
 	chat := a.blankChat()
 	chat.agentTarget = target

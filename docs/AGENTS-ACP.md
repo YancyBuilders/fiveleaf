@@ -65,10 +65,15 @@ the block and offer **Copy code**. **Copy Message** preserves the original Markd
 including text beyond the displayed limit. Roundtable replies use the same renderer.
 
 Tool calls appear where they occur in the conversation. Consecutive calls share a disclosure so you can scan a
-completed group or open each result. Failed tool details start expanded. Tool rows copy their full output,
+completed group or open each result. Each row names its command or file, shows elapsed time and keeps its last
+output lines visible while folded. Failed tool details start expanded. Tool rows copy their full output,
 including streamed command output and results sent separately by the adapter. Expanded calls show the input and
 output available for that call. A command opens while it runs and folds when it finishes or later output arrives.
 Change-review buttons remain available when details are folded.
+Codex subagents appear as their own rows with a task, status and timer. A running subagent keeps its own
+transcript open; select a finished row to reopen it. Tool calls from a subagent name the subagent that ran them.
+FiveLeaf asks the adapter for ACP child sessions and keeps their updates in the parent chat instead of rejecting
+an unknown session.
 Thinking appears in a distinct color once it has content. It expands while it streams and folds when the reply continues.
 Use the arrow on the left to toggle its details, or choose **View reasoning** below a completed reply to return to them.
 Reasoning uses a smaller, muted style than the public reply.
@@ -158,7 +163,8 @@ and free space. Free space is total capacity minus reported usage. Unreported
 capacity appears as `—`. Values update when the adapter
 reports them, including reports sent after a reply finishes, and reset for a new session or disconnect.
 Until the first request, system prompts, skills and tool definitions are not included.
-For Codex, this is the most recent request's input context without generated output.
+For Codex, this is the context size of the latest model request in the turn. It
+does not add up requests made for tool calls or subagents.
 For Pi, the capacity comes from `contextWindow` in Pi's model catalog, not `maxTokens`.
 
 For Pi, the bar also marks the compaction threshold from the configuration loaded
@@ -453,7 +459,7 @@ and writes a file with private permissions. Importing does not start a process.
 
 Agent-only exports use `version: 1`. Named roles assigned to an Agent use `version: 2` and `agentRoles`.
 Preset overrides use `version: 3` and `agentRolePresets`. An export containing a named role that follows
-the current Agent uses `version: 4`. FiveLeaf imports all four versions.
+the current Agent uses `version: 4`. Seat template versions use `version: 5`. FiveLeaf imports all five versions.
 All maps merge in one update; a conflicting Agent ID, role name or built-in override rejects the
 whole import. Unsaved Agent or role forms must be saved or cancelled before using
 import or export.

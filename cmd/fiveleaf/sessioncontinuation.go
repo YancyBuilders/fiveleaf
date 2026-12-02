@@ -71,6 +71,9 @@ func sessionProviderID(source agents.Harness, providers []agentProvider) string 
 }
 
 func (a *app) continueSessionWith(source agents.Session, providerID string) {
+	if !agentCapabilityEnabled {
+		return
+	}
 	a.inSessionProject(source.Dir, func(owner *app) { owner.openSessionChat(source, providerID) })
 }
 

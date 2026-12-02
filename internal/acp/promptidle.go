@@ -78,15 +78,6 @@ func (c *Client) requestStoppablePrompt(params sdk.PromptRequest, prompt *stoppa
 		cancelSent = c.Cancel(c.ctx, string(params.SessionId)) == nil
 	})
 	result, err := request[PromptResult](c, c.ctx, "session/prompt", params)
-	if err == nil {
-		result = capturePromptUsage(string(params.SessionId), result)
-		c.mu.Lock()
-		if session := c.sessions[string(params.SessionId)]; session != nil {
-			session.promptTokens = result.tokens
-			session.promptTokensAvailable = result.tokens.Input+result.tokens.CachedInput > 0
-		}
-		c.mu.Unlock()
-	}
 	close(promptDone)
 	if !stop() {
 		<-stopDone

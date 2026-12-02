@@ -14,6 +14,7 @@ import (
 	"fiveleaf/internal/agents"
 	"fiveleaf/internal/roundtable"
 	"fiveleaf/internal/settings"
+	"fiveleaf/locales"
 )
 
 func TestRoundtableAppProcess(t *testing.T) {
@@ -84,6 +85,9 @@ func TestRoundtableAppProcess(t *testing.T) {
 			text := fmt.Sprintf("session=%s\nprocess=%s\nworkspace=%s\n", req.Params.SessionID, cwd, root)
 			for _, block := range req.Params.Prompt {
 				text += block.Text
+			}
+			if strings.Contains(text, "idle-no-progress") {
+				select {}
 			}
 			enc.Encode(map[string]any{"jsonrpc": "2.0", "method": "session/update", "params": map[string]any{"sessionId": req.Params.SessionID, "update": map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]string{"type": "text", "text": text}}}})
 			result = map[string]string{"stopReason": "end_turn"}
@@ -205,6 +209,24 @@ func TestAgentACPContextWindowAndWorkingDirectory(t *testing.T) {
 	realRoot, _ := filepath.EvalSymlinks(hs.root)
 	if strings.Contains(text, "private first turn") || !strings.Contains(text, "system instruction") || !strings.Contains(text, "session=test-2") || !strings.Contains(text, "process="+realOther) || !strings.Contains(text, "workspace="+realRoot) {
 		t.Fatalf("context/working-directory isolation failed: %s", text)
+	}
+	a.closeAllAgents()
+}
+
+func TestAgentMeetingACPIdleTimeoutExplainsTheWait(t *testing.T) {
+	hs := newHarness(t, true)
+	a := hs.a
+	server := roundtableTestServer(t, "Slow", "acp")
+	server.TimeoutSeconds = 1
+	a.settings.AgentServers = map[string]settings.AgentServer{"slow": server}
+	m := testAgentMeeting(t, a)
+	if err := m.room.Send("@agent:slow idle-no-progress", ""); err != nil {
+		t.Fatal(err)
+	}
+	hs.until("idle roundtable reply", func() bool { return !m.room.Snapshot().Busy })
+	snap := m.room.Snapshot()
+	if !strings.Contains(snap.Error, locales.AgentReplyIdleTimeout(1)) {
+		t.Fatalf("idle error = %q", snap.Error)
 	}
 	a.closeAllAgents()
 }

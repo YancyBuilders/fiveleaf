@@ -1,7 +1,10 @@
+//go:build fiveleaf_agents
+
 package main
 
 import (
 	"context"
+	"os"
 	"slices"
 	"testing"
 	"time"
@@ -12,12 +15,52 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+func TestMeetingEvidenceSourceOpensFileAtLine(t *testing.T) {
+	h := newRoundtableHarness(t, nil)
+	path := h.path("internal/a/a.go")
+	if err := os.WriteFile(path, []byte("line one\nline two\nline three\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	const label = "internal/a/a.go:2"
+	room := h.w.meeting.room
+	h.w.meeting.group.Plan = &roundtable.Plan{}
+	snapshot := room.Snapshot()
+	snapshot.Messages = []roundtable.Message{{
+		ID: "source", Role: "assistant", AgentID: "roundtable:role_qa_verify_conservative_v1", Time: time.Now(),
+		Task: &roundtable.Task{Stage: roundtable.Conclusion, Status: roundtable.Completed},
+		Text: "证据：internal/a/a.go:2\n",
+	}}
+	w := &roundtableWindow{a: h.a, pal: lightPalette().derive(), meeting: h.w.meeting}
+	tester := ui.NewTester(func(c *ui.Context) {
+		h.a.drain()
+		w.membersContent(c, snapshot, roundtable.BuildGraph(snapshot))
+	}, 420, 500)
+	tester.SetDark(true)
+	tester.Frame()
+	if err := tester.Click(label); err != nil {
+		t.Fatalf("evidence source is not clickable: %v", err)
+	}
+	tester.Frame()
+	h.a.drain()
+	h.settle()
+	if len(h.a.errors) != 0 {
+		t.Fatalf("opening evidence source failed: %v", h.a.errors)
+	}
+	h.until(t, "evidence opens in the editor", func() bool {
+		editor := h.a.activeEditor()
+		return editor != nil && editor.path == path && caretLine(editor)+1 == 2
+	})
+	if editor := h.a.activeEditor(); caretLine(editor)+1 != 2 {
+		t.Fatalf("caret line = %d", caretLine(editor))
+	}
+}
+
 func TestMeetingRemoveMemberAndReinviteFromInspector(t *testing.T) {
 	h := newRoundtableHarness(t, nil)
 	h.tt.SetSize(1180, 800)
 	h.frames()
 	meeting := h.w.meeting
-	name, id := locales.AgentRoleTester(), "preset:test"
+	name, id := "质量·验收·保守", "roundtable:role_qa_verify_conservative_v1"
 	click := func(label string) {
 		t.Helper()
 		if err := h.tt.Click(label); err != nil {
@@ -106,9 +149,7 @@ func TestMeetingRemoveMemberPassesChairAndProtectsActiveTurnAndForeignGroup(t *t
 	}))
 	h.tt.SetSize(605, 700)
 	h.frames()
-	if err := h.tt.Click(locales.RoundtableMemberPanel()); err != nil {
-		t.Fatal(err)
-	}
+	h.w.inspector.setVisible(true)
 	h.frames()
 	local := h.w.meeting
 	moderator := locales.AgentRoleRoundtableModerator()

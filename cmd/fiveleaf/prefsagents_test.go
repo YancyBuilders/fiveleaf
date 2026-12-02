@@ -26,6 +26,11 @@ func prefsAgentHarness(t *testing.T) *prefsHarness {
 
 func prefsAgentClick(t *testing.T, ph *prefsHarness, label string) {
 	t.Helper()
+	ph.frames()
+	if _, found := ph.pt.Find(label); found {
+		ph.pt.SetSize(940, 1600)
+		ph.frames()
+	}
 	if err := ph.pt.Click(label); err != nil {
 		t.Fatal(err)
 	}
@@ -62,6 +67,18 @@ func TestPrefsAgentSectionNavigation(t *testing.T) {
 	prefsAgentClick(t, ph, locales.PrefsAgentAdd())
 	if ph.w.agentDraft == nil {
 		t.Fatal("Agent navigation did not open the native registration form")
+	}
+}
+
+func TestPrefsExposeRoundtableDefaults(t *testing.T) {
+	ph := newPrefsHarness(t)
+	ph.w.section, ph.w.query = settings.CatAgent, ""
+	ph.pt.SetSize(940, 1600)
+	ph.frames()
+	for _, key := range []string{"roundtableAnnouncement", "roundtableAutoRoundLimit"} {
+		if !ph.pt.HasText(prefTitle(key)) {
+			t.Errorf("Agent settings omit %q", prefTitle(key))
+		}
 	}
 }
 

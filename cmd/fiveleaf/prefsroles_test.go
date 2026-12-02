@@ -1,3 +1,5 @@
+//go:build fiveleaf_agents
+
 package main
 
 import (
@@ -12,21 +14,27 @@ import (
 	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
 
+	"fiveleaf/internal/roundtable"
 	"fiveleaf/internal/settings"
 	"fiveleaf/locales"
 )
 
+// prefsRoleCopyName is the preset whose copy, restore and edit controls the
+// role tests use. It has no stable roundtable identity, so it stays in the
+// regular role list.
+var prefsRoleCopyName = agentRolePresets[7].name
+
 func prefsRoleHarness(t *testing.T) *prefsHarness {
 	ph := newPrefsHarness(t)
 	ph.w.section, ph.w.query = settings.CatAgent, "agentRolePresets"
-	ph.pt.SetSize(940, 1000)
+	ph.pt.SetSize(940, 1600)
 	ph.frames()
 	return ph
 }
 
 func TestPrefsRoleAddCopyAndRoundtable(t *testing.T) {
 	ph := prefsRoleHarness(t)
-	preset := &agentRolePresets[4]
+	preset := &agentRolePresets[0]
 	copied := locales.PrefsRoleCopyName(preset.name())
 	prefsAgentClick(t, ph, locales.PrefsRoleCopy()+": "+preset.name())
 	draft := ph.w.roleDraft
@@ -58,7 +66,8 @@ func TestPrefsRoleAddCopyAndRoundtable(t *testing.T) {
 	ph.w.roleDraft.prompt = "Review concurrency first."
 	prefsAgentClick(t, ph, locales.ButtonSave())
 	invitation := roundtableInvitation(t, ph.a, "role:"+copied)
-	if invitation.problem != "" || invitation.Provider != "local" || invitation.role.Prompt != "Review concurrency first." || roundtableInvitation(t, ph.a, "preset:"+preset.id).role.Prompt != preset.prompt() {
+	source := roundtableInvitation(t, ph.a, "roundtable:"+preset.roundtableRoleID())
+	if invitation.problem != "" || invitation.Provider != "local" || invitation.role.Prompt != "Review concurrency first." || source.role.Prompt == "" {
 		t.Fatal("the copy and its source did not resolve independent prompts on the available agent")
 	}
 	prefsAgentClick(t, ph, locales.PrefsRoleRemove()+": "+copied)
@@ -68,6 +77,30 @@ func TestPrefsRoleAddCopyAndRoundtable(t *testing.T) {
 	defer reloaded.Flush()
 	if got := reloaded.AgentRoles[copied]; got.Prompt != invitation.role.Prompt || !got.FollowCurrentAgent || len(reloaded.AgentRoles) != 2 {
 		t.Fatal("the restored copy did not persist")
+	}
+}
+
+func TestRoundtableRoleRowBindsAgentAndModel(t *testing.T) {
+	ph := prefsRoleHarness(t)
+	ph.m.s.AgentServers["a"] = settings.AgentServer{Command: "a", Protocol: "cli"}
+	ph.m.s.AgentServers["b"] = settings.AgentServer{Command: "b", Protocol: "cli"}
+	ph.frames()
+	preset, ok := presetForRoundtableRole(roundtable.Roles()[0].ID)
+	if !ok {
+		t.Fatal("draft role has no preset")
+	}
+	if !ph.pt.HasText(preset.name()) || !ph.pt.HasText(locales.PrefsRoleAgent()) || !ph.pt.HasText(locales.PrefsRoleModel()) || !ph.pt.HasText(locales.PrefsRoundtableTemplates()) {
+		t.Fatalf("role row omits its name, Agent or model field: %v", ph.pt.Texts())
+	}
+	ph.w.bindRoundtableRole(preset, "a")
+	ph.frames()
+	if got := ph.m.s.AgentRolePresets[preset.id].Agent; got != "a" {
+		t.Fatalf("binding = %q, want a", got)
+	}
+	ph.w.saveRoundtableRoleModel(preset, ph.m.s.AgentRolePresets[preset.id], "model-a")
+	ph.frames()
+	if got := ph.m.s.AgentRolePresets[preset.id]; got.Agent != "a" || got.Model != "model-a" {
+		t.Fatalf("binding = %+v, want a/model-a", got)
 	}
 }
 
@@ -160,6 +193,25 @@ func TestPrefsRoleEditAndPersist(t *testing.T) {
 	}
 	if ph.a.agent.client != nil || ph.a.agent.connecting || len(ph.a.agent.messages) != 0 {
 		t.Fatal("configuring a role started an agent or sent a message")
+	}
+}
+
+func TestPrefsRoleEditKeepsSeatVersionMetadata(t *testing.T) {
+	ph := prefsRoleHarness(t)
+	preset := &agentRolePresets[4]
+	prompt := "stable prompt"
+	ph.m.s.AgentRolePresets[preset.id] = settings.AgentRoleOverride{
+		Agent: "local", Model: "model-a", Prompt: &prompt, Version: 3,
+		CanaryPercent: 20,
+		VersionLog:    []settings.RoleVersionRecord{{Version: 2, Agent: "local", Model: "model-a"}},
+	}
+	ph.frames()
+	ph.w.editPresetRole(preset)
+	ph.w.roleDraft.model = "model-b"
+	prefsAgentClick(t, ph, locales.ButtonSave())
+	got := ph.m.s.AgentRolePresets[preset.id]
+	if got.Version != 3 || got.CanaryPercent != 20 || len(got.VersionLog) != 1 || got.Model != "model-b" {
+		t.Fatalf("editing a seat lost version metadata: %+v", got)
 	}
 }
 
@@ -271,7 +323,7 @@ func TestPrefsRoleRestoreAndUndo(t *testing.T) {
 				if _, found := ph.pt.Find(locales.PrefsRoleRestore() + ": " + preset.name()); found {
 					t.Fatal("a restored role still offers a row reset")
 				}
-				if action == "all" && len(presets) != 0 || action != "all" && presets["plan"] != other {
+				if action == "all" && len(presets) != 0 || action != "all" && !reflect.DeepEqual(presets["plan"], other) {
 					t.Fatalf("%s restored the wrong roles: %+v", action, presets)
 				}
 				id := "diagnose"
@@ -283,14 +335,14 @@ func TestPrefsRoleRestoreAndUndo(t *testing.T) {
 				ph.frames()
 				prefsAgentClick(t, ph, locales.ButtonUndo())
 				presets = ph.m.s.AgentRolePresets
-				if presets[id] != newer {
+				if !reflect.DeepEqual(presets[id], newer) {
 					t.Fatal("Undo replaced an externally changed role")
 				}
 				if collision {
 					if !ph.pt.HasText(locales.PrefsRoleConflict()) || action == "all" && len(presets) != 1 {
 						t.Fatal("Undo partially restored conflicting roles or concealed the conflict")
 					}
-				} else if !reflect.DeepEqual(presets[preset.id], original) || presets["plan"] != other {
+				} else if !reflect.DeepEqual(presets[preset.id], original) || !reflect.DeepEqual(presets["plan"], other) {
 					t.Fatal("Undo lost a saved binding or its explicitly empty prompt")
 				}
 			})
@@ -381,7 +433,7 @@ func TestPrefsRoleSelectRegisteredAgentAndModel(t *testing.T) {
 		t.Fatal("switching agents retained the previous agent's model")
 	}
 	prefsAgentClick(t, ph, locales.ButtonCancel())
-	if ph.m.s.AgentRolePresets[preset.id] != got || ph.a.agent.connected != nil || len(ph.a.agent.messages) != 0 {
+	if !reflect.DeepEqual(ph.m.s.AgentRolePresets[preset.id], got) || ph.a.agent.connected != nil || len(ph.a.agent.messages) != 0 {
 		t.Fatal("discovery or cancellation changed the saved binding or the chat")
 	}
 	for _, event := range agentRoleEvents(t, logPath) {
@@ -426,6 +478,39 @@ func TestShotPrefsRoles(t *testing.T) {
 					t.Errorf("control %q exceeds the settings window: %+v, found=%v", label, bounds, found)
 				}
 			}
+			ph.shot(state.name)
+		})
+	}
+}
+
+func TestShotPrefsRoundtableRoles(t *testing.T) {
+	if os.Getenv("SHOTS") == "" {
+		t.Skip("SHOTS is not set")
+	}
+	for _, state := range []struct {
+		name, locale string
+		dark         bool
+		width        int
+	}{
+		{"prefs-roundtable-roles-dark", "zh-Hans", true, 940},
+		{"prefs-roundtable-roles-narrow", "zh-Hans", true, 640},
+	} {
+		t.Run(state.name, func(t *testing.T) {
+			before := i18n.Locale()
+			i18n.SetLocaleFunc(func() string { return state.locale })
+			t.Cleanup(func() { i18n.SetLocaleFunc(func() string { return before }) })
+			ph := prefsRoleHarness(t)
+			ph.m.s.AgentServers["pi"] = settings.AgentServer{Name: "Pi", Command: "pi-acp"}
+			ph.m.s.AgentServers["long"] = settings.AgentServer{
+				Name: "magpie/tencent-tclaude/deepseek-v4.1-flash", Command: "long-acp",
+			}
+			ph.m.s.AgentRolePresets["plan"] = settings.AgentRoleOverride{Agent: "pi"}
+			ph.m.s.AgentRolePresets["review"] = settings.AgentRoleOverride{Agent: "long", Model: "magpie/tencent-tclaude/deepseek-v4.1-flash"}
+			ph.w.query = prefTitle("agentRolePresets")
+			ph.pt.SetSize(state.width, 1100)
+			ph.pt.SetLocale(state.locale)
+			ph.pt.SetDark(state.dark)
+			ph.frames()
 			ph.shot(state.name)
 		})
 	}

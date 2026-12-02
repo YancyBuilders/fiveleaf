@@ -29,7 +29,7 @@ type prefRoleDraft struct {
 }
 
 func (w *prefsWindow) agentConfigurationEditing() bool {
-	return w.agentDraft != nil || w.roleDraft != nil
+	return w.agentDraft != nil || w.roleDraft != nil || w.templateDraft != nil
 }
 
 func (w *prefsWindow) editPresetRole(preset *agentRolePreset) {
@@ -54,10 +54,13 @@ func (w *prefsWindow) closeRoleDraft() {
 }
 
 func (d *prefRoleDraft) override() settings.AgentRoleOverride {
-	override := settings.AgentRoleOverride{Agent: d.agent, Model: d.model}
+	override := d.originalOverride
+	override.Agent, override.Model = d.agent, d.model
 	if d.prompt != d.defaultPrompt {
 		prompt := d.prompt
 		override.Prompt = &prompt
+	} else {
+		override.Prompt = nil
 	}
 	return override
 }
@@ -92,7 +95,7 @@ func (w *prefsWindow) saveAgentRole() bool {
 	if presets == nil {
 		presets = map[string]settings.AgentRoleOverride{}
 	}
-	if override == (settings.AgentRoleOverride{}) {
+	if settings.EmptyAgentRoleOverride(override) {
 		delete(presets, d.preset.id)
 	} else {
 		presets[d.preset.id] = override
@@ -202,6 +205,12 @@ func (w *prefsWindow) agentRolesControl(c *ui.Context) {
 		disabled := w.agentConfigurationEditing() || w.agentIOBusy
 		width, _ := c.Size()
 		wide := width-prefsSidebarW >= 560
+		w.roundtableTemplatesControl(c)
+		if w.templateDraft != nil {
+			return
+		}
+		w.roundtableRolesControl(c)
+		ui.Box(c.Key("role-list-rule")).FillWidth().Height(1).Background(p.border)
 		row := func(name string, role settings.AgentRole, preset *agentRolePreset, divider bool) {
 			key := "named:" + name
 			if preset != nil {
@@ -218,7 +227,7 @@ func (w *prefsWindow) agentRolesControl(c *ui.Context) {
 						ui.Text(c, name).FontSize(13).FontWeight(500).TextColor(p.text).SingleLine().MinWidth(0)
 					})
 					lead, _, _ := strings.Cut(strings.TrimSpace(role.Prompt), "\n")
-					ui.Text(c, cmp.Or(lead, locales.PrefsRoleEmptyPrompt())).FontSize(11.5).TextColor(p.muted).SingleLine().Tooltip(role.Prompt)
+					ui.Text(c, cmp.Or(lead, locales.PrefsRoleEmptyPrompt())).FontSize(11.5).TextColor(p.muted).SingleLine()
 					if !wide {
 						ui.Text(c, label+" · "+model).FontSize(11).TextColor(p.muted).SingleLine()
 					}
@@ -255,6 +264,9 @@ func (w *prefsWindow) agentRolesControl(c *ui.Context) {
 		}
 		for index := range agentRolePresets {
 			preset := &agentRolePresets[index]
+			if preset.roundtableRoleID() != "" {
+				continue
+			}
 			row(preset.name(), w.m.s.AgentRolePresets[preset.id].Resolve("", preset.prompt()), preset, index > 0)
 		}
 		for _, name := range slices.Sorted(maps.Keys(w.m.s.AgentRoles)) {
@@ -269,6 +281,18 @@ func (w *prefsWindow) agentRolesControl(c *ui.Context) {
 			}
 		})
 	})
+}
+
+func rolePromptPreview(prompt string) string {
+	prompt = strings.TrimSpace(prompt)
+	if prompt == "" {
+		return ""
+	}
+	text, clipped := agentVisibleText(prompt, 320)
+	if !clipped {
+		return text
+	}
+	return text + "…"
 }
 
 func (w *prefsWindow) agentRoleForm(c *ui.Context) {

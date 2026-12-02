@@ -1,3 +1,5 @@
+//go:build fiveleaf_agents
+
 package main
 
 import (

@@ -30,6 +30,9 @@ func (request *copilotRequest) completeText(ctx context.Context, snapshot ui.Tex
 }
 
 func (a *app) suggestWithCopilot() {
+	if !agentCapabilityEnabled {
+		return
+	}
 	editorView := a.textEditor()
 	if editorView == nil || editorView.locked() {
 		return
@@ -80,6 +83,9 @@ func (a *app) suggestWithCopilot() {
 }
 
 func (repository *gitContext) draftWithCopilot() {
+	if !agentCapabilityEnabled {
+		return
+	}
 	if !repository.live() || repository.git.commanding() {
 		return
 	}

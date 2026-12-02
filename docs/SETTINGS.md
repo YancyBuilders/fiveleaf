@@ -127,6 +127,9 @@ takes its default.
 | `aiSecretFiles`         | none          | Files, paths, folders or globs whose contents never go to Copilot | **Settings → Agent → Files Excluded from Copilot** |
 | `agentRolePresets`      | `{}`          | Role overrides by stable ID | **Settings → Agent → Role List** |
 | `agentRoles`            | `{}`          | Named roles with their Agent, model and prompt | **Settings → Agent → Role List** |
+| `roleTemplates`         | `{}`          | Installed roundtable role definitions by stable ID | **Settings → Agent → Role List** |
+| `roundtableAnnouncement` | `""`         | Group rule copied into a new roundtable | **Settings → Agent → Default roundtable announcement** |
+| `roundtableAutoRoundLimit` | `0`       | Automatic round limit for a new roundtable; `0` uses the app default | **Settings → Agent → Default automatic rounds** |
 | `formatOnSave`          | none          | A boolean per language, with `"*"` as the default on explicit saves | **Settings → Plugins → Formatting → Format on Save** |
 | `formatters`            | none          | The formatter of each language, where plugins offer several | Only this file                                 |
 
@@ -361,6 +364,7 @@ Agent conversations currently use local project folders.
 **Import… / Export…** exchanges a JSON file with `version: 1` and an `agentServers` map, or `version: 2`
 when custom roles are included in an `agentRoles` map. Files with customized built-ins use `version: 3`
 and include `agentRolePresets`. An export with a named role that follows the current Agent uses `version: 4`.
+An export whose Agent seats keep a template version uses `version: 5`.
 Untouched built-ins and plugin-owned agents are not exported.
 Export includes custom definitions and plugin overrides, including environment values, and writes a private file.
 Import merges new agent IDs and role names and accepts equivalent definitions; a conflict or invalid entry rejects

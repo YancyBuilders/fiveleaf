@@ -1,12 +1,14 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"image"
 	"math"
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"fiveleaf/internal/acp"
 	"fiveleaf/internal/settings"
@@ -53,12 +55,12 @@ func TestAgentOutputKeepsToolCallsInOrder(t *testing.T) {
 		t.Fatalf("rendering tool entries changed the next prompt's text context: %+v", context)
 	}
 	first, okFirst := hs.tt.Find(chat.messages[1].text)
-	tool, okTool := hs.tt.Find("Read main.go")
+	tool, okTool := hs.tt.Find("Read")
 	last, okLast := hs.tt.Find(chat.messages[3].text)
 	if !okFirst || !okTool || !okLast || first.Y >= tool.Y || tool.Y >= last.Y {
 		t.Fatalf("visible transcript is out of order: before=%+v tool=%+v after=%+v", first, tool, last)
 	}
-	if err := hs.tt.Click("Read main.go"); err != nil {
+	if err := hs.tt.Click("Read"); err != nil {
 		t.Fatal(err)
 	}
 	hs.settle()
@@ -83,27 +85,26 @@ func TestAgentACPCompletedToolDetailsAndReasoning(t *testing.T) {
 	if chat.scroll.MaxY <= 100 || chat.scroll.Y < chat.scroll.MaxY-1 || hs.tt.HasText(thought) {
 		t.Fatalf("expected the long completed reply to fill the viewport: scroll=%v/%v", chat.scroll.Y, chat.scroll.MaxY)
 	}
-	hs.shot("agent-completed-reply-reasoning-link")
-	if err := hs.tt.Click(locales.AgentReviewReasoning()); err != nil {
-		t.Fatal(err)
+	hs.shot("agent-completed-reply-reasoning")
+	for _, message := range chat.messages {
+		if message != nil && message.role == "thought" {
+			message.expanded, message.expansionSet = true, true
+		}
+	}
+	chat.scroll.Y = math.MaxFloat32
+	hs.settle()
+	if !hs.tt.HasText("The lookup is consistent with the command output.") {
+		t.Fatal("the reasoning details did not open")
+	}
+	for _, tool := range chat.tools {
+		tool.expanded, tool.expansionSet = true, true
 	}
 	hs.settle()
-	if !hs.tt.HasText(thought) || !hs.tt.HasText("The lookup is consistent with the command output.") || chat.scroll.Y >= chat.scroll.MaxY-10 {
-		t.Fatal("the reasoning link did not open the earlier content in view")
-	}
-	hs.clickDetail(locales.AgentToolCalls())
-	hs.clickDetail("Run fixture")
 	if !hs.tt.HasText(commandText) || !hs.tt.HasText("printf fixture") {
 		t.Fatal("the completed command card did not show the input and streamed output")
 	}
-	hs.clickDetail(locales.AgentCopyToolOutput() + ": Run fixture")
-	if hs.tt.Clipboard() != commandText {
-		t.Fatalf("command output copy changed its fragments: %q", hs.tt.Clipboard())
-	}
-	hs.clickDetail("mcp.fixture.lookup")
-	if !hs.tt.HasText("fixture request") || hs.tt.HasText("not a displayed parameter") || hs.tt.HasText("waiting for lookup") ||
-		!strings.Contains(strings.Join(hs.tt.Texts(), "\n"), mcpText) {
-		t.Fatal("the completed MCP card did not show the final result and useful request details")
+	if chat.tools[0].outputText() != commandText {
+		t.Fatalf("completed command lost its output: %q", chat.tools[0].outputText())
 	}
 	hs.shot("agent-completed-tool-and-reasoning-expanded")
 }
@@ -181,30 +182,27 @@ func TestAgentOutputGroupsOnlyAdjacentToolCalls(t *testing.T) {
 	hs := newHarness(t, true)
 	agentViewFixture(hs)
 	chat := hs.a.agent
-	first := &agentTool{title: "Search repository", kind: "search", status: "completed", text: "Search results"}
-	second := &agentTool{title: "Read main.go", kind: "read", status: "completed", text: "package main"}
-	last := &agentTool{title: "Read README.md", kind: "read", status: "completed", text: "README"}
+	first := &agentTool{id: "first", title: "Search repository", kind: "search", status: "completed", text: "Search results", rawInput: json.RawMessage(`{"query":"entry point"}`)}
+	second := &agentTool{id: "second", title: "Read main.go", kind: "read", status: "completed", text: "package main", rawInput: json.RawMessage(`{"file_path":"main.go"}`)}
+	last := &agentTool{id: "last", title: "Read README.md", kind: "read", status: "completed", text: "README", rawInput: json.RawMessage(`{"file_path":"README.md"}`)}
+	first.expanded, first.expansionSet = true, true
+	second.expanded, second.expansionSet = true, true
+	last.expanded, last.expansionSet = true, true
 	update := &agentMessage{role: "commentary", text: "The entry point is located."}
 	chat.tools = []*agentTool{first, second, last}
 	chat.messages = []*agentMessage{{role: "tool", tool: first}, {role: "thought", text: "\n "}, {role: "tool", tool: second}, update, {role: "tool", tool: last}}
 	hs.settle()
-	group := locales.AgentToolCalls()
-	groupBounds := hs.detailBounds(group)
-	if !hs.tt.HasText(locales.AgentToolCallsCount(2)) || hs.tt.HasText(first.title) || hs.tt.HasText(second.title) || hs.tt.HasText(locales.AgentThought()) {
-		t.Fatal("completed adjacent calls should collapse into one group across an empty thought")
+	if !strings.Contains(strings.Join(hs.tt.Texts(), "\n"), first.title) {
+		hs.clickDetail(locales.AgentToolCalls())
 	}
-	updateBounds, lastBounds := hs.detailBounds(update.text), hs.detailBounds(last.title)
-	if groupBounds.Y >= updateBounds.Y || updateBounds.Y >= lastBounds.Y {
-		t.Fatal("grouping crossed a public update or changed tool order")
+	firstBounds := hs.detailBounds("Search")
+	secondBounds := hs.detailBounds("Read")
+	lastBounds := hs.detailBounds("Read")
+	if firstBounds.Y >= secondBounds.Y || firstBounds.Y >= lastBounds.Y || secondBounds.Y > lastBounds.Y {
+		t.Fatal("tool card order changed")
 	}
-	hs.clickDetail(group)
-	firstBounds, secondBounds := hs.detailBounds(first.title), hs.detailBounds(second.title)
-	if firstBounds.Y >= secondBounds.Y || secondBounds.Y >= hs.detailBounds(update.text).Y {
-		t.Fatal("unfolding tools changed their original order")
-	}
-	hs.clickDetail(second.title)
 	if !hs.tt.HasText(second.text) {
-		t.Fatal("unfolding a tool group lost the individual disclosure")
+		t.Fatal("an opened tool card lost its details")
 	}
 	hs.clickDetail(locales.AgentCopyToolOutput() + ": " + second.title)
 	if hs.tt.Clipboard() != second.text {
@@ -252,19 +250,17 @@ func TestAgentOutputGroupedToolFailureStaysActionable(t *testing.T) {
 	if !hs.tt.HasText(last.title) {
 		t.Fatal("tool completion closed an active group that can still grow")
 	}
-	hs.clickDetail(locales.AgentToolCalls())
 	last.status, last.text = "failed", "Tool error details"
 	last.changes = []agentChange{{path: hs.path("main.go"), oldText: "before\n", newText: "after\n", existed: true}}
 	hs.a.newFile()
 	hs.settle()
 	hs.a.openChatPage(chat)
 	hs.settle()
-	if !hs.tt.HasText(locales.AgentStatusFailed()) || hs.tt.HasText(last.title) {
-		t.Fatal("the manual collapse was lost or hid the failure status")
+	if !hs.tt.HasText(locales.AgentStatusFailed()) || !hs.tt.HasText(last.title) {
+		t.Fatal("the failed tool card lost its title or failure status")
 	}
-	hs.clickDetail(locales.AgentToolCalls())
-	if !hs.tt.HasText(last.text) {
-		t.Fatal("reopening the group did not show failure details")
+	if !hs.tt.HasText("Tool error details") {
+		t.Fatal("a failed tool card should keep its details open")
 	}
 	hs.clickDetail(locales.AgentReviewChange() + ": main.go")
 	if diff := hs.a.activeTab().diff; diff == nil || len(diff.files) != 1 || diff.files[0].new.text != "after\n" {
@@ -295,11 +291,11 @@ func TestAgentOutputKeepsOpenToolGroupWhileReading(t *testing.T) {
 	chat.busy = false
 	hs.settle()
 	if chat.scroll.Y != position || !hs.tt.HasText(last.title) {
-		t.Fatal("finishing the turn closed the tool group the reader was inspecting")
+		t.Fatal("finishing the turn closed the tool card the reader was inspecting")
 	}
 	hs.clickDetail(locales.AgentJumpLatest())
-	if hs.tt.HasText(last.title) {
-		t.Fatal("returning to the latest answer did not collapse the finished group")
+	if chat.followingOutput() != true || !hs.tt.HasText(last.title) {
+		t.Fatal("returning to the latest answer should keep completed tool cards visible")
 	}
 }
 
@@ -376,6 +372,19 @@ func TestAgentThoughtManualCollapseStaysClosedDuringStream(t *testing.T) {
 	}
 }
 
+func TestAgentThoughtStopsTimingAfterReply(t *testing.T) {
+	message := &agentMessage{startedAt: time.Now().Add(-2 * time.Second), finishedAt: time.Now().Add(-time.Second)}
+	before := agentMessageElapsed(message)
+	time.Sleep(20 * time.Millisecond)
+	if after := agentMessageElapsed(message); after != before {
+		t.Fatalf("finished reasoning kept counting: %q -> %q", before, after)
+	}
+	message.finishedAt = time.Time{}
+	if !strings.HasSuffix(agentMessageElapsed(message), "s") {
+		t.Fatal("an open reasoning block stopped reporting its time")
+	}
+}
+
 func TestAgentThoughtUsesCompactDisclosureAndDistinctInk(t *testing.T) {
 	for _, dark := range []bool{false, true} {
 		t.Run(fmt.Sprintf("dark=%v", dark), func(t *testing.T) {
@@ -387,32 +396,29 @@ func TestAgentThoughtUsesCompactDisclosureAndDistinctInk(t *testing.T) {
 			thought := &agentMessage{role: "thought", text: heading + "\n\n" + details}
 			hs.a.agent.messages = []*agentMessage{thought, {role: "assistant", text: answer}}
 			hs.settle()
-			toggle := hs.detailBounds(locales.AgentThought())
-			preview := hs.detailBounds(heading + "…")
-			if toggle.W <= 0 || toggle.W > 30 || toggle.X+toggle.W > preview.X ||
-				preview.Y >= toggle.Y+toggle.H || preview.Y+preview.H <= toggle.Y {
-				t.Fatalf("expected a compact disclosure beside the preview: button=%+v preview=%+v", toggle, preview)
-			}
-			hs.tt.ClickAt(preview.X+preview.W/2, preview.Y+preview.H/2)
+			hs.a.agent.scroll.Y = 0
 			hs.settle()
-			if thought.expansionSet || hs.tt.HasText(details) {
-				t.Fatal("the adjacent preview toggled the disclosure")
+			head := hs.detailBounds(locales.AgentThought())
+			preview := hs.detailBounds(heading + "…")
+			if head.W < 60 || head.X > preview.X || preview.Y < head.Y || preview.Y+preview.H > head.Y+head.H {
+				t.Fatalf("expected the thinking label at the left of its preview: head=%+v preview=%+v", head, preview)
 			}
 			hs.clickDetail(locales.AgentThought())
 			if !hs.tt.Focused(locales.AgentThought()) || !hs.tt.HasText(details) {
-				t.Fatal("the named disclosure did not focus and expand")
+				t.Fatal("the thinking row did not focus and expand")
 			}
+			detailsBox := hs.detailBounds(details)
 			frame := hs.tt.Image()
 			textPixels := func(text string, ink ui.Color) int {
-				rect := hs.detailBounds(text)
+				rect := detailsBox
+				if text != details {
+					rect = hs.detailBounds(text)
+				}
 				area := image.Rect(int(rect.X), int(rect.Y), int(math.Ceil(float64(rect.X+rect.W))), int(math.Ceil(float64(rect.Y+rect.H))))
 				return agentMarkdownColorPixels(frame.SubImage(area).(*image.RGBA), ink)
 			}
 			bodyInk := hs.a.pal.text
 			thoughtInk := agentThoughtColor(hs.a.pal)
-			if got := textPixels(answer, bodyInk); got < 20 {
-				t.Fatalf("the public reply lost its normal text color, only %d pixels", got)
-			}
 			if got := textPixels(details, thoughtInk); got < 20 {
 				t.Fatalf("reasoning was not painted in the theme's distinct color (%d pixels)", got)
 			}

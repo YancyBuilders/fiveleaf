@@ -49,6 +49,9 @@ func (a *app) inlineCompletionFailed(err error) {
 }
 
 func (a *app) canCompleteInline(doc *editor) bool {
+	if !agentCapabilityEnabled {
+		return false
+	}
 	return a.settings.CopilotInlineSuggestions && a.settings.Copilot.Agent != "" && a.copilot == nil &&
 		(a.wordSuggest == nil || len(a.wordSuggest.items) == 0) &&
 		!a.loadsClosed && !a.blurred && a.conn == nil && a.root != "" && !remote.Is(a.root) &&

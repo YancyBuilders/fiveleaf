@@ -24,6 +24,8 @@ func TestRoundtableNodeDrawerTypes(t *testing.T) {
 		want string
 	}{
 		{roundtable.GraphNode{ID: "entry", Tools: tools, Stage: roundtable.Conclusion}, locales.RoundtableNodeEntry()},
+		{roundtable.GraphNode{ID: "match", Kind: roundtable.GraphMatch, Tools: tools}, locales.RoundtableNodeMatch()},
+		{roundtable.GraphNode{ID: "gate", Kind: roundtable.GraphGate, Tools: tools}, locales.RoundtableNodeGate()},
 		{roundtable.GraphNode{ID: "handoff", MemoryNotes: 2, Stage: roundtable.Conclusion}, locales.RoundtableNodeHandoff()},
 		{roundtable.GraphNode{ID: "handoff", Tools: tools, MemoryNotes: 1}, locales.RoundtableNodeTool()},
 		{roundtable.GraphNode{ID: "work", MemoryNotes: 1, Stage: roundtable.Conclusion}, locales.RoundtableNodeMemory()},

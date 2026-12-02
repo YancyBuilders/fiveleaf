@@ -39,14 +39,12 @@ type (
 	PermissionOptionID = sdk.PermissionOptionId
 )
 
-// PromptResult keeps the protocol fields FiveLeaf uses plus the request's
-// token split from adapter metadata.
+// PromptResult keeps the protocol fields FiveLeaf uses.
 type PromptResult struct {
 	Meta          map[string]any `json:"_meta,omitempty"`
 	StopReason    sdk.StopReason `json:"stopReason"`
 	Usage         *sdk.Usage     `json:"usage,omitempty"`
 	UserMessageID *string        `json:"userMessageId,omitempty"`
-	tokens        promptUsage
 }
 
 // Session keeps the stable ACP session fields and the legacy model selector
@@ -197,56 +195,6 @@ type ModeState struct {
 
 type UsageState struct {
 	Used, Size int
-}
-
-// PromptUsage is the input split of the most recent request.
-type PromptUsage struct {
-	Input, CachedInput int
-}
-
-// promptUsage is the most recent request's token split. Adapters that report a
-// context window separately can use it to derive occupancy without counting
-// generated output as context.
-type promptUsage struct {
-	Input, CachedInput int
-}
-
-func capturePromptUsage(sessionID string, result PromptResult) PromptResult {
-	result.tokens = promptUsage{}
-	if usage := result.Usage; usage != nil {
-		result.tokens.Input, result.tokens.CachedInput = usage.InputTokens, intValue(usage.CachedReadTokens)+intValue(usage.CachedWriteTokens)
-		return result
-	}
-	meta, ok := result.Meta["quota"].(map[string]any)
-	if !ok {
-		return result
-	}
-	raw, ok := meta["token_count"].(map[string]any)
-	if !ok {
-		return result
-	}
-	result.tokens.Input = jsonInt(raw["inputTokens"])
-	result.tokens.CachedInput = jsonInt(raw["cachedInputTokens"]) + jsonInt(raw["cacheWriteInputTokens"])
-	return result
-}
-
-func intValue(value *int) int {
-	if value == nil {
-		return 0
-	}
-	return *value
-}
-
-func jsonInt(value any) int {
-	switch value := value.(type) {
-	case int:
-		return value
-	case int64:
-		return int(value)
-	case float64:
-		return int(value)
-	}
-	return 0
 }
 
 // Handler bridges to editor state. Calls arrive on background goroutines.

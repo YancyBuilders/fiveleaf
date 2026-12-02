@@ -19,6 +19,8 @@ func (a *app) agentComposer(c *ui.Context, r *agentChat) {
 	}
 	ui.Column(c.Key("agent-composer")).FillWidth().MaxWidth(agentConversationWidth).AlignSelf(ui.Center).
 		Padding(m.gap, m.inset, bottom, m.inset).Gap(m.gap / 2).Shrink(0).Children(func() {
+		a.agentReconnectBanner(c, r)
+		a.agentActivityLine(c, r)
 		a.agentQueueView(c.Key("queued-follow-up"), r)
 		box := a.chatComposeBox(c.Key("agent-compose-box")).Bind(&r.composeBox).Margin(m.row, 0, 0, 0)
 		if item, over := a.dragOver(box); box.FileDragOver() || over && (item.file != nil || carriable(item.tab)) {
@@ -127,7 +129,7 @@ func (a *app) agentComposer(c *ui.Context, r *agentChat) {
 								})
 							}
 						}
-						stop := a.agentSendButton(c, iconStopSquare, locales.AgentStop(), false).Disabled(r.stopping)
+						stop := a.agentStopButton(c, r.stopping)
 						if stop.Clicked() {
 							a.postChatAction(r, func() { a.stopChat(r) })
 						}
@@ -148,6 +150,30 @@ func (a *app) agentComposer(c *ui.Context, r *agentChat) {
 			}
 		})
 	})
+}
+
+func (a *app) agentStopButton(c *ui.Context, stopping bool) ui.Element {
+	p, m := a.pal, a.pal.metricsOr()
+	label := locales.AgentStop()
+	button := ui.ButtonBase(c.Key("agent-stop")).Size(32, 32).Shrink(0).Radius(m.radiusFull).
+		Label(label).Tooltip(label).Description("").AlignItems(ui.Center).Justify(ui.Center).
+		Border(1, p.border).Transition(hoverFade).Disabled(stopping)
+	if stopping {
+		button.Description(locales.AgentStopping())
+	}
+	ink := p.muted
+	if button.Hovered() {
+		button.BorderColor(p.dangerFg)
+		ink = p.dangerFg
+	}
+	button.Children(func() {
+		if stopping {
+			ui.Spinner(c).Size(12, 12).TextColor(ink)
+		} else {
+			ui.Icon(c, iconStopSquare).FontSize(13).TextColor(ink)
+		}
+	})
+	return button
 }
 
 func (a *app) agentReconnectButton(c *ui.Context, chat *agentChat, showLabel bool) {

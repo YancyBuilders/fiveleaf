@@ -334,10 +334,12 @@ func (r *Room) clearedMemoryLocked() memoryRecord {
 	return next
 }
 
-func (r *Room) priorContextLocked(turnID string, current Message) ([]Message, int, int) {
-	result := make([]Message, 0, 3)
+// memoryContextLocked returns the pinned notes and the bounded window of
+// public meeting turns before turnID. Private drafts never enter this context.
+func (r *Room) memoryContextLocked(turnID string) ([]Message, int, int) {
+	result := make([]Message, 0, 2)
 	if r.memory.Paused {
-		return append(result, current), 0, 0
+		return result, 0, 0
 	}
 	var pinned strings.Builder
 	for _, note := range r.memory.Notes {
@@ -374,5 +376,10 @@ func (r *Room) priorContextLocked(turnID string, current Message) ([]Message, in
 		slices.Reverse(turns)
 		result = append(result, Message{Role: "user", Name: "Earlier public meeting conversation", Text: strings.Join(turns, "")})
 	}
-	return append(result, current), len(r.memory.Notes), len(turns)
+	return result, len(r.memory.Notes), len(turns)
+}
+
+func (r *Room) priorContextLocked(turnID string, current Message) ([]Message, int, int) {
+	result, notes, turns := r.memoryContextLocked(turnID)
+	return append(result, current), notes, turns
 }

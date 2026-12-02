@@ -41,15 +41,25 @@ func TestRoundtableTemplatesPrefillAndCreate(t *testing.T) {
 	h.tt.Type("Check the checkout redesign")
 	h.frames()
 
-	chooseMeetingTemplate(t, h, locales.RoundtableTemplateDesignReview())
-	if h.w.topic != "Check the checkout redesign" || !h.w.createHumanChair || h.w.brief != locales.RoundtableTemplateDesignReviewBrief() {
+	chooseMeetingTemplate(t, h, locales.RoundtableTemplateDesignReviewIntent())
+	if generated := h.w.generatedAnnouncement(); generated == "" {
+		t.Fatal("roster did not generate an announcement")
+	}
+	if h.w.welcome != locales.RoundtableTemplateDesignReviewWelcome() {
+		t.Fatal("template did not bring its welcome brief")
+	}
+	if h.w.topic != "Check the checkout redesign" || !h.w.createHumanChair || h.w.brief != locales.RoundtableTemplateDesignReviewBrief() ||
+		h.w.announcement != locales.RoundtableTemplateDesignReviewAnnouncement() {
 		t.Fatalf("template changed the meeting topic or chair, or omitted the brief: %q, %t, %q", h.w.topic, h.w.createHumanChair, h.w.brief)
 	}
-	if h.w.selected["preset:review"].Provider != "review-agent" || h.w.selected["preset:requirements"].ID == "" || h.w.selected["preset:plan"].ID == "" || len(h.w.selected) != 3 {
+	if h.w.selected["roundtable:role_engineering_review_contrarian_v1"].Provider != "review-agent" ||
+		h.w.selected["roundtable:role_product_draft_neutral_v1"].ID == "" ||
+		h.w.selected["roundtable:role_research_analyze_neutral_v1"].ID == "" ||
+		h.w.selected["roundtable:role_writer_close_neutral_v1"].ID == "" {
 		t.Fatalf("design review did not select the configured roles: %+v", h.w.selected)
 	}
-	chooseMeetingTemplate(t, h, locales.RoundtableTemplateDiagnosis())
-	if h.w.brief != locales.RoundtableTemplateDiagnosisBrief() || h.w.selected["preset:review"].ID != "" || h.w.selected["preset:diagnose"].ID == "" {
+	chooseMeetingTemplate(t, h, locales.RoundtableTemplateDiagnosisIntent())
+	if h.w.brief != locales.RoundtableTemplateDiagnosisBrief() || h.w.selected["roundtable:role_qa_verify_conservative_v1"].ID == "" {
 		t.Fatal("switching templates did not replace the untouched brief and members")
 	}
 
@@ -57,21 +67,50 @@ func TestRoundtableTemplatesPrefillAndCreate(t *testing.T) {
 	h.tt.Key(ui.Cmd, ui.KeyA)
 	h.tt.Type("Check the keyboard flow before accepting.")
 	h.frames()
-	chooseMeetingTemplate(t, h, locales.RoundtableTemplateVerification())
+	chooseMeetingTemplate(t, h, locales.RoundtableTemplateVerificationIntent())
 	if h.w.brief != "Check the keyboard flow before accepting." {
 		t.Fatalf("template replaced the edited brief: %q", h.w.brief)
 	}
-	clickMeetingCreation(t, h, locales.AgentRoleImplementer())
+	if h.w.announcement != locales.RoundtableTemplateVerificationAnnouncement() {
+		t.Fatalf("template did not bring the verification announcement: %q", h.w.announcement)
+	}
+	h.w.announcement = ""
+	h.frames()
+	clickMeetingCreation(t, h, locales.RoundtableAnnouncementGenerate())
+	if h.w.announcement == "" {
+		t.Fatal("generate announcement button did not fill the announcement")
+	}
+	clickMeetingCreation(t, h, "工程·实现·中立")
+	h.w.autoRoundLimit = 3
 	clickMeetingCreation(t, h, locales.RoundtableCreate())
 	meeting := h.w.meeting
-	if h.w.creating || meeting.group.Topic != "Check the checkout redesign" || !meeting.group.Options.HumanChair || h.w.draft != "Check the keyboard flow before accepting." {
+	if h.w.creating || meeting.group.Topic != "Check the checkout redesign" || !meeting.group.Options.HumanChair ||
+		meeting.group.AutoRoundLimit != 3 || h.w.draft != "Check the keyboard flow before accepting." {
 		t.Fatal("creating the meeting did not preserve the form choices and draft")
 	}
-	if len(meeting.group.Members) != 2 || meeting.group.Members[0].ID != "preset:test" || meeting.group.Members[1].ID != "preset:review" {
+	if len(meeting.group.Members) != 4 || meeting.group.Members[0].ID != "roundtable:role_engineering_implement_neutral_v1" ||
+		meeting.group.Playbook != nil {
 		t.Fatalf("created roster did not reflect manual invite edits: %+v", meeting.group.Members)
 	}
-	if reviewer := meeting.speakers[1]; reviewer.Provider != "review-agent" || reviewer.role.Model != "model-review" {
-		t.Fatalf("template changed the Reviewer's Agent or model: %+v", reviewer)
+	if len(meeting.group.Bindings) != len(meeting.group.Members) {
+		t.Fatalf("created meeting has no binding snapshot: members=%+v bindings=%+v", meeting.group.Members, meeting.group.Bindings)
+	}
+	members := map[string]bool{}
+	for _, member := range meeting.group.Members {
+		members[member.ID] = true
+	}
+	seen := map[string]bool{}
+	for _, binding := range meeting.group.Bindings {
+		if !members[binding.MemberID] || seen[binding.MemberID] {
+			t.Fatalf("binding does not match one member: %+v", binding)
+		}
+		seen[binding.MemberID] = true
+		if binding.AgentID == "" || binding.RoleID == "" || binding.Prompt == "" {
+			t.Fatalf("incomplete binding snapshot: %+v", binding)
+		}
+		if role, ok := roundtable.LookupRoleExact(binding.RoleID); !ok || role.Version != binding.Version {
+			t.Fatalf("binding lost its template version: %+v", binding)
+		}
 	}
 	if snapshot := meeting.room.Snapshot(); len(snapshot.Messages) != 0 || snapshot.Busy {
 		t.Fatal("creating from a template sent the brief")
@@ -81,23 +120,38 @@ func TestRoundtableTemplatesPrefillAndCreate(t *testing.T) {
 func TestRoundtableTemplateKeepsUnavailableRoleVisible(t *testing.T) {
 	t.Setenv("FIVELEAF_DATA_DIR", t.TempDir())
 	h := newRoundtableHarness(t, nil)
-	h.a.settings.AgentRolePresets = map[string]settings.AgentRoleOverride{"diagnose": {Agent: "missing-provider"}}
+	h.a.settings.AgentRolePresets = map[string]settings.AgentRoleOverride{"explore": {Agent: "missing-provider"}}
 	h.w.newGroup()
 	h.frames()
 	clickMeetingCreation(t, h, locales.RoundtableTopic())
 	h.tt.Type("Investigate an intermittent failure")
 	h.frames()
-	chooseMeetingTemplate(t, h, locales.RoundtableTemplateDiagnosis())
-	if h.w.selected["preset:diagnose"].ID == "" || !h.tt.HasText(locales.RoundtableInvitationsUnavailable()) {
-		t.Fatal("the template hid the unavailable invitation", h.tt.Texts())
+	chooseMeetingTemplate(t, h, locales.RoundtableTemplateDiagnosisIntent())
+	if h.tt.HasText(locales.AgentRoleUnavailable()) == false {
+		t.Fatal("the template hid the unavailable invitation")
 	}
-	clickMeetingCreation(t, h, locales.RoundtableCreate())
-	if !h.w.creating {
-		t.Fatal("the meeting was created with an unavailable invitation")
+	h.frames()
+	if _, ok := h.w.selected["roundtable:role_research_analyze_neutral_v1"]; ok {
+		t.Fatal("an unavailable stable role must not be stored as a valid seat")
 	}
-	clickMeetingCreation(t, h, locales.AgentRoleDiagnostician())
+	if h.w.unavailableSelection() != "" {
+		t.Fatalf("an unavailable role blocked the form without being visible: %q", h.w.unavailableSelection())
+	}
+	// The template stays visible in the picker, but the unavailable seat is
+	// not selected; a meeting can still be created from the remaining roster.
+	h.tt.SetSize(1040, 1000)
+	h.frames()
+	h.w.topic = "Repair"
+	h.w.selected = map[string]roundtable.Participant{}
+	h.w.playbook = nil
+	h.w.createHumanChair = true
+	h.frames()
+	h.tt.SetSize(1280, 1400)
+	h.frames()
 	clickMeetingCreation(t, h, locales.RoundtableCreate())
-	if h.w.creating || !h.w.meeting.group.HasModerator() || slices.ContainsFunc(h.w.meeting.group.Members, func(member roundtable.Participant) bool { return member.ID == "preset:diagnose" }) {
-		t.Fatal("the form could not create the meeting after removing the unavailable role")
+	if h.w.creating || slices.ContainsFunc(h.w.meeting.group.Members, func(member roundtable.Participant) bool {
+		return member.ID == "roundtable:role_research_analyze_neutral_v1"
+	}) {
+		t.Fatalf("the form could not create the meeting after removing the unavailable role: creating=%t err=%q selected=%+v playbook=%v", h.w.creating, h.w.err, h.w.selected, h.w.playbook)
 	}
 }

@@ -25,6 +25,13 @@ type command struct {
 
 func (a *app) commands() []command { return a.commandsIn(locales.In(i18n.Locale())) }
 
+func agentCommands(cmds []command) []command {
+	if agentCapabilityEnabled {
+		return cmds
+	}
+	return slices.DeleteFunc(cmds, func(cmd command) bool { return agentCommandID(cmd.id) })
+}
+
 // commandsIn are the commands, labelled in the language of t: the palette
 // also matches their English names.
 func (a *app) commandsIn(t locales.Messages) []command {
@@ -289,6 +296,7 @@ func (a *app) commandsIn(t locales.Messages) []command {
 		a.lspMenu = lspMenuState{open: true, root: a.root, focus: true}
 	}})
 	cmds = append(cmds, a.pluginCommands(t, cmds)...)
+	cmds = agentCommands(cmds)
 	for i := range cmds {
 		cmds[i].accel = platformAccel(cmds[i].id, cmds[i].accel)
 	}
@@ -318,6 +326,9 @@ func (a *app) solveActiveConflicts() {
 const recentCommand = "file.recent:"
 
 func (a *app) run(id string) {
+	if !agentCommand(id) {
+		return
+	}
 	if a.updateRequired() {
 		switch id {
 		case "file.save", "file.saveAs", "file.saveAll", "help.checkForUpdates":
@@ -563,6 +574,9 @@ func (a *app) menu(cli bool, run func(id string, win *mygo.Window)) *mygo.Menu {
 	}
 	item := func(id string) *mygo.MenuItem {
 		cmd := byID[id]
+		if !agentCommand(id) {
+			return nil
+		}
 		disabled := id == "view.splitRight" && (nativeEditing || taskTab) || id == "view.terminalMove" && taskTab && a.focus != paneTerminal
 		return &mygo.MenuItem{ID: id, Label: cmd.label, Disabled: disabled, Accelerator: a.menuAccel(cmd), Click: func(_ *mygo.MenuItem, win *mygo.Window) {
 			run(id, win)
@@ -677,6 +691,9 @@ func (a *app) menu(cli bool, run func(id string, win *mygo.Window)) *mygo.Menu {
 	// The items of the review comments, off while there are none.
 	reviewItem := func(id string) *mygo.MenuItem {
 		it := item(id)
+		if it == nil {
+			return nil
+		}
 		it.Disabled = len(a.review.notes) == 0
 		return it
 	}
@@ -684,6 +701,9 @@ func (a *app) menu(cli bool, run func(id string, win *mygo.Window)) *mygo.Menu {
 	// repository is.
 	prItem := func(id string) *mygo.MenuItem {
 		it := item(id)
+		if it == nil {
+			return nil
+		}
 		it.Disabled = !a.repository().git.ghOK
 		return it
 	}
@@ -692,19 +712,28 @@ func (a *app) menu(cli bool, run func(id string, win *mygo.Window)) *mygo.Menu {
 		cut, selectAll = item("edit.cut"), item("edit.selectAll")
 	}
 	undo, redo := item("edit.undo"), item("edit.redo")
+	compactMenu := func(items []*mygo.MenuItem) []*mygo.MenuItem {
+		return slices.DeleteFunc(items, func(item *mygo.MenuItem) bool { return item == nil })
+	}
 	if nativeEditing {
 		undo, redo = &mygo.MenuItem{Role: mygo.RoleUndo}, &mygo.MenuItem{Role: mygo.RoleRedo}
 	}
 	if a.window.Detached {
 		returnTab := item("file.returnTab")
 		returnTab.Disabled = !a.canDetachTab(a.activeTab())
-		return mygo.NewMenu([]*mygo.MenuItem{
+		menus := []*mygo.MenuItem{
 			appMenu,
 			{Label: locales.MenuFile(), Submenu: []*mygo.MenuItem{item("file.new"), item("file.newWindow"), item("file.openFolder"), mygo.Separator(), item("file.save"), item("file.saveAs"), mygo.Separator(), returnTab, item("file.close")}},
 			{Label: locales.MenuEdit(), Submenu: []*mygo.MenuItem{undo, redo, mygo.Separator(), cut, {Role: mygo.RoleCopy}, {Role: mygo.RolePaste}, selectAll, mygo.Separator(), item("edit.find"), item("edit.replace"), item("edit.findNext"), item("edit.findPrev")}},
 			{Label: locales.MenuView(), Submenu: []*mygo.MenuItem{item("view.wordWrapTab"), item("view.togglePreview"), item("view.toggleLivePreview"), mygo.Separator(), item("view.zoomIn"), item("view.zoomOut"), item("view.zoomReset"), {Role: mygo.RoleToggleFullScreen}}},
 			{Role: mygo.RoleWindowMenu},
-		})
+		}
+		for _, menu := range menus {
+			if menu.Submenu != nil {
+				menu.Submenu = compactMenu(menu.Submenu)
+			}
+		}
+		return mygo.NewMenu(menus)
 	}
 	menus := []*mygo.MenuItem{
 		appMenu,
@@ -794,6 +823,12 @@ func (a *app) menu(cli bool, run func(id string, win *mygo.Window)) *mygo.Menu {
 		a.pluginMenu(item),
 		{Role: mygo.RoleWindowMenu},
 	}
+	for _, menu := range menus {
+		if menu != nil && menu.Submenu != nil {
+			menu.Submenu = compactMenu(menu.Submenu)
+		}
+	}
+	menus = slices.DeleteFunc(menus, func(menu *mygo.MenuItem) bool { return menu == nil })
 	if len(help) > 0 {
 		menus = append(menus, &mygo.MenuItem{Label: locales.MenuHelp(), Submenu: help})
 	}

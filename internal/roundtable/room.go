@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -13,6 +14,10 @@ import (
 	"time"
 	"unicode/utf8"
 )
+
+// ErrRoundLimit stops an automatic discussion that reached its configured
+// round limit. A new message from the user starts a fresh allowance.
+var ErrRoundLimit = errors.New("roundtable automatic round limit reached")
 
 const (
 	MaxMessageBytes      = 2 << 20
@@ -32,6 +37,7 @@ var (
 	ErrModeratorUnavailable = errors.New("the roundtable moderator is not available")
 	ErrInvalidAssignment    = errors.New("the moderator must name one available member by exact ID and give a specific assignment")
 	ErrConclusionRequired   = errors.New("the moderator must give the final answer")
+	ErrNoMemberEvidence     = errors.New("the moderator must ask a member for evidence before concluding")
 	ErrNoAnswer             = errors.New("agent returned an empty reply")
 	ErrTooLarge             = errors.New("message exceeds the size limit")
 	ErrTurnActive           = errors.New("finish or stop the current turn first")
@@ -60,6 +66,8 @@ func (f AdapterFunc) Call(ctx context.Context, messages []Message) (Message, err
 
 type Member struct {
 	ID, Name     string
+	RoleID       string
+	BindingID    string
 	Capabilities []string
 	Enabled      bool
 	Adapter      Adapter
@@ -72,14 +80,23 @@ type Options struct {
 }
 
 type Snapshot struct {
-	Messages     []Message
-	ActiveTask   Message
-	HasEarlier   bool
-	Busy         bool
-	HumanChair   bool
-	ActiveAgent  string
-	Error        string
-	SystemPrompt string
+	Messages       []Message
+	ActiveTask     Message
+	HasEarlier     bool
+	Busy           bool
+	HumanChair     bool
+	ActiveAgent    string
+	Error          string
+	SystemPrompt   string
+	Announcement   string
+	Welcome        string
+	AutoRoundLimit int
+	Plan           *Plan
+	Blackboard     []BlackboardRecord
+	Goal           string
+	// FullInputs is loaded on demand from the archive for the detailed task
+	// graph. The normal snapshot keeps only bounded inputs for a cheap reopen.
+	FullInputs map[string]string
 }
 
 type chain struct {
@@ -93,6 +110,19 @@ type chain struct {
 	inflight   bool
 	discussion *discussion
 	task       Message
+	rounds     int
+	roundLimit int
+	parallel   []*parallelCall
+}
+
+type parallelCall struct {
+	step     int
+	member   Member
+	hop      int
+	task     Message
+	finished Message
+	pending  bool
+	reply    reply
 }
 
 type reply struct {
@@ -109,6 +139,7 @@ type Room struct {
 	mu         sync.Mutex
 	members    []Member
 	options    Options
+	roundLimit int
 	memory     memoryRecord
 	daily      dailyMemory
 	dayChanges memoryDayChanges
@@ -129,6 +160,7 @@ type Room struct {
 	events     chan struct{}
 	done       chan struct{}
 	flushed    chan struct{}
+	playbook   *Playbook
 }
 
 func New(members []Member, opts Options) *Room {
@@ -204,7 +236,40 @@ func (r *Room) Send(text, target string) error {
 }
 
 func (r *Room) Discuss(topic, text, target string) error {
+	if target == "" && r.playbook != nil && hasPlaybookMember(r.members, *r.playbook) {
+		return r.DiscussPlaybook(topic, text, target, *r.playbook)
+	}
+	if target == "" && r.archive != nil && r.archive.group.Plan != nil {
+		if playbook, err := PlanPlaybookConfirmed(*r.archive.group.Plan); err == nil && hasPlaybookMember(r.members, *playbook) {
+			return r.DiscussPlaybook(topic, text, target, *playbook)
+		}
+	}
 	return r.send(text, target, &discussion{topic: topic, goal: text, assignment: text})
+}
+
+func hasPlaybookMember(members []Member, playbook Playbook) bool {
+	for _, step := range playbook.Steps {
+		if _, ok := exactMember(members, step.RoleID); !ok {
+			return false
+		}
+	}
+	return len(playbook.Steps) != 0
+}
+
+// DiscussPlaybook runs one answer as a bounded serial playbook. Each step sees
+// only its own prompt snapshot and the previous handoff, not the full
+// transcript. A human target keeps the existing direct-reply behavior.
+func (r *Room) DiscussPlaybook(topic, text, target string, playbook Playbook) error {
+	if err := playbook.Validate(); err != nil {
+		return err
+	}
+	if target != "" {
+		return r.Discuss(topic, text, target)
+	}
+	if _, ok := exactMember(r.members, playbook.Steps[0].RoleID); !ok {
+		return ErrPlaybookUnavailable
+	}
+	return r.send(text, "", &discussion{topic: topic, goal: text, assignment: text, playbook: playbook.Clone()})
 }
 
 func validateHumanText(text string) error {
@@ -243,7 +308,7 @@ func (r *Room) send(text, target string, work *discussion) error {
 		if work != nil {
 			target = r.members[index].ID
 		}
-	} else if work != nil {
+	} else if work != nil && work.playbook == nil {
 		if _, ok := exactMember(r.members, ModeratorID); !ok && !r.options.HumanChair {
 			return ErrModeratorUnavailable
 		}
@@ -258,21 +323,73 @@ func (r *Room) send(text, target string, work *discussion) error {
 		r.notifyLocked()
 		return nil
 	}
+	if work != nil && work.playbook != nil {
+		if _, ok := exactMember(r.members, work.playbook.Steps[0].RoleID); !ok {
+			return ErrPlaybookUnavailable
+		}
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	if work != nil {
 		work.next, work.stage = target, Direct
-		if target == "" {
+		work.round = r.discussionRoundLocked()
+		if target == "" && work.playbook != nil {
+			work.next, work.stage = work.playbook.Steps[0].RoleID, Work
+		} else if target == "" {
 			work.next, work.stage = ModeratorID, Coordinate
 		}
 		work.turnID, work.remaining = user.ID, r.options.MaxHops-1
 		work.humanChair = r.options.HumanChair
-		if work.humanChair {
+		work.delegated = target != "" || work.playbook != nil
+		work.evidenceGoal = wantsMemberEvidence(work.goal)
+		if work.humanChair || work.playbook != nil {
 			work.remaining = 0
 		}
 	}
-	r.chain = &chain{ctx: ctx, cancel: cancel, generation: r.generation, target: target, text: text, discussion: work}
+	limit := r.autoRoundLimitLocked()
+	if work != nil && r.archive != nil {
+		work.announcement = r.archive.group.Announcement
+	}
+	r.chain = &chain{ctx: ctx, cancel: cancel, generation: r.generation, target: target, text: text, discussion: work, roundLimit: limit}
 	r.notifyLocked()
 	r.scheduleLocked()
+	return nil
+}
+
+// discussionRoundLocked numbers a new discussion from its user message. The
+// message is already in r.messages, so count the user messages before it
+// rather than the whole history.
+func (r *Room) discussionRoundLocked() int {
+	round := 1
+	for index := len(r.messages) - 2; index >= 0; index-- {
+		if r.messages[index].Role == "user" {
+			round++
+		}
+	}
+	return round
+}
+
+func (r *Room) autoRoundLimitLocked() int {
+	if r.archive != nil && r.archive.group.AutoRoundLimit > 0 {
+		return r.archive.group.AutoRoundLimit
+	}
+	if r.roundLimit > 0 {
+		return r.roundLimit
+	}
+	return DefaultAutoRoundLimit
+}
+
+// SetRoundLimit changes the automatic discussion limit for a room without a
+// saved group. Saved meetings keep their own setting in group.json.
+func (r *Room) SetRoundLimit(limit int) error {
+	if limit < 1 || limit > MaxAutoRoundLimit {
+		return errors.New("round limit must be between 1 and 10")
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.closed() {
+		return ErrClosed
+	}
+	r.roundLimit = limit
 	return nil
 }
 
@@ -283,6 +400,12 @@ func (r *Room) recordHumanLocked(text string, conclusion bool) (Message, error) 
 	}
 	if err := r.persistLocked(user); err != nil {
 		return Message{}, err
+	}
+	if r.archive != nil {
+		r.archive.board.Goal = text
+		if err := writeRecord(filepath.Join(r.archive.dir, "blackboard.json"), r.archive.board); err != nil {
+			return Message{}, err
+		}
 	}
 	r.stopLocked()
 	r.appendLocked(user)
@@ -438,6 +561,9 @@ func (r *Room) Clear() error {
 	}
 	r.stopLocked()
 	r.messages, r.recent, r.err, r.next, r.earlier = nil, nil, "", 0, false
+	if r.archive != nil {
+		r.archive.board = blackboardFile{}
+	}
 	r.dayChanges = memoryDayChanges{reset: true}
 	r.notifyLocked()
 	return nil
@@ -484,6 +610,15 @@ func (r *Room) Snapshot() Snapshot {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	snapshot := Snapshot{Messages: slices.Clone(r.messages), HasEarlier: r.earlier, Busy: r.chain != nil, HumanChair: r.options.HumanChair, Error: r.err, SystemPrompt: r.system}
+	if r.archive != nil {
+		snapshot.Announcement, snapshot.Welcome, snapshot.AutoRoundLimit = r.archive.group.Announcement, r.archive.group.Welcome, r.archive.group.AutoRoundLimit
+		snapshot.Blackboard = slices.Clone(r.archive.board.Records)
+		snapshot.Goal = r.archive.board.Goal
+		if r.archive.group.Plan != nil {
+			plan := *r.archive.group.Plan
+			snapshot.Plan = &plan
+		}
+	}
 	if r.active != nil {
 		snapshot.ActiveAgent = r.active.ID
 		snapshot.ActiveTask = r.chain.task
@@ -631,6 +766,16 @@ func (r *Room) dispatch() {
 	if r.closed() || c == nil || c.inflight {
 		return
 	}
+	if work := c.discussion; work != nil && work.playbook != nil && work.playbook.Mode == PlaybookParallel {
+		r.dispatchParallelLocked(c, work)
+		return
+	}
+	if c.discussion != nil && c.discussion.playbook == nil && c.discussion.stage == Direct && c.rounds >= c.roundLimit {
+		r.err = ErrRoundLimit.Error()
+		r.stopLocked()
+		r.notifyLocked()
+		return
+	}
 	if c.discussion == nil && c.hop >= min(MaxHops, r.options.MaxHops) {
 		r.stopLocked()
 		r.notifyLocked()
@@ -639,9 +784,15 @@ func (r *Room) dispatch() {
 	var member Member
 	var ok bool
 	var stage string
+	seat := 1
 	if c.discussion != nil {
 		member, ok = exactMember(r.members, c.discussion.next)
 		stage = c.discussion.dispatchStage(r.members)
+		if c.discussion.playbook != nil {
+			stage = Work
+			step := c.discussion.playbook.Steps[c.discussion.step]
+			seat = c.discussion.seatForStep(c.discussion.round, step.RoleID, step.PlanStep)
+		}
 	} else if c.target != "" {
 		member, ok = directMember(r.members, c.target)
 	} else {
@@ -651,7 +802,7 @@ func (r *Room) dispatch() {
 		if stage == Coordinate || stage == Conclusion {
 			r.err = ErrModeratorUnavailable.Error()
 		} else if c.target != "" || hasLeadingMention(c.text) || c.discussion != nil {
-			r.err = ErrUnknownAgent.Error()
+			r.err = unavailableStepError(c.discussion)
 		} else if c.lastMember == "" {
 			r.err = ErrNoMembers.Error()
 		}
@@ -665,14 +816,68 @@ func (r *Room) dispatch() {
 	var messages []Message
 	call := c.ctx
 	if work := c.discussion; work != nil {
-		current := Message{ID: work.turnID, Role: "user", Text: work.goal}
 		var notes, priorTurns int
-		messages, notes, priorTurns = r.priorContextLocked(work.turnID, current)
-		if stage == Coordinate {
-			work.roster = r.members
+		task := &Task{TurnID: work.turnID, Assignment: work.assignment, Stage: stage, Status: Running}
+		if work.playbook != nil {
+			step := work.playbook.Steps[work.step]
+			if !work.seatAllowed(step.RoleID, seat) {
+				r.err = fmt.Sprintf("role %s cannot fill another seat", step.RoleID)
+				r.stopLocked()
+				r.notifyLocked()
+				return
+			}
+			if work.playbook.Mode == PlaybookDebate {
+				if work.turns == nil {
+					work.turns = map[string]int{}
+				}
+				if work.turns[step.RoleID] >= MaxDebateRounds {
+					r.err = fmt.Sprintf("debate viewpoint %s reached its round limit", step.RoleID)
+					r.stopLocked()
+					r.notifyLocked()
+					return
+				}
+				work.turns[step.RoleID]++
+			}
+			work.board = boardExcerptForStep(r, work, step)
+			brief, err := work.playbookBrief(step, previousFinding(work.notes))
+			if err != nil {
+				r.err = err.Error()
+				r.stopLocked()
+				r.notifyLocked()
+				return
+			}
+			version := step.Version
+			if version == 0 {
+				if role, ok := resolvePlaybookRole(step); ok {
+					version = role.Version
+				}
+			}
+			task.Assignment = work.assignment
+			task.Playbook, task.PlaybookPhase, task.RoleID, task.RoleVersion = work.playbook.Mode, work.stage, roleIDForMember(member), version
+			task.BindingID = bindingIDForMember(member)
+			task.StanceStrength = step.StanceStrength
+			task.PlanStep = step.PlanStep
+			task.Round, task.Seat = work.round, seat
+			task.Instance = step.Instance
+			task.Assignment = playbookAssignment(step)
+			task.Input = brief
+			task.Injection = &Injection{Goal: work.goal, Phase: step.Phase, Assignment: task.Assignment,
+				Inputs: boundedText(brief, 12<<10), Blackboard: boundedText(work.board, 8<<10),
+				OutputFormat: step.OutputFormat, OutputSchema: boundedText(step.OutputSchema, 8<<10),
+				Announcement: boundedText(work.announcement, 4<<10)}
+			messages = []Message{{Role: "user", Text: brief}}
+			task.MemoryNotes, task.MemoryTurns = 0, 0
+		} else {
+			var memory []Message
+			memory, notes, priorTurns = r.memoryContextLocked(work.turnID)
+			messages = append(memory, Message{Role: "user", Text: work.goal})
+			if stage == Coordinate {
+				work.roster = r.members
+			}
+			task.MemoryNotes, task.MemoryTurns = notes, priorTurns
+			task.Round = work.round
 		}
-		c.task = Message{ID: rand.Text(), Time: r.orderedTime(time.Now()), Role: "task", AgentID: member.ID, Name: member.Name, Hop: c.hop,
-			Task: &Task{TurnID: work.turnID, Assignment: work.assignment, Stage: stage, Status: Running, MemoryNotes: notes, MemoryTurns: priorTurns}}
+		c.task = Message{ID: rand.Text(), Time: r.orderedTime(time.Now()), Role: "task", AgentID: member.ID, Name: member.Name, Hop: c.hop, Task: task}
 		if r.archive != nil {
 			if err := r.archive.append(c.task); err != nil {
 				c.task = Message{}
@@ -683,7 +888,9 @@ func (r *Room) dispatch() {
 			}
 		}
 		call = context.WithValue(call, taskContextKey{}, taskReporter{r, c.task.ID})
-		messages = append([]Message{{Role: "system", Text: work.brief(stage, r.members)}}, messages...)
+		if work.playbook == nil {
+			messages = append([]Message{{Role: "system", Text: work.brief(stage, r.members)}}, messages...)
+		}
 	} else {
 		messages = r.contextLocked()
 	}
@@ -699,6 +906,345 @@ func (r *Room) dispatch() {
 	}()
 }
 
+// unavailableStepError names the role and its closed tags when a planned
+// seat cannot run. It never substitutes another role: the meeting stops so
+// the missing capability is visible.
+func unavailableStepError(work *discussion) string {
+	if work == nil || work.playbook == nil || work.step >= len(work.playbook.Steps) {
+		return ErrUnknownAgent.Error()
+	}
+	return unavailableStepMessage(work.playbook.Steps[work.step])
+}
+
+func unavailableStepMessage(step PlaybookStep) string {
+	tags := []string{"phase=" + step.Phase}
+	if role, ok := resolvePlaybookRole(step); ok {
+		for _, capability := range role.Capabilities {
+			tags = append(tags, "cap="+capability)
+		}
+	}
+	return fmt.Sprintf("%s: role %s (%s) is not available", ErrUnknownAgent, step.RoleID, strings.Join(tags, ", "))
+}
+
+// dispatchParallelLocked sends every step in the next read-only batch at once.
+// The room still accepts each reply on its own goroutine, but the batch only
+// advances after all replies arrive so plan results stay deterministic.
+func (r *Room) dispatchParallelLocked(c *chain, work *discussion) {
+	if work.step >= len(work.playbook.Steps) {
+		work.stage = Conclusion
+		r.stopLocked()
+		r.notifyLocked()
+		return
+	}
+	batch := work.playbook.Steps[work.step].Batch
+	end := work.step
+	for end < len(work.playbook.Steps) && work.playbook.Steps[end].Batch == batch {
+		end++
+	}
+	if end-work.step > MaxParallelSteps {
+		r.err = fmt.Sprintf("parallel batch has more than %d steps", MaxParallelSteps)
+		r.stopLocked()
+		r.notifyLocked()
+		return
+	}
+	calls := make([]*parallelCall, 0, end-work.step)
+	for index := work.step; index < end; index++ {
+		step := work.playbook.Steps[index]
+		seat := work.seatForStep(work.round, step.RoleID, step.PlanStep)
+		if !work.seatAllowed(step.RoleID, seat) {
+			r.err = fmt.Sprintf("role %s cannot fill another seat", step.RoleID)
+			r.stopLocked()
+			r.notifyLocked()
+			return
+		}
+		if work.playbook.Mode == PlaybookDebate {
+			if work.turns == nil {
+				work.turns = map[string]int{}
+			}
+			if work.turns[step.RoleID] >= MaxDebateRounds {
+				r.err = fmt.Sprintf("debate viewpoint %s reached its round limit", step.RoleID)
+				r.stopLocked()
+				r.notifyLocked()
+				return
+			}
+			work.turns[step.RoleID]++
+		}
+		member, ok := exactMember(r.members, step.RoleID)
+		if !ok {
+			r.err = unavailableStepMessage(step)
+			r.stopLocked()
+			r.notifyLocked()
+			return
+		}
+		c.hop++
+		version := step.Version
+		if version == 0 {
+			if role, ok := resolvePlaybookRole(step); ok {
+				version = role.Version
+			}
+		}
+		work.board = boardExcerptForStep(r, work, step)
+		prompt, err := playbookBriefFor(work, step, previousFinding(work.notes))
+		if err != nil {
+			r.err = err.Error()
+			r.stopLocked()
+			r.notifyLocked()
+			return
+		}
+		task := &Task{
+			TurnID: work.turnID, Assignment: playbookAssignment(step), Stage: Work,
+			Playbook: work.playbook.Mode, PlaybookPhase: step.Phase, RoleID: roleIDForMember(member), RoleVersion: version,
+			BindingID: bindingIDForMember(member),
+			PlanStep:  step.PlanStep, Round: work.round, Seat: seat, Input: prompt, Status: Running,
+			Instance: step.Instance,
+			Injection: &Injection{Goal: work.goal, Phase: step.Phase, Assignment: playbookAssignment(step),
+				Inputs: boundedText(prompt, 12<<10), Blackboard: boundedText(work.board, 8<<10),
+				OutputFormat: step.OutputFormat, OutputSchema: boundedText(step.OutputSchema, 8<<10),
+				Announcement: boundedText(work.announcement, 4<<10)},
+		}
+		message := Message{ID: rand.Text(), Time: r.orderedTime(time.Now()), Role: "task", AgentID: member.ID, Name: member.Name, Hop: c.hop, Task: task}
+		if r.archive != nil {
+			if err := r.archive.append(message); err != nil {
+				r.err = err.Error()
+				r.stopLocked()
+				r.notifyLocked()
+				return
+			}
+		}
+		calls = append(calls, &parallelCall{step: index, member: member, hop: c.hop, task: message, pending: true})
+		go func(call *parallelCall) {
+			ctx := context.WithValue(c.ctx, taskContextKey{}, taskReporter{r, call.task.ID})
+			text, err := callAdapter(ctx, call.member.Adapter, []Message{{Role: "user", Text: prompt}})
+			select {
+			case r.results <- reply{generation: c.generation, member: call.member, hop: call.hop, message: text, err: err}:
+			case <-c.ctx.Done():
+			case <-r.done:
+			}
+		}(calls[len(calls)-1])
+	}
+	c.parallel = calls
+	c.inflight = true
+	r.active = &calls[0].member
+	r.notifyLocked()
+}
+
+func playbookBriefFor(work *discussion, step PlaybookStep, previous string) (string, error) {
+	copy := *work
+	return copy.playbookBrief(step, previous)
+}
+
+// boardExcerptForStep adds the in-memory findings of the current turn to the
+// persisted blackboard. A task message only receives its final text after the
+// step completes, so rebuilding from messages alone would hide the upstream
+// finding from the next step.
+func boardExcerptForStep(room *Room, work *discussion, step PlaybookStep) string {
+	board := BuildBlackboard(Snapshot{Messages: slices.Clone(room.messages)})
+	for _, note := range work.notes {
+		board.Rows = append(board.Rows, BlackboardRow{Phase: step.Phase, RoleID: step.RoleID, Text: note})
+	}
+	return BoardExcerptForInstance(board, step.Phase, step.RoleID, step.Instance, 3)
+}
+
+func (r *Room) acceptParallelLocked(c *chain, result reply) {
+	work := c.discussion
+	index := -1
+	for i, call := range c.parallel {
+		if call.pending && call.hop == result.hop && call.member.ID == result.member.ID {
+			index = i
+			break
+		}
+	}
+	if index < 0 {
+		return
+	}
+	call := c.parallel[index]
+	call.pending = false
+	call.reply = result
+	if err := result.err; err != nil {
+		r.err = result.member.Name + ": " + boundedText(err.Error(), MaxStderrBytes)
+		r.finishParallelTasksLocked(c, Failed)
+		r.stopLocked()
+		r.notifyLocked()
+		return
+	}
+	if len(result.message.Text) > MaxMessageBytes {
+		r.err = ErrTooLarge.Error()
+		r.finishParallelTasksLocked(c, Failed)
+		r.stopLocked()
+		r.notifyLocked()
+		return
+	}
+	if strings.TrimSpace(result.message.Text) == "" && !result.message.ToolOnly {
+		r.err = ErrNoAnswer.Error()
+		r.finishParallelTasksLocked(c, Failed)
+		r.stopLocked()
+		r.notifyLocked()
+		return
+	}
+	for _, call := range c.parallel {
+		if call.pending {
+			r.notifyLocked()
+			return
+		}
+	}
+	r.finishParallelBatchLocked(c, work)
+	r.notifyLocked()
+}
+
+func (r *Room) finishParallelTasksLocked(c *chain, status string) {
+	for _, call := range c.parallel {
+		if !call.pending {
+			continue
+		}
+		finished := *call.task.Task
+		finished.Status = status
+		finished.Finished = time.Now()
+		call.task.Task = &finished
+		call.finished = call.task
+		if r.archive != nil {
+			_ = r.archive.append(call.task)
+		}
+		r.appendLocked(call.task)
+	}
+	c.parallel = nil
+}
+
+func (r *Room) finishParallelBatchLocked(c *chain, work *discussion) {
+	passed := true
+	start := work.step
+	retryTarget := ""
+	for _, call := range c.parallel {
+		finished := *call.task.Task
+		finished.Status = Completed
+		finished.Finished = time.Now()
+		call.task.Task = &finished
+		call.finished = call.task
+		if r.archive != nil {
+			_ = r.archive.append(call.task)
+		}
+		r.appendLocked(call.task)
+	}
+	for _, call := range c.parallel {
+		text := call.reply.message.Text
+		step := work.playbook.Steps[call.step]
+		if call.finished.Task != nil {
+			r.storeBlackboardLocked(*call.finished.Task, call.finished, text)
+		}
+		work.notes = append(work.notes, fmt.Sprintf("%s (%s): %s", call.member.Name, step.Phase, boundedText(text, 3<<10)))
+		if r.archive != nil && r.archive.group.Plan != nil && r.archive.group.Plan.Status == PlanRunning {
+			plan := *r.archive.group.Plan
+			if index := slices.IndexFunc(plan.Steps, func(saved PlanStep) bool { return saved.ID == step.PlanStep }); index >= 0 {
+				noNewEvidence := false
+				for _, saved := range plan.Results {
+					if saved.StepID == step.PlanStep && repeatedEvidence(saved.Text, text) {
+						noNewEvidence = true
+					}
+				}
+				ok, evidence := PlanVerdict(text)
+				if _, err := StructuredOutput(plan.Steps[index], text); err != nil {
+					ok, evidence = false, err.Error()
+				}
+				checks := RunAcceptance(context.Background(), r.projectRootLocked(), plan.Steps[index].Acceptance, plan.Steps[index].Deliverables)
+				for _, check := range checks {
+					if !check.Passed {
+						ok = false
+						evidence = strings.TrimSpace(evidence + "\n" + check.Detail)
+					}
+				}
+				status := StepPassed
+				if !ok {
+					status = StepFailed
+					passed = false
+				}
+				result := PlanResult{StepID: step.PlanStep, Status: status, Text: boundedText(text, 3<<10), Checks: checks}
+				var attempt PlanAttempt
+				if call.finished.Task != nil {
+					attempt = NewPlanAttempt(*call.finished.Task, call.finished, result, "")
+				}
+				result.NoNewEvidence = !ok && noNewEvidence
+				if !ok {
+					if target, found := RetryTarget(plan, step.PlanStep); found {
+						result.RetryStep = target.ID
+						retryTarget = target.ID
+					}
+				}
+				attempt.NoNewEvidence = result.NoNewEvidence
+				attempt.RetryStep = result.RetryStep
+				results := slices.Clone(plan.Results)
+				if existing := slices.IndexFunc(results, func(saved PlanResult) bool { return saved.StepID == step.PlanStep }); existing >= 0 {
+					if attempt.StepID != "" {
+						result = AddPlanAttempt(result, attempt)
+						result.Attempts = append(slices.Clone(results[existing].Attempts), result.Attempts...)
+					}
+					results[existing] = result
+				} else {
+					if attempt.StepID != "" {
+						result = AddPlanAttempt(result, attempt)
+					}
+					results = append(results, result)
+				}
+				plan.Results = results
+				if !ok && noNewEvidence {
+					plan.Status = PlanPaused
+					plan.Reflection = "A step repeated the same evidence twice; the meeting stopped instead of rerunning it."
+				} else if !ok && plan.Steps[index].Fixes >= plan.Steps[index].MaxFixRounds {
+					plan.Status = PlanPaused
+				}
+				if !ok && !noNewEvidence && plan.Steps[index].Fixes < plan.Steps[index].MaxFixRounds {
+					plan.Steps[index].Fixes++
+					work.notes = append(work.notes, "Previous attempt failed acceptance: "+boundedText(evidence, 3<<10))
+				}
+				if plan.Status == PlanRunning && allStepsPassed(plan) {
+					board := BuildBlackboard(Snapshot{Messages: slices.Clone(r.messages), Blackboard: slices.Clone(r.archive.board.Records), Goal: r.archive.board.Goal})
+					plan.Board = &board
+					gate := RunQualityGate(plan)
+					plan.Quality = &gate
+					if gate.Passed {
+						plan.Status = PlanDone
+					} else {
+						plan.Status = PlanFailed
+					}
+				}
+				if plan.Status == PlanDone || plan.Status == PlanFailed || plan.Status == PlanPaused {
+					if plan.Reflection == "" {
+						plan.Reflection = planReflection(plan)
+					}
+				}
+				r.archive.group.Plan = &plan
+				_ = writeRecord(filepath.Join(r.archive.dir, "group.json"), r.archive.group)
+			}
+		}
+	}
+	if r.archive != nil && r.archive.group.Plan != nil && (r.archive.group.Plan.Status == PlanFailed || r.archive.group.Plan.Status == PlanPaused) {
+		r.finishTaskLocked(Failed, "")
+		r.stopLocked()
+		return
+	}
+	count := len(c.parallel)
+	c.parallel = nil
+	c.inflight = false
+	r.active = nil
+	if passed {
+		work.step = start + count
+	} else if retryTarget != "" {
+		if index := slices.IndexFunc(work.playbook.Steps, func(step PlaybookStep) bool { return step.PlanStep == retryTarget }); index >= 0 {
+			work.step = index
+		} else {
+			work.step = start
+		}
+	} else {
+		work.step = start
+	}
+	if work.step >= len(work.playbook.Steps) {
+		work.stage = Conclusion
+		r.finishTaskLocked(Completed, work.notes[len(work.notes)-1])
+		r.stopLocked()
+		return
+	}
+	work.next = work.playbook.Steps[work.step].RoleID
+	r.scheduleLocked()
+}
+
 func callAdapter(ctx context.Context, adapter Adapter, messages []Message) (message Message, err error) {
 	defer func() {
 		if value := recover(); value != nil {
@@ -712,7 +1258,14 @@ func (r *Room) accept(result reply) {
 	r.mu.Lock()
 	defer r.unlockMemoryDayChanges()
 	c := r.chain
-	if r.closed() || c == nil || result.generation != c.generation || result.hop != c.hop || !c.inflight {
+	if r.closed() || c == nil || result.generation != c.generation || !c.inflight {
+		return
+	}
+	if len(c.parallel) != 0 {
+		r.acceptParallelLocked(c, result)
+		return
+	}
+	if result.hop != c.hop {
 		return
 	}
 	err := result.err
@@ -722,7 +1275,7 @@ func (r *Room) accept(result reply) {
 			err = ErrTooLarge
 		case !utf8.ValidString(result.message.Text):
 			err = errors.New("agent returned invalid UTF-8")
-		case strings.TrimSpace(result.message.Text) == "" && !(c.discussion != nil && result.message.ToolOnly):
+		case strings.TrimSpace(visibleAnswer(result.message.Text)) == "" && !(c.discussion != nil && result.message.ToolOnly):
 			err = ErrNoAnswer
 		}
 	}
@@ -734,11 +1287,16 @@ func (r *Room) accept(result reply) {
 		return
 	}
 	if c.discussion != nil {
-		if result.message.ToolOnly {
+		if result.message.ToolOnly || strings.TrimSpace(visibleAnswer(result.message.Text)) == "" {
 			result.message.Text = ""
 			task := *c.task.Task
 			task.NoAnswer = true
 			c.task.Task = &task
+		}
+		if c.discussion.playbook != nil {
+			r.acceptPlaybookLocked(c, c.discussion, *c.task.Task, result.message.Text)
+			r.notifyLocked()
+			return
 		}
 		r.acceptTaskLocked(result.message.Text)
 		r.notifyLocked()

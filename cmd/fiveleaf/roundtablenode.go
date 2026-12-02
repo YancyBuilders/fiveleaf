@@ -15,6 +15,10 @@ func meetingNodeType(graph roundtable.Graph, node roundtable.GraphNode) string {
 	switch {
 	case node.ID != "" && len(graph.Order) > 0 && node.ID == graph.Order[0]:
 		return locales.RoundtableNodeEntry()
+	case node.Kind == roundtable.GraphGate:
+		return locales.RoundtableNodeGate()
+	case node.Kind == roundtable.GraphMatch:
+		return locales.RoundtableNodeMatch()
 	case len(node.Tools) > 0:
 		return locales.RoundtableNodeTool()
 	case slices.ContainsFunc(graph.Edges, func(edge roundtable.GraphEdge) bool {
@@ -154,6 +158,9 @@ func (w *roundtableWindow) nodeDrawerInfo(c *ui.Context, graph roundtable.Graph,
 			ui.Text(c, cmp.Or(speaker.Name, node.Name, node.AgentID, "—")).Grow(1).MinWidth(0).FontSize(11.5).TextColor(p.text)
 		})
 	})
+	if node.Instance != "" {
+		field(locales.RoundtableInstance(), node.Instance, mono)
+	}
 	field(locales.RoundtableType(), meetingNodeType(graph, node), "")
 	w.nodeDrawerRow(c, locales.RoundtableStatus(), func() {
 		label := cmp.Or(node.Status, "—")
@@ -274,11 +281,45 @@ func (w *roundtableWindow) nodeDrawerBody(c *ui.Context, graph roundtable.Graph,
 		w.nodeDrawerNeighbors(c, locales.RoundtableDownstream(), locales.RoundtableEndNode(), links.downstream)
 
 		heading(locales.RoundtableInput())
-		input := node.Title
+		if node.Injection != nil {
+			if node.Injection.Goal != "" {
+				w.nodeDrawerRow(c, locales.RoundtableTopic(), func() {
+					ui.Text(c, node.Injection.Goal).FillWidth().MinWidth(0).FontSize(10.5).TextColor(p.muted).Selectable()
+				})
+			}
+			if node.Injection.Phase != "" {
+				w.nodeDrawerRow(c, locales.PrefsRoundtableTemplatePhase(), func() {
+					ui.Text(c, node.Injection.Phase).FontSize(10.5).TextColor(p.muted)
+				})
+			}
+			if node.Injection.Assignment != "" {
+				w.nodeDrawerRow(c, locales.RoundtablePlanStepTask(), func() {
+					ui.Text(c, node.Injection.Assignment).FillWidth().MinWidth(0).FontSize(10.5).TextColor(p.muted).Selectable()
+				})
+			}
+			if node.Injection.Announcement != "" {
+				w.nodeDrawerRow(c, locales.RoundtableAnnouncement(), func() {
+					ui.Text(c, node.Injection.Announcement).FillWidth().MinWidth(0).FontSize(10.5).TextColor(p.muted).MaxLines(3)
+				})
+			}
+			if node.Injection.Blackboard != "" {
+				w.nodeDrawerRow(c, locales.RoundtableBlackboard(), func() {
+					ui.Text(c, node.Injection.Blackboard).FillWidth().MinWidth(0).FontSize(10.5).TextColor(p.muted).MaxLines(4)
+				})
+			}
+		}
+		input := node.Input
+		if strings.TrimSpace(input) == "" {
+			input = node.Title
+		}
 		if strings.TrimSpace(input) == "" {
 			input = locales.RoundtableInheritedContext()
 		}
-		quote(input, p.changed)
+		if node.Input != "" {
+			quote(node.Input, p.changed)
+		} else {
+			quote(input, p.changed)
+		}
 		if len(node.Tools) > 0 {
 			tool := node.Tools[0]
 			signature := cmp.Or(strings.TrimSpace(tool.Title), tool.ID, strings.TrimSpace(tool.Kind), "—")

@@ -29,6 +29,15 @@ func hasFollowingRole(roles map[string]AgentRole) bool {
 	return false
 }
 
+func hasVersionedPreset(presets map[string]AgentRoleOverride) bool {
+	for _, override := range presets {
+		if override.Version != 0 {
+			return true
+		}
+	}
+	return false
+}
+
 // ExportAgents includes roles, local registrations and their explicit
 // environment values. Callers should write this file with private permissions.
 func (p Prefs) ExportAgents() ([]byte, error) {
@@ -54,6 +63,9 @@ func (p Prefs) ExportAgents() ([]byte, error) {
 	}
 	if hasFollowingRole(p.AgentRoles) {
 		version = 4
+	}
+	if hasVersionedPreset(p.AgentRolePresets) {
+		version = 5
 	}
 	raw, err := json.MarshalIndent(agentConfiguration{version, servers, p.AgentRoles, p.AgentRolePresets}, "", "  ")
 	if err == nil && len(raw)+1 > MaxAgentConfigurationSize {
@@ -85,7 +97,7 @@ func (p *Prefs) ImportAgents(raw []byte) error {
 	if err := d.Decode(new(any)); err != io.EOF {
 		return errors.New("agent configuration must contain one JSON object")
 	}
-	if config.Version < 1 || config.Version > 4 {
+	if config.Version < 1 || config.Version > 5 {
 		return fmt.Errorf("unsupported agent configuration version: %d", config.Version)
 	}
 	if config.AgentServers == nil {
@@ -129,7 +141,17 @@ func (p *Prefs) ImportAgents(raw []byte) error {
 		return err
 	}
 	var presets map[string]AgentRoleOverride
-	if config.Version == 3 || config.Version == 4 && config.AgentRolePresets != nil {
+	if config.Version == 3 {
+		if config.AgentRolePresets == nil {
+			return errors.New("agent configuration version 3 requires agentRolePresets")
+		}
+	} else if config.Version == 5 && config.AgentRolePresets == nil {
+		return errors.New("agent configuration version 5 requires agentRolePresets")
+	}
+	if config.AgentRolePresets != nil {
+		if config.Version < 3 {
+			return errors.New("agentRolePresets requires agent configuration version 3 or later")
+		}
 		var err error
 		presets, err = decodeRoleMap(config.AgentRolePresets, ValidateAgentRolePresets)
 		if err != nil {
@@ -138,8 +160,6 @@ func (p *Prefs) ImportAgents(raw []byte) error {
 		if presets == nil {
 			return errors.New("agentRolePresets must be an object")
 		}
-	} else if config.AgentRolePresets != nil {
-		return errors.New("agentRolePresets requires agent configuration version 3 or later")
 	}
 	if err := p.mergeRoleDefinitions(roles, presets); err != nil {
 		return err

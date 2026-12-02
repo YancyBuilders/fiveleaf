@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"math"
 	"slices"
 	"strings"
@@ -20,6 +21,9 @@ type roundtableView uint8
 const (
 	roundtableViewChat roundtableView = iota
 	roundtableViewGraph
+	roundtableViewBlackboard
+	roundtableViewPlan
+	roundtableViewEvidence
 )
 
 type roundtableWindow struct {
@@ -52,6 +56,16 @@ type roundtableWindow struct {
 	creating, focusTopic, confirmClear bool
 	createHumanChair                   bool
 	topic, brief, templateBrief        string
+	welcome                            string
+	announcement, templateAnnouncement string
+	autoRoundLimit                     int
+	playbook                           []string
+	planDraft                          *roundtable.Plan
+	planDrafting                       bool
+	planReply                          string
+	templateCanary                     int
+	seatCanary                         int
+	autoRolledBack                     bool
 	selected                           map[string]roundtable.Participant
 	drafts                             map[string]meetingDraft
 	viewGeneration                     uint64
@@ -80,6 +94,9 @@ func newRoundtableWindow(a *app, meeting *agentMeeting) *roundtableWindow {
 }
 
 func (a *app) openRoundtable() {
+	if !agentCapabilityEnabled {
+		return
+	}
 	if a.window.Detached {
 		a.host.inWorkspace((*app).openRoundtable)
 		return
@@ -210,10 +227,9 @@ func (w *roundtableWindow) render(c *ui.Context) {
 		}
 		snapshot := w.meeting.room.Snapshot()
 		graph := roundtable.BuildGraph(snapshot)
-		panelVisible := func() bool { return w.inspector.visible(width > 1040 && w.view == roundtableViewChat) }
-		w.header(c, snapshot, panelVisible(), width)
+		panel := w.inspector.visible(wide && w.view == roundtableViewChat)
+		w.header(c, snapshot, panel, width)
 		w.graphTabs(c, graph)
-		panel := panelVisible()
 		detailGraph := graph
 		if w.view == roundtableViewChat {
 			switch {
@@ -224,10 +240,12 @@ func (w *roundtableWindow) render(c *ui.Context) {
 					context := snapshot
 					context.Messages = slices.Concat(prefix, snapshot.Messages)
 					detailGraph = roundtable.BuildTaskGraph(context)
+					detailGraph = graphWithFullInputs(w.meeting.room, detailGraph, context.Messages)
 				} else if snapshot.ActiveTask.ID != "" || slices.ContainsFunc(snapshot.Messages, func(message roundtable.Message) bool {
 					return message.Task != nil && (message.Role == "task" || message.Task.NoAnswer || message.ToolOnly)
 				}) {
 					detailGraph = roundtable.BuildTaskGraph(snapshot)
+					detailGraph = graphWithFullInputs(w.meeting.room, detailGraph, snapshot.Messages)
 				}
 			}
 		}
@@ -243,6 +261,18 @@ func (w *roundtableWindow) render(c *ui.Context) {
 							graphWidth -= w.inspectorWidth(width)
 						}
 						w.graphView(c, graph, graphWidth)
+						return
+					}
+					if w.view == roundtableViewBlackboard {
+						w.blackboardView(c, snapshot)
+						return
+					}
+					if w.view == roundtableViewPlan {
+						w.planView(c, snapshot)
+						return
+					}
+					if w.view == roundtableViewEvidence {
+						w.evidenceView(c, snapshot)
 						return
 					}
 					w.transcript(c, snapshot, detailGraph)
@@ -261,7 +291,7 @@ func (w *roundtableWindow) render(c *ui.Context) {
 		if w.view == roundtableViewChat && panel && !wide && !w.meeting.readOnly {
 			w.meetingApprovals(c)
 		}
-		w.meetingDrawer(c, snapshot, detailGraph)
+		w.meetingDrawer(c, snapshot, detailGraph, panel)
 	})
 	w.mediaOverlay(c)
 }
@@ -325,7 +355,7 @@ func (w *roundtableWindow) graphTabs(c *ui.Context, graph roundtable.Graph) {
 	p := w.pal
 	bar := ui.Row(c.Key("meeting-views")).FillWidth().MinWidth(0).Height(36).Shrink(0).AlignItems(ui.Stretch).Padding(0, 14).Gap(12).BorderWidth(0, 0, 1, 0).BorderColor(p.border)
 	bar.Children(func() {
-		for index, label := range []string{locales.RoundtableChatView(), locales.RoundtableGraphView()} {
+		for index, label := range []string{locales.RoundtableChatView(), locales.RoundtableGraphView(), locales.RoundtableBlackboard(), locales.RoundtablePlanView(), locales.RoundtableEvidenceView()} {
 			mode := roundtableView(index)
 			selected := w.view == mode
 			button := ui.ButtonBase(c.Key("meeting-view").Key(index)).Label(label).Role(ui.RoleTab).Checked(selected).KeepFocus().AlignItems(ui.Center).Padding(0, 3).Shrink(0).Cursor(ui.CursorPointer)
@@ -345,6 +375,21 @@ func (w *roundtableWindow) graphTabs(c *ui.Context, graph roundtable.Graph) {
 		}
 		ui.Spacer(c).MinWidth(0)
 		ui.Row(c.Key("graph-counts")).MinWidth(0).Gap(5).AlignItems(ui.Center).Children(func() {
+			if w.view == roundtableViewBlackboard {
+				board := roundtable.BuildBlackboard(w.meeting.room.Snapshot())
+				for index, label := range []string{locales.RoundtableGraphCountsNodes(len(board.Rows)), locales.RoundtableBlackboardConflicts(len(board.Conflicts))} {
+					ui.Text(c.Key(index), label).FontSize(10.5).FontFeatures("tnum").TextColor(p.muted).Background(p.muted.Alpha(0.09)).Radius(5).Padding(2, 5).MinWidth(0).SingleLine().Tooltip(label)
+				}
+				return
+			}
+			if w.view == roundtableViewPlan {
+				if plan := w.meeting.room.Snapshot().Plan; plan != nil {
+					for index, label := range []string{locales.RoundtablePlanSteps(len(plan.Steps)), locales.RoundtablePlanReady(len(roundtable.ReadySteps(*plan)))} {
+						ui.Text(c.Key(index), label).FontSize(10.5).FontFeatures("tnum").TextColor(p.muted).Background(p.muted.Alpha(0.09)).Radius(5).Padding(2, 5).MinWidth(0).SingleLine().Tooltip(label)
+					}
+				}
+				return
+			}
 			for index, label := range []string{locales.RoundtableGraphCountsNodes(len(graph.Nodes)), locales.RoundtableGraphCountsHandoffs(graph.Handoffs())} {
 				ui.Text(c.Key(index), label).FontSize(10.5).FontFeatures("tnum").TextColor(p.muted).Background(p.muted.Alpha(0.09)).Radius(5).Padding(2, 5).MinWidth(0).SingleLine().Tooltip(label)
 			}
@@ -376,26 +421,10 @@ func (w *roundtableWindow) header(c *ui.Context, snapshot roundtable.Snapshot, p
 				w.post(w.meeting.room.Stop)
 			}
 		}
-		if roundtableIconButton(c, "export", iconDownload, locales.RoundtableExport(), p).Clicked() {
-			w.post(w.exportMeeting)
-		}
-		if w.headerAction(c, "group-memory", meetingMemoryIcon, locales.RoundtableGroupMemory(), locales.RoundtableOpenMemory(), width).Clicked() {
-			w.openMeetingMemory()
-		}
-		if w.headerAction(c, "collaboration", iconSettings, locales.RoundtableCollaboration(), locales.RoundtableCollaboration(), width).Clicked() {
-			w.openDrawer(meetingDrawerCollaboration)
-		}
-		if roundtableIconButton(c, "member-panel", iconSidebarRight, locales.RoundtableMemberPanel(), p).Expanded(panel).Checked(panel).Clicked() {
-			w.inspector.setVisible(!panel)
+		if roundtableIconButton(c, "meeting-actions", iconMore, locales.RoundtableMeetingActions(), p).Expanded(w.drawer == meetingDrawerActions).Clicked() {
+			w.openDrawer(meetingDrawerActions)
 		}
 	})
-}
-
-func (w *roundtableWindow) headerAction(c *ui.Context, key string, icon *ui.SVG, title, label string, width float32) ui.Element {
-	if width < 640 {
-		return roundtableIconButton(c, key, icon, label, w.pal)
-	}
-	return actionButton(c.Key(key), title, icon).Label(label).Tooltip(label).Shrink(0)
 }
 
 func (w *roundtableWindow) confirmClearMeeting(c *ui.Context) {
@@ -455,6 +484,14 @@ func (w *roundtableWindow) transcript(c *ui.Context, snapshot roundtable.Snapsho
 					w.pinnedMemoryStrip(c, w.meeting.room.Memory().Notes)
 				}
 				if len(snapshot.Messages) == 0 {
+					brief := cmp.Or(snapshot.Welcome, snapshot.Announcement)
+					if brief != "" {
+						ui.Column(c.Key("roundtable-welcome")).FillWidth().MinWidth(0).Gap(4).Padding(10, 12).Radius(8).
+							Background(materialOf(c).insetColor(p.panel)).Border(1, p.border).Children(func() {
+							ui.Text(c, locales.RoundtableWelcome()).FontSize(10.5).FontWeight(600).TextColor(p.muted)
+							ui.Text(c, brief).FillWidth().FontSize(12).TextColor(p.text).MaxLines(6)
+						})
+					}
 					ui.Text(c, locales.RoundtableEmpty()).FontSize(12.5).TextColor(p.muted).LineHeight(1.5)
 				}
 				w.messageFlow(c, snapshot, graph, w.page == nil)
@@ -588,6 +625,24 @@ func (w *roundtableWindow) clearSentDraft() {
 	w.page, w.pageCursors = nil, nil
 	// A manually sent message should be visible even after reading older turns.
 	w.scroll.Y = math.MaxFloat32
+}
+
+// graphWithFullInputs replaces the bounded task input with the archived brief
+// only for nodes the UI is about to show, so large meetings stay cheap to open.
+func graphWithFullInputs(room *roundtable.Room, graph roundtable.Graph, messages []roundtable.Message) roundtable.Graph {
+	if room == nil {
+		return graph
+	}
+	inputs := room.FullInputs(messages)
+	if len(inputs) == 0 {
+		return graph
+	}
+	for index := range graph.Nodes {
+		if full, ok := inputs[graph.Nodes[index].ID]; ok {
+			graph.Nodes[index].Input = full
+		}
+	}
+	return graph
 }
 
 func roundtableIconButton(c *ui.Context, key string, icon *ui.SVG, label string, p *palette) ui.Element {

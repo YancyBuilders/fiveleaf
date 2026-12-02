@@ -44,6 +44,14 @@ var prefsGroups = []prefGroup{
 	{settings.CatPlugins, []string{settings.CatPlugins}},
 }
 
+func availablePrefsGroups() []prefGroup {
+	groups := slices.Clone(prefsGroups)
+	if !agentCapabilityEnabled {
+		groups = slices.DeleteFunc(groups, func(group prefGroup) bool { return !settingsGroupAvailable(group) })
+	}
+	return groups
+}
+
 // prefsAppearanceCards split the Appearance category into the cards of
 // the page, in the order they show: what colors windows, what shapes them,
 // what material they use, and where their parts sit.
@@ -134,11 +142,24 @@ type prefsWindow struct {
 	// notes are the toasts to show next, as a reset's with its Undo.
 	notes []ui.Toast
 	keys  keysPane
+	// roleModels keeps one draft per roundtable role so its model input
+	// survives redraws while the role is edited in place.
+	roleModels map[string]*prefRoleDraft
 	// plugins is what the Plugins page keeps.
 	plugins pluginsPage
 	// agentDraft keeps a custom agent definition until it is saved or cancelled.
-	agentDraft   *prefAgentDraft
-	roleDraft    *prefRoleDraft
+	agentDraft    *prefAgentDraft
+	roleDraft     *prefRoleDraft
+	templateDraft *settings.RoleTemplate
+	// templateSource is the installed template being edited. Saving creates
+	// a new version instead of overwriting that definition.
+	templateSource *settings.RoleTemplate
+	// templatesOpen keeps the role-template details folded by default so the
+	// seats list still fits in a short settings window.
+	templatesOpen bool
+	// seatsOpen shows the Agent seats while the template details are open.
+	// The two lists share one scroll page instead of stacking into a long one.
+	seatsOpen    int
 	agentIOBusy  bool
 	conversation *prefsConversation
 	taskCatalog  *prefsTaskCatalog
@@ -243,6 +264,9 @@ func prefsWindowPosition(parent, workArea mygo.Rectangle, width, height int) (in
 func (w *prefsWindow) navigate(section, key string, from *desktop) {
 	w.conversation = nil
 	w.materialOpen, w.micaAsk = false, false
+	if !agentCapabilityEnabled && (section == settings.CatAgent || key == prefsConversationKey || key == "agentServers" || key == "agentRolePresets" || key == "roleTemplates" || key == "copilot" || key == "copilotInlineSuggestions" || key == "aiSecretFiles" || key == "agentSessionsClaudeDirs" || key == "agentRoles") {
+		section, key = settings.CatGeneral, ""
+	}
 	if key == prefsConversationKey && from != nil {
 		w.conversation = &prefsConversation{project: from.a, chat: from.a.agent}
 		w.section, w.query, w.folder, w.jump = settings.CatAgent, "", "", ""
@@ -259,7 +283,7 @@ func (w *prefsWindow) navigate(section, key string, from *desktop) {
 			w.closeDetail()
 		}
 		w.plugins.filters = pluginFilters{kind: slices.IndexFunc(pluginCategories, func(category pluginCategory) bool {
-			return category.id == "tools"
+			return category.id == "tools" && pluginCategoryAvailable(category)
 		})}
 		w.plugins.listScroll.Y = 0
 		w.jump = ""
@@ -381,7 +405,7 @@ func (w *prefsWindow) shown(folder bool) []settings.Field {
 	words := strings.Fields(strings.ToLower(w.query))
 	var out []settings.Field
 	for _, f := range settings.Schema {
-		if !prefInWindow(f) || folder && !f.Folder {
+		if !prefInWindow(f) || folder && !f.Folder || !settingsFieldAvailable(f) {
 			continue
 		}
 		if len(words) == 0 {
@@ -432,7 +456,7 @@ func (w *prefsWindow) shown(folder bool) []settings.Field {
 	// Schema fields may be interleaved; each search category needs one card.
 	if len(words) > 0 {
 		slices.SortStableFunc(out, func(a, b settings.Field) int {
-			return slices.Index(settings.Categories, a.Category) - slices.Index(settings.Categories, b.Category)
+			return slices.Index(settingsCategories(), a.Category) - slices.Index(settingsCategories(), b.Category)
 		})
 	}
 	return out
@@ -607,7 +631,7 @@ func (w *prefsWindow) sidebar(c *ui.Context) {
 		focused := w.sectionsH.Focused(c)
 		mark := w.sectionMark(c, section, focused)
 		list := ui.Sidebar(c.Key("prefs-sections-list"), &section, func() {
-			for _, group := range prefsGroups {
+			for _, group := range availablePrefsGroups() {
 				item := ui.SidebarItem(c.Key("prefs-section-"+group.id), group.id, prefsIcons[group.id], prefSection(group.id)).
 					Height(m.control + m.pad).Radius(m.radius).Bind(w.sectionHandle(group.id))
 				if group.id == section && mark != nil {
@@ -807,6 +831,15 @@ func (w *prefsWindow) prefsPane(c *ui.Context) {
 				h.show()
 			}
 		})
+	}
+	if w.section == settings.CatAgent && w.query == "" && w.templateDraft != nil {
+		ui.Column(c.Key("prefs-agent-editor")).Grow(1).MinHeight(0).Padding(12, 28, 20, 28).Children(func() {
+			ui.Column(c.Key("prefs-agent-editor-page")).FillWidth().Grow(1).MinHeight(0).MaxWidth(prefsPageWidth).
+				AlignSelf(ui.Center).Children(func() {
+				w.roundtableTemplatesControl(c)
+			})
+		})
+		return
 	}
 	// A page of its own for each section and for the search, so that it
 	// fades in as it shows, and keeps where it was scrolled to.

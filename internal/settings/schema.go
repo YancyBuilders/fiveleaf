@@ -134,6 +134,9 @@ var Schema = []Field{
 	{Key: "agentSessionsClaudeDirs", Category: CatAgent, Kind: KindList},
 	{Key: "agentRolePresets", Category: CatAgent, Kind: KindJSON},
 	{Key: "agentRoles", Category: CatAgent, Kind: KindJSON},
+	{Key: "roleTemplates", Category: CatAgent, Kind: KindJSON},
+	{Key: "roundtableAnnouncement", Category: CatAgent, Kind: KindText},
+	{Key: "roundtableAutoRoundLimit", Category: CatAgent, Kind: KindNumber, Min: 0, Max: 10, Step: 1},
 
 	{Key: "plugins", Category: CatPlugins, Kind: KindJSON},
 	{Key: "formatOnSave", Category: CatPlugins, Kind: KindJSON, Folder: true},
@@ -208,6 +211,12 @@ func (p *Prefs) Set(key string, raw json.RawMessage) error {
 			return err
 		}
 		v.Elem().Set(reflect.ValueOf(presets))
+	} else if key == "roleTemplates" {
+		templates, err := decodeRoleTemplates(raw)
+		if err != nil {
+			return err
+		}
+		v.Elem().Set(reflect.ValueOf(templates))
 	} else if err := json.Unmarshal(raw, v.Interface()); err != nil {
 		return err
 	}

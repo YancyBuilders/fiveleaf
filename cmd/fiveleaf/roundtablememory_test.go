@@ -19,9 +19,8 @@ func TestRoundtableMemoryArchiveOpensProjectMarkdown(t *testing.T) {
 	h.tt.SetSize(600, 720)
 	h.w.inspector.setVisible(true)
 	h.frames()
-	if err := h.tt.Click(locales.RoundtableOpenMemory()); err != nil {
-		t.Fatal(err)
-	}
+	h.w.openMeetingMemory()
+	h.frames()
 	h.until(t, "empty daily notes", func() bool { return h.tt.HasText(locales.RoundtableMemoryArchiveEmpty()) })
 	meeting := h.w.meeting
 	if err := meeting.room.SetHumanChair(true); err != nil {
@@ -150,7 +149,7 @@ func TestRoundtableMemoryPanelPinsAndClearsContext(t *testing.T) {
 	click(locales.AgentSend())
 	h.until(t, "public reply", func() bool { return !room.Busy() && len(room.Snapshot().Messages) == 2 })
 	click(locales.RoundtablePinToMemory())
-	if h.w.drawer != meetingDrawerMemory || h.w.inspector.memory.draft != question || !h.tt.Focused(locales.RoundtableMemoryNote()) {
+	if h.w.drawer != meetingDrawerActions || h.w.inspector.memory.draft != question || !h.tt.Focused(locales.RoundtableMemoryNote()) {
 		t.Fatal("pinning a chat message did not open the memory editor")
 	}
 	click(locales.ButtonSave())
@@ -210,9 +209,8 @@ func TestRoundtableMemoryProvidedCountsAndReadOnly(t *testing.T) {
 	h.w.meeting.readOnly = true
 	h.tt.SetSize(600, 520)
 	h.frames()
-	if err := h.tt.Click(locales.RoundtableOpenMemory()); err != nil {
-		t.Fatal(err)
-	}
+	h.w.openMeetingMemory()
+	h.frames()
 	h.frames()
 	if !h.tt.HasText("Keep estimates fixed.") || !h.tt.HasText(locales.SessionsMeetingReadOnly()) {
 		t.Fatal("read-only memory missing")
@@ -239,9 +237,8 @@ func TestRoundtableMemoryPanelGuardsBusyAndOversizedDraft(t *testing.T) {
 	h.w.draft = "Hold the current turn"
 	h.w.send()
 	h.until(t, "busy", func() bool { return h.w.meeting.room.Busy() })
-	if err := h.tt.Click(locales.RoundtableOpenMemory()); err != nil {
-		t.Fatal(err)
-	}
+	h.w.openMeetingMemory()
+	h.frames()
 	h.frames()
 	if err := h.tt.Click(locales.RoundtableMemoryAdd()); err != nil {
 		t.Fatal(err)

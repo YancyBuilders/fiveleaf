@@ -16,3 +16,22 @@ func TestLegacyPiAnswer(t *testing.T) {
 		}
 	}
 }
+
+func TestVisibleAnswerDropsToolCallDump(t *testing.T) {
+	dump := `<tool_calls:1><tool_call:1>read_paths<arg_key:1>paths</arg_key:1>["docs/a.md"]</tool_call:1></tool_calls:1>`
+	if got := visibleAnswer(dump); got != "" {
+		t.Fatalf("tool dump = %q, want empty", got)
+	}
+	if got := visibleAnswer(`<tool_calls><tool_call>read_paths<arg_key>paths</arg_key>["docs/a.md"]</tool_call></tool_calls>`); got != "" {
+		t.Fatalf("unqualified tool dump = %q, want empty", got)
+	}
+	if got := visibleAnswer("  \n" + dump + "\n"); got != "" {
+		t.Fatalf("padded tool dump = %q, want empty", got)
+	}
+	if got := visibleAnswer("The heading is alpha.\n" + dump); got == "" {
+		t.Fatal("prose before a tool dump was discarded")
+	}
+	if got := visibleAnswer("Plain answer"); got != "Plain answer" {
+		t.Fatalf("plain answer = %q", got)
+	}
+}
