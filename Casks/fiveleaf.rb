@@ -1,9 +1,9 @@
 cask "fiveleaf" do
   arch arm: "arm64", intel: "amd64"
 
-  version "0.1.1"
-  sha256 arm:   "919f1a247c6f2854895567cc785263a65fa4eca39c0789a7350bea0eae576a14",
-         intel: "ad504caf21a7de7cc822d7711381f0e3ceb54fd44cf2b188c50325589b36b85b"
+  version "0.1.2"
+  sha256 arm:   "9e21f92558366be7ba960dd0a383078a8d1810fc7ee43c3c0243afe6e4a5e948",
+         intel: "a7fb441cd36070b239417dc4c3b688c90697d939d5c856818c22cd273693f92e"
 
   url "https://github.com/YancyBuilders/fiveleaf/releases/download/v#{version}/fiveleaf-#{version}-#{arch}.dmg"
   name "FiveLeaf"
