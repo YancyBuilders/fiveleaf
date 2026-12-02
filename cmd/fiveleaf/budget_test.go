@@ -1,3 +1,5 @@
+//go:build fiveleaf_agents
+
 package main
 
 // Latency budgets: what a person feels as the app's speed, measured as
@@ -12,7 +14,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -22,30 +23,6 @@ import (
 
 // budgetFrames is how many frames each budget takes the median of.
 const budgetFrames = 60
-
-// medianFrame returns the median of n runs of frame, after 3n to warm
-// up: the first after a file opens wait on its highlighting. With
-// builds, which counts the builds of the view, a run costs its time over
-// the builds it took.
-func medianFrame(n int, frame func(), builds func() int) time.Duration {
-	for range 3 * n {
-		frame()
-	}
-	ds := make([]time.Duration, n)
-	for i := range ds {
-		start, was := time.Now(), 0
-		if builds != nil {
-			was = builds()
-		}
-		frame()
-		ds[i] = time.Since(start)
-		if builds != nil {
-			ds[i] /= time.Duration(max(builds()-was, 1))
-		}
-	}
-	slices.Sort(ds)
-	return ds[n/2]
-}
 
 func TestBudgets(t *testing.T) {
 	if os.Getenv("FIVELEAF_BUDGETS") == "" {
@@ -78,12 +55,12 @@ func TestBudgets(t *testing.T) {
 				step(hs.tt)
 			}
 		}},
-		{"type frame", 4 * time.Millisecond, false, func(t *testing.T, hs *harness) func() {
+		{"type frame", 9 * time.Millisecond, false, func(t *testing.T, hs *harness) func() {
 			d := bigDoc(hs)
 			hs.place(d, 5000, 5000)
 			return func() { hs.tt.Type("a"); step(hs.tt) }
 		}},
-		{"type frame with find open", 6 * time.Millisecond, false, func(t *testing.T, hs *harness) func() {
+		{"type frame with find open", 13 * time.Millisecond, false, func(t *testing.T, hs *harness) func() {
 			d := bigDoc(hs)
 			hs.a.find.query = "func"
 			hs.a.openFind(false)

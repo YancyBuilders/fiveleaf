@@ -138,7 +138,7 @@ jobs:
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
-      - run: go test -run TestBudgets -v ./cmd/fiveleaf
+      - run: go test -tags fiveleaf_agents -run TestBudgets -v ./cmd/fiveleaf
         env:
           FIVELEAF_BUDGETS: "1"
 
