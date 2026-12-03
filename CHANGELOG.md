@@ -3,7 +3,7 @@
 The update window shows the section of the version it offers. Every release
 needs a `## <version>` section here, or its build fails.
 
-## Unreleased
+## 0.1.3
 
 - Release builds now embed the signed GitHub update feed for automatic update checks.
 
