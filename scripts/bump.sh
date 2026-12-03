@@ -64,7 +64,7 @@ if git rev-parse --verify --quiet "refs/tags/$TAG" >/dev/null || [ -n "$REMOTE_T
     echo "Tag $TAG exists already." >&2
     exit 1
 fi
-if gh release view "$TAG" >/dev/null 2>&1; then
+if gh auth status >/dev/null 2>&1 && gh release view "$TAG" >/dev/null 2>&1; then
     echo "Release $TAG exists already." >&2
     exit 1
 fi
