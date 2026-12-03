@@ -16,6 +16,10 @@
     { "name": "CSV Document", "ext": ["csv"], "mimeType": "text/csv" },
     { "name": "JavaScript Source", "ext": ["js", "mjs", "cjs"], "mimeType": "text/javascript" }
   ],
+  "updates": {
+    "publicKey": "zh1hhVOwnaVz0VVRQx6JYsoSW+/0kUmLNESQl2RwsWo=",
+    "github": "YancyBuilders/fiveleaf"
+  },
   "out": "build",
   "resources": ["LICENSE"],
   "i18n": {

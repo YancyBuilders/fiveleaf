@@ -3,6 +3,10 @@
 The update window shows the section of the version it offers. Every release
 needs a `## <version>` section here, or its build fails.
 
+## Unreleased
+
+- Release builds now embed the signed GitHub update feed for automatic update checks.
+
 ## 0.1.2
 
 - Fix settings groups so disabling Agent capabilities hides only the Agent section.

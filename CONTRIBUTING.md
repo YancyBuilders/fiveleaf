@@ -35,12 +35,13 @@ the release as **Latest**.
 
 ### Enable GitHub updates
 
-Use your public FiveLeaf repository as the publisher. Run `go tool mygo keygen` and keep the generated
-`mygo-update.key` somewhere secure outside the repository. Under the publisher's
-**Settings → Secrets and variables → Actions**, add `MYGO_UPDATER_PUBLIC_KEY` under **Variables** with the contents
-of `mygo-update.pub` and `MYGO_UPDATER_PRIVATE_KEY` under **Secrets** with the contents of `mygo-update.key`.
-Keep the same key pair for future releases so installed copies continue to accept them. Once the latest
-release has an update feed, each new release needs all six platform update manifests before it can become latest.
+Use your public FiveLeaf repository as the publisher. The committed `updates` block in `mygo.json` names its
+public key and GitHub release feed. Keep the matching `mygo-update.key` outside the repository. Under the
+publisher's **Settings → Secrets and variables → Actions**, add `MYGO_UPDATER_PRIVATE_KEY` under **Secrets**
+with the contents of `mygo-update.key`. `MYGO_UPDATER_PUBLIC_KEY` is only a fallback for builds without an
+explicit `updates` block. Keep the same key pair for future releases so installed copies continue to accept
+them. Once the latest release has an update feed, each new release needs all six platform update manifests
+before it can become latest.
 
 The workflow uses its own GitHub repository for the feed. An explicit `updates` block in `mygo.json` takes
 precedence and also requires the matching private key secret. Install the first release built with the feed
