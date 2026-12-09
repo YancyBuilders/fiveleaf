@@ -3,7 +3,7 @@
 The update window shows the section of the version it offers. Every release
 needs a `## <version>` section here, or its build fails.
 
-## Unreleased
+## 0.1.4
 
 - Agent chats, **Settings → Agent** and Agent commands are available in every build.
 - The roundtable meeting view, its saved records and its settings are gone.
