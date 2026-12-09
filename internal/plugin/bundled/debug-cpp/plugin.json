@@ -1,0 +1,23 @@
+{
+  "name": "debug-cpp",
+  "displayName": "C and C++ Debugger",
+  "version": "0.2.0",
+  "category": "debug-adapters",
+  "description": "Build C and C++ targets with XMake and debug them with LLDB.",
+  "enabled": true,
+  "contributes": {
+    "settings": {
+      "xmake": { "type": "string", "default": "xmake", "description": "XMake executable on the workspace machine" },
+      "lldb": { "type": "string", "default": "lldb-dap", "description": "LLDB DAP executable on the workspace machine" },
+      "target": { "type": "string", "description": "XMake binary target. Leave empty to select a default target from the current source file." },
+      "program": { "type": "string", "description": "Path to a prebuilt executable. Leave empty to build with XMake." }
+    },
+    "debugAdapters": [{
+      "id": "debug-cpp.lldb",
+      "name": "XMake (LLDB)",
+      "languages": ["c", "cpp", "c++"],
+      "command": "lldb-dap",
+      "launch": { "request": "launch", "stopOnEntry": false }
+    }]
+  }
+}

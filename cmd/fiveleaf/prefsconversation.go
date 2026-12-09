@@ -35,37 +35,7 @@ func (w *prefsWindow) conversationPane(c *ui.Context, target *prefsConversation)
 		ui.Column(c).WidthPercent(100).MaxWidth(prefsPageWidth).AlignSelf(ui.Center).Padding(20, 28).Gap(10).Children(func() {
 			ui.Text(c, agentConversationTitle(chat)).FontSize(14).FontWeight(600).TextColor(p.text).SingleLine()
 			ui.Text(c, locales.AgentSystemPrompt()).FontSize(12).TextColor(p.muted)
-			if !chat.hasRole() {
-				ui.TextArea(c.Key("system"), &chat.systemPrompt).Label(locales.AgentSystemPrompt()).Bind(&w.firstH).FillWidth().Height(80)
-			} else {
-				role, ok := target.project.chatRoleDefinition(chat)
-				if ok {
-					ui.Text(c, chat.roleLabel()+" · "+target.project.agentRoleDetail(role)).FontSize(12).TextColor(p.text)
-					if role.Prompt != "" {
-						text, clipped := agentVisibleText(role.Prompt, 32*1024)
-						ui.Scroll(c.Key("prompt-preview")).MaxHeight(160).Children(func() {
-							ui.Text(c, text).FontSize(12).TextColor(p.text).Selectable()
-						})
-						if clipped {
-							ui.Text(c, locales.AgentMoreOutput()).FontSize(12).TextColor(p.muted)
-						}
-					}
-				}
-				if ok {
-					if actionButton(c, locales.PrefsRoleEdit(), iconPencil).Bind(&w.firstH).AlignSelf(ui.Start).Disabled(w.agentConfigurationEditing() || w.agentIOBusy).Clicked() {
-						if chat.preset != nil {
-							w.editPresetRole(chat.preset)
-						} else {
-							w.openNamedRole(chat.role, role, true)
-						}
-						w.navigate(settings.CatAgent, "agentRolePresets", nil)
-					}
-				} else {
-					if actionButton(c, locales.AgentRolesConfigure(), iconSettings).Bind(&w.firstH).AlignSelf(ui.Start).Clicked() {
-						w.navigate(settings.CatAgent, "agentRolePresets", nil)
-					}
-				}
-			}
+			ui.TextArea(c.Key("system"), &chat.systemPrompt).Label(locales.AgentSystemPrompt()).Bind(&w.firstH).FillWidth().Height(80)
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, locales.AgentContextMessages()).FontSize(12).TextColor(p.text).Grow(1)
 				ui.Text(c, strconv.Itoa(chat.contextMessages)).FontSize(12).FontFeatures("tnum").TextColor(p.text)

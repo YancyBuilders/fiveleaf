@@ -68,6 +68,7 @@ type viewer struct {
 	// panY move its middle from the pane's.
 	zoom       float32
 	panX, panY float32
+	fitEnlarge bool
 	// pane is the box it shows in, and paneW and paneH its size as the
 	// last frame laid it out.
 	pane         ui.Handle
@@ -316,14 +317,16 @@ func (v *viewer) stop() {
 // that has room for it.
 const fitMargin = 24
 
-// fitScale is the scale that fits the picture in a pane w×h, never above
-// its own size, with fitMargin around it.
+// fitScale fits the picture in a pane w×h with fitMargin around it.
 func (v *viewer) fitScale(w, h float32) float32 {
 	if v.w <= 0 || v.h <= 0 || w <= 0 || h <= 0 {
 		return 1
 	}
 	if w > 8*fitMargin && h > 8*fitMargin {
 		w, h = w-2*fitMargin, h-2*fitMargin
+	}
+	if v.fitEnlarge {
+		return min(v.maxScale(), w/v.w, h/v.h)
 	}
 	return min(1, w/v.w, h/v.h)
 }
@@ -433,7 +436,7 @@ func (a *app) viewerInput(v *viewer, ev ui.InputEvent) bool {
 			return false
 		}
 		if ev.Clicks == 2 {
-			if v.zoom == 0 && v.fitScale(w, h) < 1 {
+			if v.zoom == 0 && v.fitScale(w, h) != 1 {
 				v.zoomAt(1, ev.X, ev.Y, w, h)
 			} else {
 				v.zoom, v.panX, v.panY = 0, 0, 0

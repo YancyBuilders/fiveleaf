@@ -317,9 +317,6 @@ func (a *app) agentTargetPicker(c *ui.Context, r *agentChat, showName bool) {
 	if name == "" {
 		name = locales.AgentChoose()
 	}
-	if r.hasRole() {
-		name = r.roleLabel()
-	}
 	pick := ui.ButtonBase(c.Key("agent-provider")).Label(locales.AgentChoose()).Tooltip(name).
 		Height(28).Gap(m.gap).Radius(m.radius).AlignItems(ui.Center).Justify(ui.Center).Shrink(0).
 		Disabled(len(providers) == 0)

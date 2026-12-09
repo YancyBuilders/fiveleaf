@@ -1,8 +1,8 @@
-# Agent chat, roundtables and code review
+# Agent chat and code review
 
 FiveLeaf hosts external Agent Client Protocol (ACP) adapters and command-line
 agents in its native MyGo interface. Each agent manages its model, account and
-tools. FiveLeaf provides independent chats, project roundtables, editor context,
+tools. FiveLeaf provides independent chats, editor context,
 ACP permission choices and change review.
 
 ## Start a chat
@@ -24,7 +24,7 @@ overrode and lets you enable or disable them. A badge on **Sessions** signals a 
 permission. Right-click **Sessions** and select the chat marked **Permission required**.
 
 **Sessions** is a separate sidebar activity for local history from Claude Code,
-Codex, Pi, Qoder, Grok, plugins and roundtables. Open it with `view.sessions` without replacing
+Codex, Pi, Qoder, Grok and plugins. Open it with `view.sessions` without replacing
 the chat in your workspace. Right-click **Sessions** in the sidebar to switch between open chat tabs.
 Double-click an agent chat or choose **Resume** to continue in an editor chat in its original project.
 Resuming a Codex conversation reopens its existing chat when the project and agent configuration match, including drafts and queued input.
@@ -62,7 +62,7 @@ the input is clear to bring back the text and attachments, or remove it from the
 Replies render Markdown lists, tables, quotes and fenced code with syntax colors
 from the current theme. Code blocks show their language, scroll long lines within
 the block and offer **Copy code**. **Copy Message** preserves the original Markdown,
-including text beyond the displayed limit. Roundtable replies use the same renderer.
+including text beyond the displayed limit.
 
 Tool calls appear where they occur in the conversation. Consecutive calls share a disclosure so you can scan a
 completed group or open each result. Each row names its command or file, shows elapsed time and keeps its last
@@ -92,7 +92,7 @@ Codex and natively resumed chats send follow-ups to the existing session, whose 
 For a regular Codex chat, the replay limit applies when connecting again or starting a thread with a changed system prompt.
 Other new ACP chats replay recent messages in a fresh session on each turn. FiveLeaf applies the selected mode and model before sending.
 An unavailable selection produces an error. **Clear Chat** clears
-the selected transcript while retaining its draft, role and context settings.
+the selected transcript while retaining its draft and context settings.
 
 Type `@` in the draft to search project files by name or path. Choosing a file inserts its name and attaches it to the message.
 Start a draft with `/` to browse the current agent’s commands. Session commands appear before Pi’s `skill:` entries and Codex’s `$` skills. Search the whole list by name or description. Use the arrow keys and `Enter` or `Tab` to choose, or `Esc` to dismiss. Add any arguments, then send the command to the current session.
@@ -135,10 +135,8 @@ The left rail filters by the adapter's groups, falling back to the provider pref
 in model IDs. **Recent** shows up to eight models selected in this chat, kept in
 memory across **New Chat** and reconnects. Use the up/down keys to move through
 results, `Enter` to choose and `Esc` to close; a check marks the current model.
-The selection applies to that conversation and takes
-precedence over its role's saved model. It stays selected across later turns,
-**New Chat** and reconnects, without
-changing the role or the agent's own defaults. A failed switch keeps the previous
+The selection applies to that conversation. It stays selected across later turns,
+**New Chat** and reconnects, without changing the agent's own defaults. A failed switch keeps the previous
 selection and draft. Model changes are available when the conversation is idle.
 
 The compact model button shows the model name; its tooltip retains the full ID.
@@ -216,110 +214,11 @@ to check an empty provider-default thinking value across two replies. Use isolat
 agent state in each server's environment. This check makes real model requests in
 an empty temporary workspace and fails if an agent requests tools or permission.
 
-## Configure and use roles
-
-In **Roundtable → Invite members**, choose a built-in or saved role. An unassigned built-in
-uses an available Agent. Assign an Agent in settings to use a specific one.
-If a CLI's arguments contain `{model}`, assign that CLI and a model ID to the role.
-
-| Built-in role | What to ask for |
-| --- | --- |
-| Code Explorer | Trace an entry point to the relevant files and symbols without editing. |
-| Planner | Break a change into ordered steps with an acceptance check for each, without editing. |
-| Implementer | Make a scoped change and report which checks passed. |
-| Test Engineer | Cover normal and failing cases without changing production code. |
-| Code Reviewer | Identify regressions with file locations and triggering conditions, without editing. |
-| Diagnostician | Separate evidence from hypotheses and suggest the next check, without editing. |
-| Documentation Writer | Update documentation and check its examples against the implementation. |
-| Requirements Analyst | Turn a request into observable acceptance criteria for a typical case and an edge case. |
-| Interaction Designer | Walk through a task with the keyboard and in a narrow window. Identify where users get stuck. |
-| Compatibility Maintainer | Check an upgrade and recovery on a copy of older settings and plugins. |
-| Roundtable Moderator | Summarize agreements and disputes, then hand off a question or propose the next check. |
-
-Each member receives its role prompt with the roundtable conversation.
-
-Open **Settings → Agent → Role List**, or choose **Configure Roles…** beside **Invite members**. Use the pencil
-beside a role to edit its Agent, model or prompt, then choose **Save**. The Agent choices include
-enabled plugins. Choose an advertised model, use **Load models** to query an ACP adapter, or enter
-a model ID. An empty model uses the Agent's default.
-
-The list previews the first line of each role’s effective prompt. **Add Role…** starts a named role.
-**Copy Role** opens an editable copy of the selected role’s prompt, Agent and model, including the
-**Current agent** choice. Choose **Save** to add the copy to the list and roundtable invitations.
-
-**Restore defaults** on a preset restores the current Agent, its default model and its localized
-prompt. **Restore all preset role defaults** restores every preset in the list. Both actions offer **Undo**.
-You can edit, rename and remove your own roles in the same list.
-
-**Export Roles…** and **Import Roles…** share roles between profiles. An Agent can also batch-create
-roles with `ff roles import -` or the [local role API](SETTINGS.md#share-roles-and-create-them-from-an-agent).
-
-ACP roles select the requested model before sending, including on fresh sessions
-used for later turns. The adapter must advertise model selection through session
-configuration options or its legacy model list. An unsupported model or failed
-selection stops the request and keeps the draft.
-
-For a CLI Agent, configure its normal model flag with a literal `{model}` in the
-argument array, for example `args: ["--print", "--model", "{model}"]` for a
-compatible CLI. The placeholder is replaced in arguments only, without a shell.
-An explicit role model without this placeholder produces an error before the
-command starts. An empty role model with a placeholder also stops before starting.
-Use a separate CLI Agent definition without the placeholder for roles that should
-keep the Agent's original model arguments or default model.
-
-Editing a role disconnects its previous configuration while retaining history and
-drafts. Missing or disabled Agents leave their roles visible and unavailable.
-Renaming a saved role in `settings.json` creates a new invitation target. Earlier messages
-retain their original speaker names.
-
-## Hold a roundtable
-
-Choose **Sessions → Roundtable** in a local project to open a meeting tab beside your files. The Sessions sidebar shows the project’s meetings. Select a row to switch meetings, or choose **New roundtable** to enter a topic and invite members. The optional brief holds your question, constraints or expected result.
-**Create and start** assigns the first task immediately. **Create roundtable** opens the meeting with the brief in the composer for editing. Saved meetings appear alongside chats in **Sessions**.
-Choose **Use a template…** to prefill members and a brief for design review, incident diagnosis or implementation verification. The form keeps your topic, chair and any brief you have edited. You can adjust the brief and invitations before creating the meeting. Each role uses its configured Agent and model.
-Choose **All Agents → Meeting records** to see only meetings. Search by topic or member,
-then double-click a meeting or press `Enter` to open its transcript.
-
-Invite built-in roles, custom roles or individual Agents. Two roles using the same
-Agent speak as separate members, each with its own instructions and model. The roster
-shows the Agent behind each role. Members receive the topic, the roster and recent
-public messages from this group. ACP members retain editor permissions and tool
-diffs. CLI members return their captured output.
-
-Choose who chairs the meeting when creating it. Choosing the Roundtable Moderator invites it to read the topic, assign work to members and review their findings. Hover over the badge below the meeting name to see who is chairing.
-
-To chair the meeting yourself, open **Collaboration** and select the human chair. Your messages become meeting remarks. Use `@` to give a member the floor for a single reply, or publish your own conclusion. Between turns, right-click the moderator and choose **Remove from group** to take the chair. Choosing the moderator in **Collaboration** invites it back if needed. Each meeting remembers its chair when reopened.
-
-For a direct question, type `@` in the composer and choose a member. Filter the list by name or ID, then press `Enter` or `Tab`, or click the member. The picker distinguishes people with the same name by ID. You can also start the question with an exact `@name` or `@id`.
-
-The conversation shows your messages on the right with **You** above them. The moderator’s messages appear on the left with an **AI chair** label. A conclusion you publish adds **Human chair** next to **You**. Expand long replies in place and open an image or Mermaid diagram for a closer look. The **Member panel** lists the participants beside the chat. Select a member to inspect each assignment, its timing, output and tool activity. Open the panel from the header when the editor is narrow. **Collaboration** controls how long replies appear. You can invite another role between turns.
-
-Open **Group memory** to see the recent public remarks and answers members can use. Pin a decision or constraint to keep it available beyond that window. New meetings share the latest 12 turns. The panel also offers 30 and 50 turns. Newly invited roles use the same group memory. Task details show how many previous turns and pinned notes the member received.
-
-The pinned strip above the conversation previews the first three notes. Select the strip to open **Group memory**.
-
-Choose **Execution Graph** to see the recorded tasks in chronological order across member lanes. The matrix counts transfers between consecutive speakers within a turn. Select a node, a transfer count or a reply’s author to read the assignment, timing, supplied memory, tool calls and Markdown output in the member panel.
-
-Pausing sharing keeps the notes available in the panel. Members then receive the current question, assignment and findings for the current turn. **Clear group memory** starts the next turn with fresh context. Earlier messages and task records remain available in the meeting transcript and Markdown export.
-
-Choose **Export meeting** to save a Markdown file with the complete archived conversation, assignments and recorded tool details, including earlier pages. Export is also available when reading a meeting from another project.
-
-On a conclusion card, choose **Continue with an Agent…** and pick a recipient. A new chat in the meeting's project receives the question, conclusion and available evidence references from that turn. Review the draft and edit the next request before sending it.
-
-Write at any time to start a new turn. Switching meetings or opening a file lets active discussions continue. The sidebar marks a background meeting that needs an approval. **Stop** ends the displayed turn. Closing the meeting tab stops the project’s active discussions. FiveLeaf saves accepted messages in its
-local application data directory, grouped by project folder and topic. Reopening
-a group restores its transcript and settings and waits for your next message.
-Use **Earlier messages** to read beyond the recent model context. **Clear chat**
-asks for confirmation before removing the group’s saved messages.
-
-Invitations keep the selected Agent binding. If a role is removed, reassigned or
-its Agent is disabled, its earlier messages stay readable under the original name.
-
 ## Agent plugins
 
 In **Settings → Plugins → Agents**, search for the agent by name, install it and turn it on.
 You can also install from the CLI, for example `ff plugin install agent-omp`. Existing plugin settings
-and roles use the same IDs after installation. See the [launch commands](PLUGINS.md#acp-agent-servers).
+use the same IDs after installation. See the [launch commands](PLUGINS.md#acp-agent-servers).
 
 A plugin's switch stays off until FiveLeaf finds the local Agent CLI and its launcher.
 Install the command shown in the warning, then choose **Plugin Actions → Reload Plugins** to check again.
@@ -353,11 +252,10 @@ and [Kimi Code](https://github.com/MoonshotAI/kimi-code).
 Install Node.js 22 or later and Pi, then sign in and configure a model in Pi. Install
 `agent-pi` and enable **Pi Agent** in **Settings → Plugins**. The plugin runs `npx -y pi-acp@0.0.34`.
 If Pi is outside the app's `PATH`, set `PI_ACP_PI_COMMAND` to its absolute executable path in
-FiveLeaf's environment. You can also continue using an existing custom Pi registration with its roles.
+FiveLeaf's environment. You can also continue using an existing custom Pi registration.
 
 Select Pi in the chat, then choose a model from the composer's
-model picker. To save a role's default model, edit the role in **Settings → Agent → Role List**
-and choose **Pi** and an advertised model ID in the form `provider/model`.
+model picker.
 Credentials stay in Pi's own configuration; FiveLeaf does not copy them into its settings.
 
 Pi reports context usage after session setup, model changes and completed replies.
@@ -434,14 +332,13 @@ prompt on stdin and captures stdout, with bounded stderr available for failures.
 Set `promptArgument: true` for a CLI that expects the prompt as its last argument.
 The program must support a non-interactive request and exit after its answer.
 `timeoutSeconds` accepts 1–3600 seconds, or `0` for the default. Direct ACP chats have no default reply timeout.
-CLI jobs and roundtable turns default to 120 seconds. On Unix, stopping or timing out a CLI job terminates its
+CLI jobs default to 120 seconds. On Unix, stopping or timing out a CLI job terminates its
 process group, including child processes.
 
 An empty working directory uses the project; relative paths resolve from it.
 For ACP, this sets the process directory while the session and editor file
-callbacks stay rooted in the open project. Capability tags affect speaker routing;
-they grant no editor permissions. `disabled: true` pauses participation and
-disconnects an active agent.
+callbacks stay rooted in the open project. Capability tags grant no editor
+permissions. `disabled: true` pauses the agent and disconnects its active work.
 
 **Import…** and **Export…** in Agent settings exchange JSON configuration:
 
@@ -457,12 +354,8 @@ definitions and rejects conflicting IDs without partially applying the file.
 Export includes custom definitions and plugin overrides, with environment values,
 and writes a file with private permissions. Importing does not start a process.
 
-Agent-only exports use `version: 1`. Named roles assigned to an Agent use `version: 2` and `agentRoles`.
-Preset overrides use `version: 3` and `agentRolePresets`. An export containing a named role that follows
-the current Agent uses `version: 4`. Seat template versions use `version: 5`. FiveLeaf imports all five versions.
-All maps merge in one update; a conflicting Agent ID, role name or built-in override rejects the
-whole import. Unsaved Agent or role forms must be saved or cancelled before using
-import or export.
+Exports use `version: 1`. Import merges in one update; a conflicting Agent ID rejects the
+whole import. Unsaved Agent forms must be saved or cancelled before using import or export.
 
 Changing an active definition or disabling its plugin disconnects that adapter,
 including in a background project. The draft remains available for reconnection.
@@ -470,7 +363,7 @@ Existing terminal Agent sessions remain in **Sessions** and can still be resumed
 
 ## Add code and review comments
 
-- The tab and composer show the chat's Agent icon, including when a role chooses the Agent.
+- The tab and composer show the chat's Agent icon.
   Chats use the robot icon until they have an Agent with a known icon. The chat that receives code selections
   has a solid badge behind its icon; other chats show the icon without a badge.
   Switch tabs or focus another chat split to move the badge. Returning to the editor
@@ -550,12 +443,10 @@ Client terminal execution and terminal-based login are not advertised. Agents
 with their own terminal tools can use those. Remote SSH workspaces show an explicit
 local-folder requirement. Errors and rejected permissions remain visible.
 
-CLI and ACP both implement the UI-independent `internal/roundtable.Adapter`
-contract, `Call(context.Context, []Message) (Message, error)`. HTTP or gRPC adapters
-can implement the same interface later. Scheduling and subprocess I/O run outside
-the UI thread. Configuration is persistent JSON; transcripts are currently kept
-in memory. SQLite history, an LLM judge and token budgets are optional extensions
-and are not enabled in this version.
+CLI and ACP both implement the UI-independent CLI adapter contract,
+`Call(context.Context, []agents.Message) (agents.Message, error)`. HTTP or gRPC
+adapters can implement the same interface later. Scheduling and subprocess I/O
+run outside the UI thread. Configuration is persistent JSON.
 
 Automated checks exercise real helper CLI and ACP processes, including routing,
 timeouts, cancellation, permissions, file edits and conversation isolation. They

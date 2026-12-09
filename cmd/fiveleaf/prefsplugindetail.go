@@ -260,13 +260,11 @@ func contribGroups(pl *plugin.Plugin, tag string) []contribGroup {
 	}
 	add("debug", locales.PluginsDebugAdapters(), iconBug, rows)
 	rows = nil
-	if agentCapabilityEnabled {
-		for _, agent := range ct.Agents {
-			rows = append(rows, contribRow{title: agent.Name, detail: agent.ID})
-		}
-		for _, server := range ct.AgentServers {
-			rows = append(rows, contribRow{title: server.Name, detail: server.ID})
-		}
+	for _, agent := range ct.Agents {
+		rows = append(rows, contribRow{title: agent.Name, detail: agent.ID})
+	}
+	for _, server := range ct.AgentServers {
+		rows = append(rows, contribRow{title: server.Name, detail: server.ID})
 	}
 	add("agents", locales.PluginsAgents(), iconAgent, rows)
 	rows = nil

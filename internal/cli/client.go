@@ -1,8 +1,6 @@
 package cli
 
 import (
-	"bytes"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -49,16 +47,6 @@ func (c Client) Run(args []string, cwd string, stdout, stderr io.Writer) (status
 	if req.Settings != nil {
 		return doSettings(c, req, stdout, stderr), true
 	}
-	if req.Roles != nil && req.Roles.Action == "socket" {
-		fmt.Fprintln(stdout, c.Socket)
-		return 0, true
-	}
-	if req.Roles != nil && req.Roles.Action == "import" {
-		if err := req.Roles.readBundle(c.Stdin); err != nil {
-			fmt.Fprintf(stderr, "ff: %v\n", err)
-			return 1, true
-		}
-	}
 	reply, err := Ask(c.Socket, req)
 	if errors.Is(err, ErrNotRunning) {
 		if req.Plain() && c.Inline {
@@ -89,14 +77,6 @@ func (c Client) Run(args []string, cwd string, stdout, stderr io.Writer) (status
 	if reply.Error != "" {
 		fmt.Fprintf(stderr, "ff: %s\n", reply.Error)
 		return 1, true
-	}
-	if req.Roles != nil {
-		var pretty bytes.Buffer
-		if err := json.Indent(&pretty, reply.Data, "", "  "); err != nil {
-			fmt.Fprintln(stderr, "ff: the running FiveLeaf did not return a role API response")
-			return 1, true
-		}
-		fmt.Fprintln(stdout, pretty.String())
 	}
 	return 0, true
 }

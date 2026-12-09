@@ -23,7 +23,7 @@ func (a *app) paneSplitButton(c *ui.Context, col *column) {
 }
 
 func (tab *colTab) canSplit() bool {
-	return tab != nil && !tab.isTask() && (tab.tool == nil || tab.tool.meeting == nil && tab.tool.toolbox == nil)
+	return tab != nil && !tab.isTask() && (tab.tool == nil || tab.tool.toolbox == nil)
 }
 
 func (a *app) splitButton(c *ui.Context, col *column, label string, enabled bool, split func(splitDirection)) {

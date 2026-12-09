@@ -46,9 +46,6 @@ var prefsGroups = []prefGroup{
 
 func availablePrefsGroups() []prefGroup {
 	groups := slices.Clone(prefsGroups)
-	if !agentCapabilityEnabled {
-		groups = slices.DeleteFunc(groups, func(group prefGroup) bool { return !settingsGroupAvailable(group) })
-	}
 	return groups
 }
 
@@ -62,7 +59,7 @@ var prefsAppearanceCards = []struct {
 	{"theme", "theme", []string{"theme", "iconTheme", "themes", "appearance"}},
 	{"window", "window", []string{"windowOpacity", "zoomLevel"}},
 	{"material", "material", []string{"micaEnabled", "micaAnimation", "micaFrost", "micaHue", "micaIntensity", "micaSpeed"}},
-	{"layout", "layout", []string{"sidebarRight", "hideToolboxButton", "terminalButtonRight", "panelPosition", "projectTabs", "projectTabStyle", "explorerCompactFolders", "searchTree"}},
+	{"layout", "layout", []string{"sidebarRight", "terminalButtonRight", "panelPosition", "projectTabs", "projectTabStyle", "explorerCompactFolders", "searchTree"}},
 }
 
 // prefCardOf is the card of the appearance page that shows the
@@ -142,24 +139,11 @@ type prefsWindow struct {
 	// notes are the toasts to show next, as a reset's with its Undo.
 	notes []ui.Toast
 	keys  keysPane
-	// roleModels keeps one draft per roundtable role so its model input
-	// survives redraws while the role is edited in place.
-	roleModels map[string]*prefRoleDraft
 	// plugins is what the Plugins page keeps.
 	plugins pluginsPage
 	// agentDraft keeps a custom agent definition until it is saved or cancelled.
-	agentDraft    *prefAgentDraft
-	roleDraft     *prefRoleDraft
-	templateDraft *settings.RoleTemplate
-	// templateSource is the installed template being edited. Saving creates
-	// a new version instead of overwriting that definition.
-	templateSource *settings.RoleTemplate
-	// templatesOpen keeps the role-template details folded by default so the
-	// seats list still fits in a short settings window.
-	templatesOpen bool
-	// seatsOpen shows the Agent seats while the template details are open.
-	// The two lists share one scroll page instead of stacking into a long one.
-	seatsOpen    int
+	agentDraft   *prefAgentDraft
+	copilotDraft *prefCopilotDraft
 	agentIOBusy  bool
 	conversation *prefsConversation
 	taskCatalog  *prefsTaskCatalog
@@ -222,7 +206,6 @@ func (m *fiveleaf) showPrefs(section, key string, from *desktop) {
 			m.refreshMenu()
 		})
 		w.win.OnClosed(func() {
-			w.closeRoleDraft()
 			if m.prefs == w {
 				m.prefs = nil
 			}
@@ -263,10 +246,8 @@ func prefsWindowPosition(parent, workArea mygo.Rectangle, width, height int) (in
 
 func (w *prefsWindow) navigate(section, key string, from *desktop) {
 	w.conversation = nil
+	w.copilotDraft = nil
 	w.materialOpen, w.micaAsk = false, false
-	if !agentCapabilityEnabled && (section == settings.CatAgent || key == prefsConversationKey || key == "agentServers" || key == "agentRolePresets" || key == "roleTemplates" || key == "copilot" || key == "copilotInlineSuggestions" || key == "aiSecretFiles" || key == "agentSessionsClaudeDirs" || key == "agentRoles") {
-		section, key = settings.CatGeneral, ""
-	}
 	if key == prefsConversationKey && from != nil {
 		w.conversation = &prefsConversation{project: from.a, chat: from.a.agent}
 		w.section, w.query, w.folder, w.jump = settings.CatAgent, "", "", ""
@@ -396,7 +377,7 @@ func (w *prefsWindow) scope() *prefFolder {
 }
 
 func prefInWindow(f settings.Field) bool {
-	return !f.Memory && f.Key != "agentRoles"
+	return !f.Memory
 }
 
 // shown are the preferences the window shows: those of its category, or
@@ -416,15 +397,7 @@ func (w *prefsWindow) shown(folder bool) []settings.Field {
 		}
 		text := strings.ToLower(f.Key + " " + prefTitle(f.Key) + " " + prefDesc(f.Key) + " " +
 			prefSection(f.Category) + " " + prefTabTitle(f.Category) + " " + prefSection(prefGroupOf(f.Category).id))
-		if f.Key == "agentRolePresets" {
-			text += " agentservers agentroles " + strings.ToLower(locales.PrefsRoleAdd())
-			for _, preset := range agentRolePresets {
-				text += " " + strings.ToLower(preset.id+" "+preset.name())
-			}
-			for name := range w.m.s.AgentRoles {
-				text += " " + strings.ToLower(name)
-			}
-		} else if f.Key == "agentServers" {
+		if f.Key == "agentServers" {
 			for _, provider := range (&app{settings: w.m.s}).agentProviders() {
 				text += " " + strings.ToLower(provider.id+" "+provider.name)
 			}
@@ -506,6 +479,7 @@ func (w *prefsWindow) view(c *ui.Context) {
 						return
 					}
 					w.conversation = nil
+	w.copilotDraft = nil
 				}
 				if w.section == prefsShortcuts && w.query == "" {
 					w.keys.view(c)
@@ -740,7 +714,7 @@ func (w *prefsWindow) changedIn(cat string, scope *prefFolder) int {
 		if f.Category != cat || !prefInWindow(f) {
 			continue
 		}
-		if scope != nil && f.Folder && scope.f.Has(f.Key) || scope == nil && (!user.IsDefaultKey(f.Key) || f.Key == "agentRolePresets" && len(user.AgentRoles) > 0) {
+		if scope != nil && f.Folder && scope.f.Has(f.Key) || scope == nil && !user.IsDefaultKey(f.Key) {
 			n++
 		}
 	}
@@ -831,15 +805,6 @@ func (w *prefsWindow) prefsPane(c *ui.Context) {
 				h.show()
 			}
 		})
-	}
-	if w.section == settings.CatAgent && w.query == "" && w.templateDraft != nil {
-		ui.Column(c.Key("prefs-agent-editor")).Grow(1).MinHeight(0).Padding(12, 28, 20, 28).Children(func() {
-			ui.Column(c.Key("prefs-agent-editor-page")).FillWidth().Grow(1).MinHeight(0).MaxWidth(prefsPageWidth).
-				AlignSelf(ui.Center).Children(func() {
-				w.roundtableTemplatesControl(c)
-			})
-		})
-		return
 	}
 	// A page of its own for each section and for the search, so that it
 	// fades in as it shows, and keeps where it was scrolled to.
@@ -1097,7 +1062,7 @@ func (w *prefsWindow) row(c *ui.Context, f settings.Field, scope *prefFolder) {
 			w.jump = ""
 		}
 	}
-	agentList := f.Key == "agentRolePresets" || f.Key == "agentServers"
+	agentList := f.Key == "agentServers"
 	wide := f.Kind == settings.KindList || f.Kind == settings.KindStyles || f.Key == "theme" || f.Key == "iconTheme" || f.Key == "copilot" || agentList
 	width, _ := c.Size()
 	if width-prefsSidebarW < 560 && f.Kind != settings.KindBool {
@@ -1108,7 +1073,7 @@ func (w *prefsWindow) row(c *ui.Context, f settings.Field, scope *prefFolder) {
 			ui.Column(c).Gap(3).Grow(1).Shrink(1).MinWidth(0).Children(func() {
 				ui.Row(c).Gap(7).AlignItems(ui.Center).Children(func() {
 					ui.Text(c, prefTitle(f.Key)).FontSize(13).FontWeight(500).TextColor(p.text).Shrink(1)
-					if changed || f.Key == "agentRolePresets" && len(user.AgentRoles) > 0 {
+					if changed {
 						ui.Box(c.Key("changed")).Size(6, 6).Radius(3).Shrink(0).Background(p.accent).Transition(dotPop)
 					}
 				})
@@ -1125,11 +1090,6 @@ func (w *prefsWindow) row(c *ui.Context, f settings.Field, scope *prefFolder) {
 				})
 			})
 			w.resetButton(c, f, scope, changed)
-			if f.Key == "agentRolePresets" && w.roleDraft == nil {
-				if accentActionButton(c.Key("add-role"), locales.PrefsRoleAdd(), iconPlus, p.accent).Disabled(w.agentConfigurationEditing() || w.agentIOBusy).Clicked() {
-					w.openNamedRole("", settings.AgentRole{}, false)
-				}
-			}
 			if !wide {
 				ui.Row(c).Shrink(0).Children(func() { w.control(c, f, raw, scope) })
 			}
@@ -1156,12 +1116,10 @@ func (w *prefsWindow) resetButton(c *ui.Context, f settings.Field, scope *prefFo
 	label := locales.PrefsReset()
 	if scope != nil {
 		label = locales.PrefsInherit()
-	} else if f.Key == "agentRolePresets" {
-		label = locales.PrefsRoleRestoreAll()
-	}
+		}
 	b := ui.ButtonBase(c.Key("prefs-reset-"+f.Key)).Size(26, 26).Radius(6).Shrink(0).
 		AlignItems(ui.Center).Justify(ui.Center).Label(label).Tooltip(label)
-	if f.Key == "agentServers" || f.Key == "agentRolePresets" || f.Key == "copilot" {
+	if f.Key == "agentServers" || f.Key == "copilot" {
 		b.Disabled(w.agentConfigurationEditing() || w.agentIOBusy)
 	}
 	col := p.faint
@@ -1197,10 +1155,6 @@ func (w *prefsWindow) reset(key string, scope *prefFolder) {
 	}
 	if key == "agentServers" {
 		w.resetAgentServers()
-		return
-	}
-	if key == "agentRolePresets" {
-		w.resetRolePresets(nil)
 		return
 	}
 	was := w.m.s.Prefs.Raw(key)
@@ -1255,10 +1209,6 @@ func (w *prefsWindow) control(c *ui.Context, f settings.Field, raw json.RawMessa
 	}
 	if f.Key == "copilot" {
 		w.copilotControl(k)
-		return
-	}
-	if f.Key == "agentRolePresets" {
-		w.agentRolesControl(k)
 		return
 	}
 	if f.Key == "theme" {

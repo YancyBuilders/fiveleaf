@@ -82,15 +82,6 @@ func (m *fiveleaf) listenCLI() {
 // serve does what the ff command asks, on the main thread.
 func (m *fiveleaf) serve(req cli.Request, reply func(cli.Reply)) {
 	fail := func(format string, args ...any) { reply(cli.Reply{Error: fmt.Sprintf(format, args...)}) }
-	if roles := req.Roles; roles != nil {
-		req.Roles = nil
-		if !req.Plain() || len(req.Paths) > 0 {
-			fail("a role request must be sent on its own")
-			return
-		}
-		reply(m.serveRoles(roles))
-		return
-	}
 	if minimum := m.updates.status.minimum; minimum != "" {
 		fail("FiveLeaf requires version %s or later. Update from the app.", minimum)
 		return
@@ -272,9 +263,6 @@ func (a *app) commandList() string {
 // cliCommands are what runs the commands the ff command names, checked
 // first: an unknown command, or an argument one does not take, runs none.
 func (a *app) cliCommands(want []cli.Command, cwd string) ([]func(), error) {
-	if !agentCapabilityEnabled {
-		want = slices.DeleteFunc(want, func(cmd cli.Command) bool { return !agentCommand(cmd.ID) })
-	}
 	cmds := a.commands()
 	var runs []func()
 	for _, c := range want {

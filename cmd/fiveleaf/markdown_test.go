@@ -1853,3 +1853,247 @@ func TestMarkdownExternalEnds(t *testing.T) {
 		t.Error("text without links has icons")
 	}
 }
+
+func TestMarkdownImageHoverActions(t *testing.T) {
+	hs := newHarness(t, true)
+	a := hs.a
+	dir := hs.path("pictures")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	art := filepath.Join(dir, "art.png")
+	writePNG(t, art, 120, 60)
+	path := filepath.Join(dir, "note.md")
+	source := "# Picture\n\nAbove.\n\n![art](art.png)\n\nBelow.\n"
+	if err := os.WriteFile(path, []byte(source), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	a.openFile(path, true)
+	d := a.activeEditor()
+	a.setPreview(d, true)
+	hs.until("preview", func() bool { return d.preview != nil && d.preview.loaded })
+	hs.settle()
+	image, ok := hs.tt.Find("art")
+	if !ok {
+		t.Fatal("no picture in the preview")
+	}
+	hs.tt.Move(image.X+image.W/2, image.Y+image.H/2)
+	hs.settle()
+	if err := hs.tt.Click(locales.CmdImageZoomReset()); err != nil {
+		t.Fatal(err)
+	}
+	hs.until("the picture viewer", func() bool { return a.markdownPicture != nil && a.markdownPicture.view.src != nil })
+	hs.until("a small picture enlarges to fit the viewer", func() bool {
+		v := &a.markdownPicture.view
+		return v.fitScale(v.paneW, v.paneH) > 1
+	})
+	hs.tt.Key(0, ui.KeyEscape)
+	hs.settle()
+	if a.markdownPicture != nil || d.preview == nil {
+		t.Fatal("closing the picture viewer did not return to the preview")
+	}
+	image, ok = hs.tt.Find("art")
+	if !ok {
+		t.Fatal("the picture did not come back in the preview")
+	}
+	above := hs.detailBounds("Above.")
+	below := hs.detailBounds("Below.")
+	if gap := image.Y - (above.Y + above.H); gap < 0 || gap > 3*float32(a.settings.FontSize) {
+		t.Fatalf("the picture stands %.1f below the paragraph before it", gap)
+	}
+	if gap := below.Y - (image.Y + image.H); gap < 0 || gap > 3*float32(a.settings.FontSize) {
+		t.Fatalf("the picture stands %.1f above the paragraph after it", gap)
+	}
+	hs.tt.ClickAt(image.X+image.W/2, image.Y+image.H*0.75)
+	hs.until("the picture opens on click", func() bool { return a.markdownPicture != nil })
+	hs.tt.Key(0, ui.KeyEscape)
+	hs.settle()
+
+	// Edit shows the line of the source that writes the picture.
+	a.openFile(path, true)
+	d = a.activeEditor()
+	a.setPreview(d, true)
+	hs.until("preview again", func() bool { return d.preview != nil && d.preview.loaded })
+	hs.settle()
+	image, ok = hs.tt.Find("art")
+	if !ok {
+		t.Fatal("the picture did not come back")
+	}
+	hs.tt.Move(image.X+image.W/2, image.Y+image.H/2)
+	hs.settle()
+	if err := hs.tt.Click(locales.MarkdownEdit()); err != nil {
+		t.Fatal(err)
+	}
+	hs.until("the source", func() bool { return d.preview == nil })
+	hs.settle()
+	if line := a.activeEditor().buf.Snapshot().LineAt(a.activeEditor().sel[1]); line != 4 {
+		t.Fatalf("Edit landed on line %d, not the picture's", line+1)
+	}
+}
+
+func TestLivePreviewImageHoverActions(t *testing.T) {
+	hs := newHarness(t, true)
+	a := hs.a
+	writePNG(t, hs.path("art.png"), 120, 60)
+	source := "# Picture\n\nAbove.\n\n![art](art.png)\n\nBelow.\n\n" + strings.Repeat("More text.\n\n", 50)
+	d := openLive(t, hs, "picture.md", source, 0)
+	var picture ui.Rect
+	hs.until("the picture in Live Preview", func() bool {
+		for _, hit := range d.liveHits {
+			if hit.picture != nil {
+				picture = hit.r
+				picture.X += d.liveAt.X
+				picture.Y += d.liveAt.Y
+				return true
+			}
+		}
+		return false
+	})
+	snap := d.buf.Snapshot()
+	_, aboveBottom := snap.LineRange(snap.LineAt(strings.Index(d.buf.String(), "Above.")))
+	_, y, h, ok := d.lines.Caret(aboveBottom)
+	if !ok {
+		t.Fatal("no line of the text before the picture")
+	}
+	aboveEnd := d.liveAt.Y + editorPadY + y + h - d.vscroll.Y
+	if gap := picture.Y - aboveEnd; gap > 3*float32(a.settings.FontSize) {
+		t.Fatalf("the picture stands %.1f below the line before it", gap)
+	}
+
+	x, y := picture.X+picture.W/2, picture.Y+picture.H*0.75
+	hs.tt.Move(x, y)
+	hs.settle()
+	edit, ok := hs.tt.Find(locales.MarkdownEdit())
+	if !ok || edit.X < picture.X+picture.W/2 || edit.Y < picture.Y || edit.Y+edit.H > picture.Y+picture.H {
+		t.Fatalf("no Edit action in the picture's upper-right corner: %+v within %+v", edit, picture)
+	}
+	before, selection := d.vscroll.Y, d.sel
+	hs.tt.Wheel(x, y, 0, 20)
+	hs.until("the note scrolls over the picture", func() bool { return d.vscroll.Y > before })
+	y -= d.vscroll.Y - before
+	hs.tt.Move(x, y)
+	hs.settle()
+	edit, ok = hs.tt.Find(locales.MarkdownEdit())
+	if !ok {
+		t.Fatal("the Edit action disappeared after scrolling over the picture")
+	}
+	before = d.vscroll.Y
+	hs.tt.Wheel(edit.X+edit.W/2, edit.Y+edit.H/2, 0, 30)
+	hs.until("the note scrolls over the picture's Edit action", func() bool { return d.vscroll.Y > before })
+	if d.sel != selection {
+		t.Fatal("scrolling the picture moved the caret")
+	}
+	y -= d.vscroll.Y - before
+	hs.tt.Move(x, y)
+	hs.settle()
+	hs.tt.ClickAt(x, y)
+	hs.until("the picture opens enlarged", func() bool { _, ok := hs.tt.Find(locales.CmdImageZoomIn()); return ok })
+	hs.tt.Key(0, ui.KeyEscape)
+	hs.settle()
+	if !a.livePreview(d) || d.sel != selection {
+		t.Fatal("looking at the picture changed the editor mode or caret")
+	}
+	hs.tt.Move(x, y)
+	hs.settle()
+	if err := hs.tt.Click(locales.MarkdownEdit()); err != nil {
+		t.Fatal(err)
+	}
+	hs.until("Edit opens the picture's source", func() bool {
+		return !a.livePreview(d) && d.buf.Snapshot().LineAt(d.sel[1]) == 4
+	})
+}
+
+// Shot of a picture in Live Preview.
+func TestShotLivePreviewPicture(t *testing.T) {
+	if os.Getenv("SHOTS") == "" {
+		t.Skip("SHOTS is not set")
+	}
+	hs := newHarness(t, true)
+	writePNG(t, hs.path("art.png"), 240, 120)
+	source := "# Picture\n\nAbove.\n\n![art](art.png)\n\nBelow.\n"
+	if err := os.WriteFile(hs.path("picture.md"), []byte(source), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	openLive(t, hs, "picture.md", source, 0)
+	hs.shot("live-preview-picture")
+}
+
+// A wheel over a drawn diagram scrolls the preview around it: the
+// diagram takes no scrolling of its own.
+func TestMarkdownDiagramWheelScrollsPreview(t *testing.T) {
+	hs := newHarness(t, true)
+	a := hs.a
+	var source strings.Builder
+	source.WriteString("# Diagrams\n\n")
+	for range 20 {
+		source.WriteString("Text above.\n\n")
+	}
+	source.WriteString("```mermaid\nflowchart LR\n  A[Start] --> B[Done]\n```\n\n")
+	for range 20 {
+		source.WriteString("Text below.\n\n")
+	}
+	path := hs.path("wheel.md")
+	if err := os.WriteFile(path, []byte(source.String()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	a.openFile(path, true)
+	d := a.activeEditor()
+	a.setPreview(d, true)
+	hs.until("diagrams", func() bool { return d.preview != nil && d.preview.loaded })
+	hs.settle()
+	diagram, ok := hs.tt.Find("mermaid")
+	for i := 0; i < 40 && !ok; i++ {
+		d.preview.markdown.scroll.Y += 120
+		hs.settle()
+		diagram, ok = hs.tt.Find("mermaid")
+	}
+	if !ok {
+		t.Fatal("no diagram shows")
+	}
+	// The diagram's card is in view, which the wheel must leave the
+	// preview to scroll as its text does.
+	hs.tt.Move(600, 400)
+	hs.settle()
+	d.preview.markdown.scroll.Y += 120
+	hs.settle()
+	diagram, ok = hs.tt.Find("mermaid")
+	if !ok {
+		t.Fatal("the diagram left the view before the wheel")
+	}
+	before := d.preview.markdown.scroll.Y
+	x, y := diagram.X+diagram.W/2, diagram.Y+diagram.H/2
+	hs.tt.Move(x, y)
+	hs.settle()
+	hs.tt.Wheel(x, y, 0, 80)
+	hs.tt.Advance(200 * time.Millisecond)
+	hs.settle()
+	if d.preview.markdown.scroll.Y <= before {
+		t.Fatalf("the wheel over the diagram left the preview at %v, from %v", d.preview.markdown.scroll.Y, before)
+	}
+}
+
+// A table's rows share one outer border and one inner grid, its header
+// stays put as its rows scroll, and the text after it clears its border.
+func TestMarkdownTableBordersAndSpacing(t *testing.T) {
+	hs := newHarness(t, true)
+	a := hs.a
+	source := "# Table\n\n| Name | Value |\n| --- | ---: |\n| One | 1 |\n| Two | 2 |\n\nAfter.\n"
+	path := hs.path("table.md")
+	if err := os.WriteFile(path, []byte(source), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	a.openFile(path, true)
+	d := a.activeEditor()
+	a.setPreview(d, true)
+	hs.until("preview", func() bool { return d.preview != nil && d.preview.loaded })
+	hs.settle()
+	header := hs.detailBounds("Name")
+	body := hs.detailBounds("One")
+	after := hs.detailBounds("After.")
+	if header.Y >= body.Y || body.Y+body.H > after.Y {
+		t.Fatalf("rows overlap: header %+v body %+v after %+v", header, body, after)
+	}
+	if blocks := d.preview.markdown.blocks; blocks[0].table != 0 || blocks[1].kind != markdownTableHeader || blocks[3].kind != markdownTable || !blocks[3].last {
+		t.Fatalf("table blocks %+v", blocks)
+	}
+}

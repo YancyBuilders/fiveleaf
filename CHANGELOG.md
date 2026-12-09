@@ -3,6 +3,43 @@
 The update window shows the section of the version it offers. Every release
 needs a `## <version>` section here, or its build fails.
 
+## Unreleased
+
+- Agent chats, **Settings → Agent** and Agent commands are available in every build.
+- The roundtable meeting view, its saved records and its settings are gone.
+- **Settings → Agent → Role List** and its built-in and named roles are gone.
+- The `ff roles` command and role import and export are gone.
+- The Toolbox button is gone from the sidebar; type `$` in the command palette to open a tool.
+- The update button sits beside Settings on the right, and only appears when an update is available.
+- **Run and Debug** now uses cards for the call stack, variables, breakpoints and console, with state and counts.
+- **Run and Debug** keeps the controls and cards in place when you continue or step.
+- Variable rows in **Run and Debug** show the name, value and type in aligned columns.
+- At Go's entry pause, **Run and Debug** offers Continue until a stack is available.
+- Stepping in **Run and Debug** moves the execution marker to the current source line.
+- **Run and Debug** puts start, run to end, next breakpoint and step controls at the top of the window.
+- **Run and Debug** hides the left title row and uses one button to start or finish a session.
+- Running to end clears the active session's breakpoints, finishes the program and keeps editor breakpoints.
+- The next breakpoint button continues to the next stop without changing the step controls.
+- The debug button shows a stop square while a session runs and finishes it when clicked.
+- The **Call Stack** card groups consecutive equal frames and expands each group into individual frame details.
+- The **Call Stack** card has a slim scroll bar and clearer frame indentation.
+- The debug toolbar uses clearer icons and grows only when a breakpoint is hit.
+- Starting a debug session runs to the first breakpoint, or to the end when there is no breakpoint.
+- The debug toolbar shows breakpoint hit counts and shortcuts in button tooltips.
+- Go debugging hides compiler-generated anonymous return slots in **Variables**.
+- The **Debug Console** shows program output and errors with the default Go launch.
+- **Run and Debug** builds C and C++ targets with XMake in Debug mode and launches LLDB.
+- Stepping into a debugger-provided frame keeps the source editor open without a file-read error.
+- **Variables** lets you return to parent values after opening a nested object.
+- The play button runs the program without debugging, and the bug button starts debugging.
+- **Run and Debug** continues past system frames after stepping off the last source line.
+- Click a Markdown image to zoom it, or hover over it to edit its source.
+- Markdown tables use a clean outer border, a header rule and lighter row stripes.
+- The mouse wheel scrolls the note over a Mermaid diagram, and a click opens it.
+- Mermaid hover controls open, show source, copy and export the diagram.
+- Rendered Mermaid diagrams sit closer to the surrounding text.
+- Markdown Live Preview opens directly to rendered content, without flashing its source.
+
 ## 0.1.3
 
 - Release builds now embed the signed GitHub update feed for automatic update checks.

@@ -107,9 +107,6 @@ func (a *app) view(c *ui.Context) {
 			a.focus, a.col = paneEditor, i
 			a.rememberAgentContextSource(t)
 		case t.tool != nil && (t.tool.pane.FocusWithin(c) || t.tool.chatActions.FocusWithin(c)):
-			if t.tool.meeting != nil && a.col != i {
-				a.showMeetingSidebar()
-			}
 			a.focus, a.col = paneEditor, i
 			if t.tool.chat != nil {
 				a.setCurrentChat(t.tool.chat)
@@ -232,6 +229,7 @@ func (a *app) view(c *ui.Context) {
 		a.taskPickerView(c)
 		a.conflictsView(c)
 		a.diagramOverlayView(c)
+		a.markdownPictureOverlayView(c)
 		a.updateView(c, update)
 	}
 	a.promptView(c)
@@ -241,13 +239,12 @@ func (a *app) view(c *ui.Context) {
 	}
 	inEditor := a.keyFocus == placeEditor
 	markdownKeys := a.activeMarkdownKeys()
-	inMeeting := a.activeRoundtableTab() != nil
 	taskTab := a.activeTab().isTask()
 	taskFocus := taskTab && a.focus != paneTerminal
 	canReturn := a.window.Detached && a.canDetachTab(a.activeTab())
-	if inEditor != a.cutInEditor || markdownKeys != a.menuMarkdown || inMeeting != a.menuInMeeting || canReturn != a.menuCanReturn || taskTab != a.menuTaskTab || taskFocus != a.menuTaskFocus {
+	if inEditor != a.cutInEditor || markdownKeys != a.menuMarkdown || canReturn != a.menuCanReturn || taskTab != a.menuTaskTab || taskFocus != a.menuTaskFocus {
 		a.menuMarkdown = markdownKeys
-		a.cutInEditor, a.menuInMeeting, a.menuCanReturn = inEditor, inMeeting, canReturn
+		a.cutInEditor, a.menuCanReturn = inEditor, canReturn
 		a.menuTaskTab, a.menuTaskFocus = taskTab, taskFocus
 		a.host.menuChanged()
 	}
@@ -415,31 +412,75 @@ func (a *app) titleBar(c *ui.Context, update updateStatus) {
 	p := a.pal
 	m := p.metricsOr()
 	bar := c.TitleBar()
-	left, right := bar.Left+m.inset, bar.Right+m.inset
-	row := ui.Row(c).Height(max(bar.Height, titleBarH)).Padding(0, right, 0, left).AlignItems(ui.Center).
-		Background(windowBackground(c, a.settings.WindowOpacity, p.titlebar)).BorderWidth(0, 0, 1, 0).BorderColor(ui.Transparent).DragWindow()
+	width, _ := c.Size()
+	available := width - bar.Left - bar.Right
+	inset, controlWidth := m.inset, m.control
+	showDebug := update.minimum == "" && (a.debug.busy() || !a.window.SidebarClosed && a.window.SidebarView == "debug")
+	projectWidth := a.titleBarProjectWidth()
+	actions := float32(1)
+	if updateAvailableOrRequired(update) {
+		actions++
+	}
+	a.debug.mu.Lock()
+	hitCount := 0
+	if a.debug.framesFor != nil {
+		hitCount = a.debug.framesFor.hits
+	}
+	a.debug.mu.Unlock()
+	debugWidth := debugToolbarBaseWidth
+	if hitCount > 0 && a.debug.active() {
+		debugWidth = debugToolbarHitsWidth
+	}
+	inlineDebug := showDebug && available-2*inset >= projectWidth+debugWidth+actions*m.control
+	if showDebug && !inlineDebug {
+		// Keep room for the menu or project picker beside the title actions.
+		inset = min(inset, m.gap/2)
+		controlWidth = min(controlWidth, max(0, available-2*inset)/(actions+1))
+	}
+	bg := windowBackground(c, a.settings.WindowOpacity, p.titlebar)
+	row := ui.Row(c).Height(max(bar.Height, titleBarH)).Padding(0, bar.Right+inset, 0, bar.Left+inset).AlignItems(ui.Center).
+		Background(bg).BorderWidth(0, 0, 1, 0).BorderColor(ui.Transparent).DragWindow()
 	a.grained(row)
 	row.Children(func() {
-		minWidth := a.titleBarProjectWidth()
-		if update.phase != updateDisabled {
-			minWidth += m.control + 2
+		projects := ui.Row(c.Key("title:projects")).Gap(2).AlignItems(ui.Center)
+		switch {
+		case inlineDebug:
+			projects.MinWidth(projectWidth).Shrink(1).Clip()
+		case showDebug:
+			projects.Basis(0).Grow(1).MinWidth(0).Clip()
+		default:
+			projects.Basis(0).Grow(1).MinWidth(projectWidth)
 		}
-		ui.Row(c).Basis(0).Grow(1).MinWidth(minWidth).Gap(2).AlignItems(ui.Center).Children(func() {
+		projects.Children(func() {
 			if hostOS != "darwin" {
-				menu := a.iconButton(c, iconMenu, locales.Menu(), false).Disabled(update.minimum != "")
+				menu := a.iconButton(c, iconMenu, locales.Menu(), false).Width(controlWidth).Disabled(update.minimum != "")
 				if update.minimum == "" {
 					menu.Menu(a.appUIMenu)
 				}
 			}
-			a.updateTitleButton(c, update)
 			if update.minimum == "" {
 				a.titleBarProjects(c)
 			}
 		})
-		if update.minimum == "" {
-			a.iconButton(c, iconGear, locales.PrefsTitle(), false).Shrink(0).Menu(a.quickSettingsMenu)
+		if inlineDebug {
+			ui.Box(c.Key("title:debug-spacer")).Basis(0).Grow(1).MinWidth(0).PassThrough()
+			ui.Row(c.Key("title:debug")).Width(debugWidth).Shrink(0).
+				AlignItems(ui.Center).Justify(ui.Center).PassThrough().Children(func() { a.debugToolbar(c, debugControlWidth) })
+			ui.Box(c.Key("title:debug-spacer-end")).Basis(0).Grow(1).MinWidth(0).PassThrough()
 		}
+		ui.Row(c.Key("title:actions")).Shrink(0).AlignItems(ui.Center).Children(func() {
+			a.updateTitleButton(c, update, controlWidth)
+			if update.minimum == "" {
+				a.iconButton(c, iconGear, locales.PrefsTitle(), false).Width(controlWidth).Shrink(0).Menu(a.quickSettingsMenu)
+			}
+		})
 	})
+	if showDebug && !inlineDebug {
+		// Below the window controls the toolbar can use the full width.
+		compactWidth := min(debugControlWidth, max(0, width-2*m.gap-2-debugHitsWidth-10)/debugToolbarButtons)
+		ui.Row(c.Key("title:debug")).Height(titleBarH).Padding(0, m.gap/2).AlignItems(ui.Center).Justify(ui.Center).
+			Background(bg).DragWindow().Children(func() { a.debugToolbar(c, compactWidth) })
+	}
 }
 
 // iconButton is a small square button showing an icon, its tooltip the
@@ -581,7 +622,15 @@ func (a *app) tabPage(c *ui.Context, col *column, shown *colTab) {
 				a.previewFindView(c, v)
 			}
 		default:
-			if a.editorReviewView(c, shown.ed) {
+			ed := shown.ed
+			if a.editorReviewView(c, ed) {
+				break
+			}
+			live := a.livePreview(ed)
+			if live && (ed.document.live == nil || ed.document.live.doc == nil) && a.followLive(ed.document) == nil {
+				ed.focusNext = ed.focusNext || ed.vscroll.Focused(c)
+				a.hideEditor(ed)
+				a.liveLoadingView(c, ed)
 				break
 			}
 			shown.ed.areaKept = shown.ed.areaShown(a, col)
@@ -591,7 +640,11 @@ func (a *app) tabPage(c *ui.Context, col *column, shown *colTab) {
 				a.hideEditor(ed)
 			}
 			shown.ed.areaCol, shown.ed.areaBuild, shown.ed.seenBuild = col, a.builds, a.builds
-			a.editorView(c, shown.ed)
+			a.editorView(c, ed)
+			if live && !ed.liveReady {
+				a.liveLoadingView(c, ed)
+				break
+			}
 			a.inlineCompletionControls(c, shown.ed)
 			a.wordSuggestionsView(c, shown.ed)
 			a.hunkPeekView(c, shown.ed)

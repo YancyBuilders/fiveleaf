@@ -37,7 +37,7 @@ func TestLivePointerUsesRenderedLayout(t *testing.T) {
 				hs, d := editHarness(t, "pointer.md", source)
 				hs.a.setMarkdownMode("live")
 				hs.place(d, 0, 0)
-				hs.until("styled Markdown", func() bool { return d.document.live != nil && d.document.live.doc != nil && !d.document.live.quick })
+				hs.until("styled Markdown", func() bool { return d.document.live != nil && d.document.live.doc != nil })
 				start := utf8.RuneCountInString(source[:strings.Index(source, test.first)])
 				end := utf8.RuneCountInString(source[:strings.Index(source, test.after)])
 				from := livePointerTestPoint(t, hs, d, start)
@@ -72,7 +72,7 @@ func TestLivePointerWrappedGraphemes(t *testing.T) {
 	hs.tt.SetSize(730, 780)
 	hs.a.setMarkdownMode("live")
 	hs.place(d, 0, 0)
-	hs.until("wrapped Markdown", func() bool { return len(d.lines.Rows(2)) > 3 && d.document.live != nil && !d.document.live.quick })
+	hs.until("wrapped Markdown", func() bool { return len(d.lines.Rows(2)) > 3 && d.document.live != nil && d.document.live.doc != nil })
 	start := utf8.RuneCountInString(source[:strings.Index(source, "中英")]) + 1
 	clusterStart := utf8.RuneCountInString(source[:strings.Index(source, cluster)])
 	clusterEnd := clusterStart + utf8.RuneCountInString(cluster)

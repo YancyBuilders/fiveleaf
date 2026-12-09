@@ -27,7 +27,7 @@ func UserDirs() Dirs {
 		base = userPluginDir(home)
 	}
 	return Dirs{
-		Bundled: bundled.Tools,
+		Bundled: bundled.Plugins,
 		Plugins: filepath.Join(base, "plugins"),
 		Scripts: filepath.Join(base, "scripts"),
 		Storage: filepath.Join(base, "storage"),

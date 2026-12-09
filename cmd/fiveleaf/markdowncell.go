@@ -102,12 +102,10 @@ func (a *app) liveCellView(c *ui.Context, d *editor, block *liveBlock, row, colu
 	}
 	edit := d.tableCell
 	if edit == nil || edit.block.key != block.key || edit.row != row || edit.column != column || !a.writingMarkdown(d) {
-		box.Cursor(ui.CursorText).HandleInput(func(ev ui.InputEvent) bool {
-			if ev.Kind == ui.InputPointerDown && ev.Button == 0 && ev.Clicks == 1 && d.buf.Snapshot() == snap {
+		box.Cursor(ui.CursorText).HandleInput(blockInput).OnClick(func() {
+			if d.buf.Snapshot() == snap {
 				a.beginLiveCell(d, block, row, column)
-				return true
 			}
-			return blockInput(ev)
 		})
 		return nil
 	}

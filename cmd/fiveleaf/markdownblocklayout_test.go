@@ -29,7 +29,7 @@ func TestLiveTableKeepsFollowingTextBelowCells(t *testing.T) {
 	hs.a.setMarkdownMode("live")
 	hs.until("parsed tables", func() bool {
 		live := ed.document.live
-		return live != nil && !live.quick && live.doc != nil && len(live.doc.blocks) == 3
+		return live != nil && live.doc != nil && len(live.doc.blocks) == 3
 	})
 	const label = "结束单元0"
 	cellLabel := label
@@ -140,7 +140,7 @@ func TestLiveTableWrapsAtEachSplitWidth(t *testing.T) {
 	hs.a.setLive(right, true)
 	hs.until("table measured at both widths", func() bool {
 		live := left.document.live
-		if live == nil || live.quick || live.doc == nil || len(live.doc.blocks) != 1 {
+		if live == nil || live.doc == nil || len(live.doc.blocks) != 1 {
 			return false
 		}
 		key := live.doc.blocks[0].key
@@ -168,7 +168,7 @@ func TestLiveTableKeepsGridHeightWhenWidened(t *testing.T) {
 	hs, ed := editHarness(t, "links.md", source)
 	hs.tt.SetSize(600, 800)
 	hs.a.setMarkdownMode("live")
-	hs.until("rendered links", func() bool { return hs.tt.HasText("条目") && ed.document.live != nil && !ed.document.live.quick })
+	hs.until("rendered links", func() bool { return hs.tt.HasText("条目") && ed.document.live != nil && ed.document.live.doc != nil })
 	hs.settle()
 	key := ed.document.live.doc.blocks[0].key
 	at := utf8.RuneCountInString(source[:strings.LastIndex(source, "[短]")])

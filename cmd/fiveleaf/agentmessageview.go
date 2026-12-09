@@ -195,11 +195,7 @@ func (a *app) agentMessageView(c *ui.Context, chat *agentChat, message *agentMes
 	} else if progress {
 		row.FillWidth().Label(locales.AgentReplyProgress())
 	} else {
-		author := chat.roleLabel()
-		if author == "" {
-			author = locales.AgentTitle()
-		}
-		row.FillWidth().Description(author)
+		row.FillWidth().Description(locales.AgentTitle())
 	}
 	row.Children(func() {
 		body := ui.Column(c.Key("message-content")).MinWidth(0)

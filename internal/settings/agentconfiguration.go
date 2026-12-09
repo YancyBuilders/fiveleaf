@@ -7,75 +7,72 @@ import (
 	"fmt"
 	"io"
 	"maps"
-	"reflect"
 	"slices"
+	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 const MaxAgentConfigurationSize = 1024 * 1024
 
+type CopilotConfig struct {
+	Agent string `json:"agent,omitempty"`
+	Model string `json:"model,omitempty"`
+}
+
+func (config CopilotConfig) Validate() error {
+	if config == (CopilotConfig{}) {
+		return nil
+	}
+	if err := validAgentID(config.Agent); err != nil {
+		return err
+	}
+	if err := validRoleModel(config.Model); err != nil {
+		return err
+	}
+	return nil
+}
+
+func validAgentID(id string) error {
+	if id == "" || !utf8.ValidString(id) || len(id) > 256 ||
+		strings.IndexFunc(id, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) >= 0 {
+		return fmt.Errorf("copilot agent must be nonempty, contain no whitespace or control characters, and fit in 256 bytes")
+	}
+	return nil
+}
+
+func validRoleModel(model string) error {
+	if len(model) > 1024 || !utf8.ValidString(model) || model != strings.TrimSpace(model) ||
+		strings.IndexFunc(model, unicode.IsControl) >= 0 {
+		return fmt.Errorf("copilot model must contain no control characters or surrounding whitespace and fit in 1024 bytes")
+	}
+	return nil
+}
+
 type agentConfiguration struct {
-	Version          int                          `json:"version"`
-	AgentServers     map[string]AgentServer       `json:"agentServers"`
-	AgentRoles       map[string]AgentRole         `json:"agentRoles,omitempty"`
-	AgentRolePresets map[string]AgentRoleOverride `json:"agentRolePresets,omitempty"`
+	Version      int                    `json:"version"`
+	AgentServers map[string]AgentServer `json:"agentServers"`
 }
 
-func hasFollowingRole(roles map[string]AgentRole) bool {
-	for _, role := range roles {
-		if role.FollowCurrentAgent {
-			return true
-		}
-	}
-	return false
-}
-
-func hasVersionedPreset(presets map[string]AgentRoleOverride) bool {
-	for _, override := range presets {
-		if override.Version != 0 {
-			return true
-		}
-	}
-	return false
-}
-
-// ExportAgents includes roles, local registrations and their explicit
-// environment values. Callers should write this file with private permissions.
+// ExportAgents writes local registrations and their explicit environment
+// values. Callers should write this file with private permissions.
 func (p Prefs) ExportAgents() ([]byte, error) {
 	if err := validateAgentServers(p.AgentServers); err != nil {
-		return nil, err
-	}
-	if err := ValidateAgentRoles(p.AgentRoles); err != nil {
-		return nil, err
-	}
-	if err := ValidateAgentRolePresets(p.AgentRolePresets); err != nil {
 		return nil, err
 	}
 	servers := p.AgentServers
 	if servers == nil {
 		servers = map[string]AgentServer{}
 	}
-	version := 1
-	if len(p.AgentRoles) > 0 {
-		version = 2
-	}
-	if len(p.AgentRolePresets) > 0 {
-		version = 3
-	}
-	if hasFollowingRole(p.AgentRoles) {
-		version = 4
-	}
-	if hasVersionedPreset(p.AgentRolePresets) {
-		version = 5
-	}
-	raw, err := json.MarshalIndent(agentConfiguration{version, servers, p.AgentRoles, p.AgentRolePresets}, "", "  ")
+	raw, err := json.MarshalIndent(agentConfiguration{Version: 1, AgentServers: servers}, "", "  ")
 	if err == nil && len(raw)+1 > MaxAgentConfigurationSize {
 		return nil, errors.New("agent configuration is too large")
 	}
 	return append(raw, '\n'), err
 }
 
-// ImportAgents merges agents and roles only after the entire file has passed
-// validation. An occupied ID or name must have the same definition.
+// ImportAgents merges local registrations after the file passes validation.
+// An occupied ID must have the same definition.
 func (p *Prefs) ImportAgents(raw []byte) error {
 	if len(raw) > MaxAgentConfigurationSize {
 		return errors.New("agent configuration is too large")
@@ -83,12 +80,7 @@ func (p *Prefs) ImportAgents(raw []byte) error {
 	if err := uniqueAgentJSONKeys(json.NewDecoder(bytes.NewReader(raw))); err != nil {
 		return fmt.Errorf("invalid agent configuration: %w", err)
 	}
-	var config struct {
-		Version          int                    `json:"version"`
-		AgentServers     map[string]AgentServer `json:"agentServers"`
-		AgentRoles       json.RawMessage        `json:"agentRoles"`
-		AgentRolePresets json.RawMessage        `json:"agentRolePresets"`
-	}
+	var config agentConfiguration
 	d := json.NewDecoder(bytes.NewReader(raw))
 	d.DisallowUnknownFields()
 	if err := d.Decode(&config); err != nil {
@@ -97,7 +89,7 @@ func (p *Prefs) ImportAgents(raw []byte) error {
 	if err := d.Decode(new(any)); err != io.EOF {
 		return errors.New("agent configuration must contain one JSON object")
 	}
-	if config.Version < 1 || config.Version > 5 {
+	if config.Version != 1 {
 		return fmt.Errorf("unsupported agent configuration version: %d", config.Version)
 	}
 	if config.AgentServers == nil {
@@ -105,23 +97,6 @@ func (p *Prefs) ImportAgents(raw []byte) error {
 	}
 	if err := validateAgentServers(config.AgentServers); err != nil {
 		return err
-	}
-	var roles map[string]AgentRole
-	if config.AgentRoles != nil {
-		if config.Version < 2 {
-			return errors.New("agentRoles requires agent configuration version 2 or later")
-		}
-		var err error
-		roles, err = decodeAgentRoles(config.AgentRoles)
-		if err != nil {
-			return fmt.Errorf("invalid agent roles: %w", err)
-		}
-		if roles == nil {
-			return errors.New("agentRoles must be an object")
-		}
-		if config.Version < 4 && hasFollowingRole(roles) {
-			return errors.New("followCurrentAgent requires agent configuration version 4")
-		}
 	}
 	merged := maps.Clone(p.AgentServers)
 	if merged == nil {
@@ -140,59 +115,7 @@ func (p *Prefs) ImportAgents(raw []byte) error {
 	if err := validateAgentServers(merged); err != nil {
 		return err
 	}
-	var presets map[string]AgentRoleOverride
-	if config.Version == 3 {
-		if config.AgentRolePresets == nil {
-			return errors.New("agent configuration version 3 requires agentRolePresets")
-		}
-	} else if config.Version == 5 && config.AgentRolePresets == nil {
-		return errors.New("agent configuration version 5 requires agentRolePresets")
-	}
-	if config.AgentRolePresets != nil {
-		if config.Version < 3 {
-			return errors.New("agentRolePresets requires agent configuration version 3 or later")
-		}
-		var err error
-		presets, err = decodeRoleMap(config.AgentRolePresets, ValidateAgentRolePresets)
-		if err != nil {
-			return fmt.Errorf("invalid built-in roles: %w", err)
-		}
-		if presets == nil {
-			return errors.New("agentRolePresets must be an object")
-		}
-	}
-	if err := p.mergeRoleDefinitions(roles, presets); err != nil {
-		return err
-	}
 	p.AgentServers = merged
-	return nil
-}
-
-func (p *Prefs) mergeRoleDefinitions(roles map[string]AgentRole, presets map[string]AgentRoleOverride) error {
-	mergedRoles := maps.Clone(p.AgentRoles)
-	if mergedRoles == nil && roles != nil {
-		mergedRoles = map[string]AgentRole{}
-	}
-	for _, name := range slices.Sorted(maps.Keys(roles)) {
-		if current, exists := mergedRoles[name]; exists && current != roles[name] {
-			return fmt.Errorf("role %q already has a different configuration", name)
-		}
-		mergedRoles[name] = roles[name]
-	}
-	if err := ValidateAgentRoles(mergedRoles); err != nil {
-		return err
-	}
-	mergedPresets := maps.Clone(p.AgentRolePresets)
-	if mergedPresets == nil && presets != nil {
-		mergedPresets = map[string]AgentRoleOverride{}
-	}
-	for _, id := range slices.Sorted(maps.Keys(presets)) {
-		if current, exists := mergedPresets[id]; exists && !reflect.DeepEqual(current, presets[id]) {
-			return fmt.Errorf("built-in role %q already has a different configuration", id)
-		}
-		mergedPresets[id] = presets[id]
-	}
-	p.AgentRoles, p.AgentRolePresets = mergedRoles, mergedPresets
 	return nil
 }
 

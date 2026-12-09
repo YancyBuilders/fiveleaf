@@ -71,9 +71,6 @@ func sessionProviderID(source agents.Harness, providers []agentProvider) string 
 }
 
 func (a *app) continueSessionWith(source agents.Session, providerID string) {
-	if !agentCapabilityEnabled {
-		return
-	}
 	a.inSessionProject(source.Dir, func(owner *app) { owner.openSessionChat(source, providerID) })
 }
 
@@ -124,7 +121,7 @@ func (a *app) openSessionChat(source agents.Session, providerID string) {
 					continue
 				}
 				chat := tab.tool.chat
-				if source.Harness == agents.Codex && chat.continuation == nil && !chat.hasRole() {
+				if source.Harness == agents.Codex && chat.continuation == nil {
 					continue
 				}
 				if source.ID != "" && chat.sessionID == source.ID && chat.provider == providerID &&
@@ -212,7 +209,7 @@ func (a *app) retainedCodexChat(source agents.Session, providerID string, provid
 	}
 	var retained, recoverable *agentChat
 	for _, chat := range a.allAgentChats() {
-		if chat.continuation != nil || chat.hasRole() || chat.provider != providerID {
+		if chat.continuation != nil || chat.provider != providerID {
 			continue
 		}
 		if chat.client != nil && chat.sessionID == source.ID && chat.usesCodexThread() && chat.codexProfile == profile && reflect.DeepEqual(chat.connected, &provider) {
@@ -223,7 +220,7 @@ func (a *app) retainedCodexChat(source agents.Session, providerID string, provid
 				retained = chat
 			}
 		}
-		if recovery := chat.codexRecovery; chat.client == nil && recovery != nil && recovery.role == nil && recovery.sessionID == source.ID && recovery.root == a.root &&
+		if recovery := chat.codexRecovery; chat.client == nil && recovery != nil && recovery.sessionID == source.ID && recovery.root == a.root &&
 			recovery.profile == profile && reflect.DeepEqual(recovery.provider, &provider) &&
 			(recovery.instructions == nil || *recovery.instructions == chat.instructions()) &&
 			(recoverable == nil || chat.lastFocused > recoverable.lastFocused) {
@@ -308,9 +305,6 @@ func (a *app) sessionContinuationBanner(c *ui.Context, chat *agentChat) {
 	palette := a.pal
 	ui.Column(c.Key("session-continuation")).FillWidth().MaxWidth(agentConversationWidth).AlignSelf(ui.Center).Padding(4, 12).Gap(4).Children(func() {
 		label := locales.SessionsContinueFrom(continuation.source.Harness.Name(), continuation.source.Label())
-		if continuation.source.Harness == meetingHistorySource {
-			label = locales.RoundtableContinueFrom(continuation.source.Label())
-		}
 		ui.Text(c, label).
 			FontSize(11).TextColor(palette.muted).SingleLine().Tooltip(continuation.source.Dir + "\n" + continuation.source.ID)
 		if continuation.truncated {

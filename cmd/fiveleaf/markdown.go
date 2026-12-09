@@ -37,8 +37,10 @@ import (
 
 // markdownPreview keeps parsed blocks and the pane's place between edits.
 type markdownPreview struct {
-	stale  bool
-	blocks []markdownBlock
+	stale      bool
+	blocks     []markdownBlock
+	liveEditor *editor
+	lineBase   int
 	// slugs are the blocks of the headings, by their anchors, which a
 	// link to #slug scrolls to.
 	slugs map[string]int
@@ -95,7 +97,10 @@ type markdownInline struct {
 	tag, missing bool
 	bitmap       ui.ImageSource
 	w, h         float32
-	kind         highlight.Kind
+	// imageLine is the line of the source of a picture, from 0, which
+	// its Edit shows.
+	imageLine int
+	kind      highlight.Kind
 	// math is the formula the run draws, its text its source.
 	math *mathFormula
 }
@@ -698,19 +703,20 @@ func parseMarkdown(source []byte, path, root string, current func() bool, caches
 			starts = append(starts, i+1)
 		}
 	}
-	lineOf := func(n ast.Node) int {
-		at := markdownStart(n)
+	lineAt := func(at int) int {
 		if at < 0 {
 			return -1
 		}
 		i, _ := slices.BinarySearch(starts, at+1)
 		return skip + i - 1
 	}
+	lineOf := func(n ast.Node) int { return lineAt(markdownStart(n)) }
 	var blocks []markdownBlock
 	// picture is a run of style of the picture at dest, its bitmap if it
 	// is a file or a picture of the web fetched, else its alt text.
 	picture := func(s markdownInline, alt, dest string) markdownInline {
 		s.text, s.image = alt, dest
+		s.imageLine = -1
 		if current == nil || current() {
 			image := markdownPicture(c, used, path, root, dest)
 			s.bitmap, s.w, s.h = image.bitmap, image.w, image.h
@@ -830,6 +836,7 @@ func parseMarkdown(source []byte, path, root string, current func() bool, caches
 			case *ast.Image:
 				//lint:ignore SA1019 the alt text, which is the text of its children
 				s = picture(s, string(x.Text(source)), string(x.Destination))
+				s.imageLine = lineOf(x)
 			case *ast.RawHTML:
 				// A tag of HTML styles the text up to its end tag, as
 				// <a href> does, or is a picture or a break.
@@ -842,6 +849,7 @@ func parseMarkdown(source []byte, path, root string, current func() bool, caches
 						r.text = "\n"
 					case t.name == "img" && !t.end:
 						r = htmlImage(t, cur)
+						r.imageLine = lineAt(x.Segments.At(0).Start)
 					default:
 						markdownStyleTag(t, &cur, &open)
 						continue
@@ -874,6 +882,7 @@ func parseMarkdown(source []byte, path, root string, current func() bool, caches
 						t.attrs["alt"] = x.label
 					}
 					s = htmlImage(t, cur)
+					s.imageLine = lineAt(x.start)
 				default:
 					s.link = wikiLinkDest(path, file, x.heading)
 				}
@@ -1833,6 +1842,10 @@ func (a *app) markdownSpacing(b markdownBlock) (top, bottom float32) {
 		bottom = gap * 0.3
 	case markdownEmbedTitle:
 		bottom = gap * 0.2
+	case markdownImageBlock:
+		// The room around a picture is the room of the paragraph it
+		// came from, with no line of its own added.
+		top, bottom = gap*0.5, gap*0.5
 	}
 	return
 }
@@ -2185,17 +2198,50 @@ func markdownNodeText(n ast.Node, source []byte) string {
 	return b.String()
 }
 
-func (a *app) markdownImage(c *ui.Context, m *markdownPreview, path string, r markdownInline, width float32) {
-	draw := func() {
-		w := min(r.w, max(1, width))
-		ui.Image(c, r.bitmap).Width(w).Height(w * r.h / r.w).Fit(ui.Contain)
-	}
-
-	if e := a.markdownLink(c, m, path, r.link, true); e.Valid() {
-		e.Children(draw)
+func (a *app) markdownImage(c *ui.Context, m *markdownPreview, path string, b markdownBlock, r markdownInline, width float32) {
+	p := a.pal
+	w := min(r.w, max(1, width))
+	h := w * r.h / r.w
+	box := ui.Box(c).Width(w).Height(h).Radius(4).Unselectable()
+	if alt := strings.TrimSpace(r.text); alt != "" {
+		box = box.Label(alt)
+	} else if r.link != "" {
+		box = box.Label(locales.OpenLink(r.link))
 	} else {
-		draw()
+		box = box.Label(locales.OpenLink(r.image))
 	}
+	over := box.Hovered() && !m.stale
+	if r.link == "" && !m.stale {
+		box.Cursor(ui.CursorPointer).OnClick(func() { a.openMarkdownImage(r) })
+	}
+	box.Children(func() {
+		if e := a.markdownLink(c, m, path, r.link, true); e.Valid() {
+			e.Fill().Children(func() { ui.Image(c, r.bitmap).Fill().Fit(ui.Contain) })
+		} else {
+			ui.Image(c, r.bitmap).Fill().Fit(ui.Contain)
+		}
+		if !over {
+			return
+		}
+		ui.Row(c).Absolute().Top(6).Right(6).Gap(2).Padding(2).Background(p.chrome.Alpha(0.92)).Border(1, p.border).Radius(6).Unselectable().Children(func() {
+			if a.smallButton(c, iconMaximize, locales.CmdImageZoomReset()) {
+				a.openMarkdownImage(r)
+			}
+			if a.smallButton(c, iconFileCode, locales.MarkdownEdit()) {
+				line := r.imageLine
+				if b.embed > 0 || line < 0 {
+					line = b.line
+				}
+				line = max(0, line)
+				if d := m.liveEditor; d != nil {
+					a.setLive(d, false)
+					d.goToLine(m.lineBase+line+1, 1)
+				} else {
+					a.openFileAt(path, line, true)
+				}
+			}
+		})
+	})
 }
 
 // markdownNoImage stands for a picture alone in its paragraph that does
@@ -2256,31 +2302,19 @@ func (a *app) markdownCodeCard(c *ui.Context, m *markdownPreview, path string, b
 
 // markdownDiagram is the diagram a block of Mermaid draws, at its size
 // or as wide as the column, with its source and its copy on hover. It
-// opens over the window from its button, or by a double click.
+// opens over the window from its button, or by a click.
 func (a *app) markdownDiagram(c *ui.Context, v *viewer, b markdownBlock, size, width float32) {
 	m, p, d := v.markdown, a.pal, b.diagram
 	pad := size
 	w := min(d.w, max(1, width-2*pad-2))
 	h := w * d.h / d.w
-	card := ui.Column(c.Key("diagram")).WidthPercent(100).Padding(pad).Background(p.editor).Border(1, p.border).Radius(8).AlignItems(ui.Center)
+	card := ui.Column(c.Key("diagram")).WidthPercent(100).Padding(pad).Background(p.editor).Border(1, p.border).Radius(8).AlignItems(ui.Center).Unselectable()
+	if !m.stale {
+		card.Label(b.language).Cursor(ui.CursorPointer).OnClick(func() { a.openDiagram(v, b) })
+	}
 	over := card.Hovered() && !m.stale
 	card.Children(func() {
-		// Unselectable, so that a double click opens it rather than
-		// selecting the text around it. It opens as the second click is
-		// released, as the overlay would take its press as one outside it.
-		ui.Box(c).Width(w).Height(h).Label(b.language).Draw(d.draw).Unselectable().HandleInput(func(ev ui.InputEvent) bool {
-			if m.stale || ev.Button != 0 || ev.Clicks != 2 {
-				return false
-			}
-			switch ev.Kind {
-			case ui.InputPointerDown:
-				return true // to have the release
-			case ui.InputPointerUp:
-				a.openDiagram(v, b)
-				return true
-			}
-			return false
-		})
+		ui.Box(c.Key("mermaid")).Width(w).Height(h).Draw(d.draw)
 		if !over {
 			return
 		}
@@ -2316,7 +2350,6 @@ func (a *app) markdownTableRow(c *ui.Context, m *markdownPreview, path string, i
 	// As wide as its text asks, as long as there is room.
 	width = min(width, total)
 	largeLiveTable := setupCell != nil && len(m.blocks) >= liveTableWindowRows
-	const r = 6
 	ui.Row(c).Width(width).MaxWidthPercent(100).AlignItems(ui.Stretch).Children(func() {
 		for k, cell := range b.cells {
 			share := 1 / float32(len(b.cells))
@@ -2327,37 +2360,25 @@ func (a *app) markdownTableRow(c *ui.Context, m *markdownPreview, path string, i
 			if largeLiveTable {
 				padding = min(padding, max(0, (width*share-size*0.65-2)/2))
 			}
-			cellBox := ui.Column(c).WidthPercent(100*share).Padding(size*0.4, padding).Border(1, p.border).BorderWidth(0, 1, 1, 0)
-			if k == 0 {
+			cellBox := ui.Column(c).WidthPercent(100*share).Padding(size*0.4, padding)
+			// The grid: one vertical line between the cells, one under each
+			// row, and one around the table. A column's right edge is the
+			// next column's left, so one line separates them.
+			cellBox.Border(1, p.border).BorderWidth(0, 0, 1, 1)
+			if k == len(b.cells)-1 {
 				cellBox.BorderWidth(0, 1, 1, 1)
+			}
+			if b.kind == markdownTableHeader {
+				cellBox.BorderWidth(1, 0, 1, 1)
+				if k == len(b.cells)-1 {
+					cellBox.BorderWidth(1, 1, 1, 1)
+				}
 			}
 			switch {
 			case b.kind == markdownTableHeader:
 				cellBox.Background(p.chrome)
-				if k == 0 {
-					cellBox.BorderWidth(1)
-				} else {
-					cellBox.BorderWidth(1, 1, 1, 0)
-				}
 			case b.row%2 == 0:
-				cellBox.Background(p.hover)
-			}
-			// The table's corners are round, as its cells' at them are.
-			var tl, tr, br, bl float32
-			if b.kind == markdownTableHeader {
-				tl, tr = r, r
-			}
-			if b.last {
-				br, bl = r, r
-			}
-			if k > 0 {
-				tl, bl = 0, 0
-			}
-			if k < len(b.cells)-1 {
-				tr, br = 0, 0
-			}
-			if tl+tr+br+bl > 0 {
-				cellBox.Radius(tl, tr, br, bl)
+				cellBox.Background(p.hover.Alpha(0.5))
 			}
 			if setupCell != nil {
 				if edit := setupCell(b.row, k, cellBox); edit != nil {
@@ -2395,7 +2416,7 @@ func (a *app) markdownTableRow(c *ui.Context, m *markdownPreview, path string, i
 							base += len(markdownFindText(cell[:n]))
 						}
 						if n < len(cell) {
-							a.markdownImage(c, m, path, cell[n], width*share-size*1.5)
+							a.markdownImage(c, m, path, b, cell[n], width*share-size*1.5)
 							base += len(markdownFindRun(cell[n]))
 							n++
 						}
@@ -2545,9 +2566,9 @@ func (a *app) markdownRow(c *ui.Context, v *viewer, i int, width float32, font u
 					if b.center {
 						images.Justify(ui.Center)
 					}
-					images.Children(func() {
+					images.Width(imageWidth).Children(func() {
 						for _, r := range b.runs {
-							a.markdownImage(c, m, path, r, imageWidth)
+							a.markdownImage(c, m, path, b, r, imageWidth)
 						}
 					})
 				case markdownCodeBlock:

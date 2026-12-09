@@ -4,11 +4,12 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"strings"
 	"time"
 
 	"fiveleaf/internal/acp"
+	"fiveleaf/internal/agents"
 	"fiveleaf/internal/remote"
-	"fiveleaf/internal/roundtable"
 	"fiveleaf/internal/settings"
 	"fiveleaf/locales"
 )
@@ -48,9 +49,6 @@ func (a *app) copilotError(err error) {
 }
 
 func (a *app) copilotProvider() (agentProvider, error) {
-	if !agentCapabilityEnabled {
-		return agentProvider{}, errors.New("Agent capabilities are disabled")
-	}
 	selection := a.settings.Copilot
 	provider := findChatProvider(selection.Agent, a.agentProviders())
 	switch {
@@ -65,8 +63,16 @@ func (a *app) copilotProvider() (agentProvider, error) {
 	if err := provider.config.Validate(); err != nil {
 		return provider, err
 	}
-	if !provider.presetModelCompatible(selection.Model) {
-		return provider, errors.New(locales.CopilotCLIModel())
+	if provider.config.EffectiveProtocol() == "cli" && selection.Model != "" {
+		found := false
+		for _, arg := range provider.config.Args {
+			if strings.Contains(arg, "{model}") {
+				found = true
+			}
+		}
+		if !found {
+			return provider, errors.New(locales.CopilotCLIModel())
+		}
 	}
 	provider.config = cloneAgentServer(provider.config)
 	return provider, nil
@@ -120,10 +126,11 @@ func (request *copilotRequest) generate(ctx context.Context, prompt string) (str
 	if provider.config.EffectiveProtocol() != "cli" {
 		return acp.GenerateText(ctx, agentACPConfig(provider), root, model, prompt)
 	}
-	effective, err := agentRoleCLIProvider(provider, model)
-	if err != nil {
-		return "", err
+	effective := provider
+	effective.config = cloneAgentServer(provider.config)
+	for i, arg := range effective.config.Args {
+		effective.config.Args[i] = strings.ReplaceAll(arg, "{model}", model)
 	}
-	reply, err := cliAgentAdapter(root, effective).Call(ctx, []roundtable.Message{{Role: "user", Text: prompt}})
+	reply, err := cliAgentAdapter(root, effective).Call(ctx, []agents.Message{{Role: "user", Text: prompt}})
 	return reply.Text, err
 }

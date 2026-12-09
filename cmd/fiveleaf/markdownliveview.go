@@ -25,13 +25,11 @@ import (
 // shows rendered.
 type liveState struct {
 	nextBlockKey uint64
-	// doc is the last parse, quick when it was the quick one of the
-	// first frame, and mapped that parse moved to the text as it is.
+	// doc is the last parse and mapped that parse moved to the text as it is.
 	doc, mapped      *liveDoc
 	editedTable      *liveTableProjection
 	columnInsertions tableColumnInsertions
 	mappedFrom       *liveDoc
-	quick            bool
 	cache            markdownCache
 	// running is set while a parse runs, pending while one waits for the
 	// edits to pause, generation numbers the parses asked for, and wait
@@ -144,23 +142,27 @@ type liveSourceLayout struct {
 	monospace bool
 }
 
-// liveHit is a task's box the last frame drew, where it showed, and the
-// rune of its [; or, with fold set, the chevron of a callout that folds,
-// of key.
+func (lv *liveView) media() bool {
+	blocks := lv.v.markdown.blocks
+	if len(blocks) != 1 {
+		return false
+	}
+	b := blocks[0]
+	return b.kind == markdownImageBlock || b.diagram != nil && b.diagram.err == ""
+}
+
+// liveHit is a task, callout chevron, or picture the last frame drew.
 type liveHit struct {
-	r    ui.Rect
-	at   int
-	fold byte
-	key  string
+	r       ui.Rect
+	at      int
+	fold    byte
+	key     string
+	picture *markdownInline
 }
 
 // liveDelay is how long after the last edit the text is parsed again.
 // Until then, the last parse follows the edits.
 const liveDelay = 120 * time.Millisecond
-
-// liveQuickMax is the longest text, in bytes, parsed on the main thread
-// for the first frame of Live Preview to show it styled.
-const liveQuickMax = 256 << 10
 
 // liveSlack is how many lines beyond those in view Live Preview styles,
 // for the lines the view scrolls to in the next frame.
@@ -236,16 +238,12 @@ func (a *app) followLive(doc *document) *liveDoc {
 		want = &st
 	}
 	math := a.prefs().PreviewMath
-	if l.doc == nil && snap.ByteLen() <= liveQuickMax {
-		// The first frame shows it styled, but for its pictures, formulas
-		// and blocks, which the full parse brings.
-		quick := parseLive(snap.String(), doc.path, "", false, &markdownCache{math: math})
-		quick.snap = snap
-		quick.keepBlockKeys(nil, &l.nextBlockKey)
-		l.doc, l.quick = quick, true
+	if l.doc == nil && snap.Len() == 0 {
+		l.doc = &liveDoc{snap: snap}
+		l.mermaid, l.math = want, math
 	}
 	same := (want == nil) == (l.mermaid == nil) && (want == nil || *want == *l.mermaid) && l.math == math
-	fresh := l.doc != nil && !l.quick && !l.stale && same && l.doc.snap.Version() == snap.Version()
+	fresh := l.doc != nil && !l.stale && same && l.doc.snap.Version() == snap.Version()
 	if !fresh && !l.pending && !l.running {
 		a.parseLive(doc, l, want, math)
 	}
@@ -256,6 +254,19 @@ func (a *app) followLive(doc *document) *liveDoc {
 		l.mapped, l.mappedFrom = l.doc.mapTo(snap), l.doc
 	}
 	return l.mapped
+}
+
+func (a *app) liveLoadingView(c *ui.Context, d *editor) {
+	pane := ui.Column(c.Key("live-loading")).Absolute().Top(0).Right(0).Bottom(0).Left(0).Center().
+		Background(windowBackground(c, a.settings.WindowOpacity, a.pal.editor))
+	if d.readingAt.IsZero() {
+		d.readingAt = c.Now()
+	}
+	if wait := readingShows - c.Now().Sub(d.readingAt); wait > 0 {
+		c.After(wait)
+		return
+	}
+	pane.Children(func() { ui.Text(c, locales.Loading()).FontSize(13).TextColor(a.pal.muted) })
 }
 
 // parseLive parses a document for Live Preview in the background, at
@@ -303,13 +314,17 @@ func (a *app) parseLive(doc *document, l *liveState, want *mermaidStyle, math bo
 			a.post(func() {
 				l.running = false
 				l.nextBlockKey = nextBlockKey
-				l.doc, l.quick, l.cache = parsed, false, *cache
+				l.cache = *cache
+				if l.doc == nil && doc.buf.Snapshot() != snap {
+					return
+				}
+				l.doc = parsed
 				l.mermaid, l.math = want, math
 				a.invalidate()
 			})
 		})
 	}
-	if l.doc == nil || l.quick {
+	if l.doc == nil {
 		start()
 		return
 	}
@@ -349,7 +364,7 @@ type liveFrame struct {
 // the area the ranges of the lines about the view, the blocks that show
 // rendered, and paints the objects, the cards, bars and rules behind the
 // text, and the marks of Git.
-func (a *app) liveArea(c *ui.Context, d *editor, area ui.Element, f liveFrame) {
+func (a *app) liveArea(c *ui.Context, d *editor, area ui.Element, f liveFrame) bool {
 	p := a.pal
 	size := a.settings.FontSize
 	doc := f.doc
@@ -402,7 +417,11 @@ func (a *app) liveArea(c *ui.Context, d *editor, area ui.Element, f liveFrame) {
 	}
 	// ⌘ as the frame sees it, which draws again as it is pressed or let
 	// go, the pointer still.
-	if d.liveHover != 0 && c.Modifiers() == ui.Cmd || d.liveBox != 0 {
+	var picture liveHit
+	if x, y, over := area.PointerPosition(); over && !d.pressing {
+		picture = d.livePictureAt(x, y)
+	}
+	if d.liveHover != 0 && c.Modifiers() == ui.Cmd || d.liveBox != 0 || picture.picture != nil {
 		area.Cursor(ui.CursorPointer)
 	}
 	if doc != nil {
@@ -535,9 +554,8 @@ func (a *app) liveArea(c *ui.Context, d *editor, area ui.Element, f liveFrame) {
 		in := &d.liveIn
 		caretIn := false
 		// sourceH is how high a block's lines show as source, as they did
-		// last, and room how high it shows drawn: its drawing with its
-		// margin, or its source if that is higher, so that the caret
-		// going in moves nothing below it.
+		// last, and room how high it shows drawn. Pictures and diagrams
+		// use the height of the rendered card.
 		sourceH := func(lv *liveView, first, last int) float32 {
 			if lv != nil && lv.source > 0 {
 				return lv.source
@@ -545,7 +563,11 @@ func (a *app) liveArea(c *ui.Context, d *editor, area ui.Element, f liveFrame) {
 			return float32(last-first+1) * f.g.lineH
 		}
 		room := func(lv *liveView, first, last int) float32 {
-			return max(lv.height+size, sourceH(lv, first, last))
+			height := lv.height + size
+			if lv.media() {
+				return height
+			}
+			return max(height, sourceH(lv, first, last))
 		}
 		eachEditingBlock(doc, d, from, to, func(b *liveBlock) {
 			if len(b.blocks) == 0 {
@@ -630,10 +652,11 @@ func (a *app) liveArea(c *ui.Context, d *editor, area ui.Element, f liveFrame) {
 				// Drawn again, as in another theme's colors: the view shows
 				// the new drawing, at the height it had.
 				m := &markdownPreview{blocks: b.blocks, lines: lv.v.markdown.lines}
-				lv.v = &viewer{doc: d.document, markdown: m, loaded: true}
+				lv.v.markdown = m
 			}
 			lv.frame = a.frame
 			lv.v.markdown.stale = b.stale
+			lv.v.markdown.liveEditor, lv.v.markdown.lineBase = d, first
 			inset := a.liveInset(l, snap, b, size, textFont)
 			lv.v.markdown.measure = max(1, f.width-inset)
 			height := room(lv, first, last)
@@ -908,6 +931,9 @@ func (a *app) liveArea(c *ui.Context, d *editor, area ui.Element, f liveFrame) {
 			if !s.drawn.loading {
 				pt.Image(s.drawn.image.bitmap, r, ui.Contain)
 			}
+			if s.drawn.image.bitmap != nil {
+				d.liveHits = append(d.liveHits, liveHit{r: ui.Rect{X: r.X - d.liveAt.X, Y: r.Y - d.liveAt.Y, W: r.W, H: r.H}, picture: &s.drawn.image, at: s.start})
+			}
 			if o.fade < 1 {
 				k := 1 - o.fade
 				pt.Fill(r, p.chrome.Alpha(k), 6)
@@ -1025,10 +1051,14 @@ func (a *app) liveArea(c *ui.Context, d *editor, area ui.Element, f liveFrame) {
 	d.git.Refresh(d.path, snap, a.post)
 
 	// The blocks rendered, over the room their lines keep, within the view.
-	if len(blocks) == 0 && len(codes) == 0 {
-		return
+	if len(blocks) == 0 && len(codes) == 0 && picture.picture == nil {
+		return true
 	}
+	measured := true
 	ui.Box(c.Key("live-blocks")).Absolute().Top(0).Left(0).Right(0).Bottom(0).Clip().PassThrough().Children(func() {
+		if picture.picture != nil {
+			a.livePictureActions(c, d, snap, picture)
+		}
 		for _, code := range codes {
 			line := snap.LineAt(min(code.start, n))
 			if line >= f.first && line <= f.last && !hidden(line) && (!code.diagram || onLines(code.start, code.end)) {
@@ -1043,7 +1073,8 @@ func (a *app) liveArea(c *ui.Context, d *editor, area ui.Element, f liveFrame) {
 			// Clipped to the room it has while that grows, its drawing
 			// measured whole.
 			key := s.b.key
-			room := ui.Box(c.Key("live-room:" + key)).Absolute().Top(y).Left(f.left + s.inset).Width(max(1, f.width-s.inset)).Height(s.clip).Clip()
+			width := max(1, f.width-s.inset)
+			room := ui.Box(c.Key("live-room:" + key)).Absolute().Top(y).Left(f.left + s.inset).Width(width).Height(s.clip).Clip()
 			if s.fade < 1 {
 				room.Opacity(s.fade)
 			}
@@ -1053,28 +1084,13 @@ func (a *app) liveArea(c *ui.Context, d *editor, area ui.Element, f liveFrame) {
 				}
 			})
 			room.Children(func() {
-				box := ui.Column(c.Key("live-block:" + key)).Absolute().Top(0).Left(0).Width(max(1, f.width-s.inset)).Bind(&lv.box)
+				box := ui.Column(c.Key("live-block:" + key)).Absolute().Top(0).Left(0).Width(width).Bind(&lv.box)
 				if f.focused {
 					box.KeepFocus()
 				}
-				input := func(ev ui.InputEvent) bool {
-					switch ev.Kind {
-					case ui.InputScroll:
-						// The text scrolls under the block as over its text.
-						d.caretPaint.snap = true
-						if !d.liveViewport.scroll(d, ev.DY) {
-							d.vscroll.Y = clamp(d.vscroll.Y+ev.DY, 0, d.vscroll.MaxY)
-						}
-						a.invalidate()
-						return true
-					case ui.InputPointerDown:
-						if !s.b.stale && ev.Button == 0 && ev.Clicks == 1 && len(s.b.cellRanges) == 0 {
-							// A click edits its source.
-							a.editLiveBlock(d, snap, s.b.start)
-							return true
-						}
-					}
-					return false
+				input := func(ev ui.InputEvent) bool { return a.scrollLiveBlock(d, ev) }
+				if !s.b.stale && len(s.b.cellRanges) == 0 && !lv.media() {
+					box.OnClick(func() { a.editLiveBlock(d, snap, s.b.start) })
 				}
 				box.HandleInput(input)
 				setupCell := func(row, column int, box ui.Element) func() {
@@ -1091,27 +1107,30 @@ func (a *app) liveArea(c *ui.Context, d *editor, area ui.Element, f liveFrame) {
 				box.Children(func() {
 					font := ui.Font{Family: c.Theme().Font, Size: size}
 					if len(s.b.cellRanges) >= liveTableWindowRows && len(s.b.cellRanges) == len(lv.v.markdown.blocks) {
-						a.liveTableRows(c, d, lv, s.b, y, max(1, f.width-s.inset), font, setupCell)
+						a.liveTableRows(c, d, lv, s.b, y, width, font, setupCell)
 						return
 					}
 					for i := range lv.v.markdown.blocks {
-						a.markdownRow(c, lv.v, i, max(1, f.width-s.inset), font, nil, setupCell)
+						a.markdownRow(c, lv.v, i, width, font, nil, setupCell)
 					}
 				})
 			})
 			lv.at = lv.box.Bounds(c)
+			measured = measured && near(lv.at.W, width) && near(lv.at.Y, d.lastView.Y+y)
 			// Not the room the Reading view keeps below its last row: the
 			// blank line after it is that room here.
 			bottom, outside := a.markdownBelow(lv.v.markdown, len(lv.v.markdown.blocks)-1)
 			if h := lv.at.H - bottom - outside; lv.at.H > 0 && (h != lv.height || !lv.measured) {
-				if !lv.measured {
-					lv.measured, lv.shownAt = true, c.Now()
+				if !lv.measured && d.liveReady {
+					lv.shownAt = c.Now()
 				}
-				lv.height = h
+				lv.height, lv.measured = h, true
+				measured = false
 				a.invalidate()
 			}
 		}
 	})
+	return measured
 }
 
 func reserveLiveBlock(area ui.Element, lines *ui.TextLines, block ui.TextBlock) {
@@ -1136,6 +1155,24 @@ func (a *app) editLiveBlock(d *editor, snap ui.TextSnapshot, base int) {
 		d.caretPaint.snap = false
 		d.selectRange(base, base, false)
 	})
+}
+
+func (a *app) scrollLiveBlock(d *editor, ev ui.InputEvent) bool {
+	if ev.Kind != ui.InputScroll || ev.Mods&ui.Shift != 0 {
+		return false
+	}
+	if a.swipeSideways(&d.hscroll, ev) {
+		return true
+	}
+	if !d.liveViewport.scroll(d, ev.DY) {
+		return false
+	}
+	d.pinFrame = 0
+	d.caretPaint.snap = true
+	d.liveScrolling = true
+	d.liveSelection.active = false
+	a.invalidate()
+	return true
 }
 
 // liveGaps is the room above the headings of the lines from up to to, as
@@ -1575,12 +1612,15 @@ func (a *app) toggleReadingTask(v *viewer, i int) {
 	}
 }
 
-// liveClick toggles the task whose box the pointer pressed in an editor
-// of Live Preview at (x, y) in its text area, and reports whether it did.
+// liveClick handles task, callout, and picture presses in the text area.
 func (a *app) liveClick(d *editor, x, y float32) bool {
+	if picture := d.livePictureAt(x, y).picture; picture != nil {
+		d.livePicturePress = picture
+		return true
+	}
 	for _, h := range d.liveHits {
 		r := h.r
-		if x >= r.X-2 && x <= r.X+r.W+2 && y >= r.Y-2 && y <= r.Y+r.H+2 {
+		if h.picture == nil && x >= r.X-2 && x <= r.X+r.W+2 && y >= r.Y-2 && y <= r.Y+r.H+2 {
 			if h.fold != 0 {
 				// A callout's chevron folds it, or opens it, the caret
 				// where it was.
@@ -1603,7 +1643,7 @@ func (a *app) liveClick(d *editor, x, y float32) bool {
 func (a *app) livePointer(d *editor, ev ui.InputEvent) {
 	box := 0
 	for _, h := range d.liveHits {
-		if r := h.r; ev.Button < 0 && h.key == "" && ev.X >= r.X-2 && ev.X <= r.X+r.W+2 && ev.Y >= r.Y-2 && ev.Y <= r.Y+r.H+2 {
+		if r := h.r; ev.Button < 0 && h.key == "" && h.picture == nil && ev.X >= r.X-2 && ev.X <= r.X+r.W+2 && ev.Y >= r.Y-2 && ev.Y <= r.Y+r.H+2 {
 			box = h.at + 1
 		}
 	}

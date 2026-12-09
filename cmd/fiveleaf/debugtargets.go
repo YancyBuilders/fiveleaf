@@ -18,7 +18,8 @@ func (d *debugState) newSession(parent *debugSession, root string) *debugSession
 	}
 	ctx, cancel := context.WithCancel(lifetime)
 	session := &debugSession{ctx: ctx, cancel: cancel, root: root, parent: parent, changes: make(chan struct{}, 1),
-		pending: make(map[string]bool), confirmed: make(map[string]map[int]dapBreakpoint)}
+		pending: make(map[string]bool), confirmed: make(map[string]map[int]dapBreakpoint), knownSources: make(map[string]bool),
+		finish: make(chan struct{}, 1)}
 	for path := range d.breakpoints {
 		if remote.HostOf(path) == remote.HostOf(root) {
 			session.pending[path] = true
@@ -75,23 +76,42 @@ func (a *app) endDebugTarget(session *debugSession, err error) {
 func (d *debugState) focusOtherTarget(fallback *debugSession) {
 	d.mu.Lock()
 	for index := len(d.sessions) - 1; index >= 0; index-- {
-		if d.sessions[index].stopped != nil {
+		if d.sessions[index] != fallback && d.sessions[index].stopped != nil {
 			fallback = d.sessions[index]
 			break
 		}
 	}
+	changed := d.target != fallback
 	d.mu.Unlock()
-	d.focusTarget(fallback)
+	if changed {
+		d.focusTarget(fallback)
+	}
 }
 
 func (d *debugState) focusTarget(session *debugSession) {
 	d.mu.Lock()
+	changedTarget := d.shown != session
+	if changedTarget || d.stopped != session.stopped || session.stopped == nil {
+		d.resetVariableTrail()
+	}
 	d.target, d.stopped = session, session.stopped
-	d.thread, d.frame = nil, 0
-	d.frames, d.threads, d.scopes, d.vars = nil, nil, nil, nil
+	// Keep the last pause's frames, scopes and variables on screen until
+	// the new pause answers: clearing them here makes every card collapse
+	// and grow back, which flickers on each step. A continue clears
+	// d.stopped, so it cannot tell whether the session changed.
+	if changedTarget || session.stopped == nil {
+		d.frame = 0
+		d.frames, d.threads, d.scopes, d.vars = nil, nil, nil, nil
+		d.framesFor, d.variablesFor = nil, debugFrameKey{}
+	}
+	d.shown = session
+	d.thread = nil
 	switch {
 	case session.stopped != nil:
-		d.status, d.thread = locales.DebugPaused(), session.stopped.ThreadID
+		d.status = locales.DebugPaused()
+		if session.stopped.ThreadID != nil {
+			d.thread = session.stopped.ThreadID
+		}
 	case session.ready:
 		d.status = locales.DebugRunning()
 	default:
@@ -100,6 +120,5 @@ func (d *debugState) focusTarget(session *debugSession) {
 	d.mu.Unlock()
 	if session.stopped != nil {
 		d.refreshThreads()
-		d.refreshFrames()
 	}
 }

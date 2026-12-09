@@ -525,6 +525,14 @@ func (a *app) swipeSideways(s *ui.ScrollState, ev ui.InputEvent) bool {
 // editorKey takes the keys of the editor that the app handles itself,
 // before its text area: they queue an edit for the next frame.
 func (a *app) editorKey(d *editor, ev ui.InputEvent) bool {
+	if ev.Kind == ui.InputPointerUp && ev.Button == 0 && d.livePicturePress != nil {
+		picture := d.livePicturePress
+		d.livePicturePress = nil
+		if a.livePreview(d) && d.livePictureAt(ev.X, ev.Y).picture == picture {
+			a.openMarkdownImage(*picture)
+		}
+		return true
+	}
 	if a.wordSuggestionsInput(d, ev) || a.inlineCompletionInput(d, ev) {
 		return true
 	}

@@ -77,7 +77,6 @@ var Schema = []Field{
 	{Key: "smoothCaret", Category: CatEditor, Kind: KindBool},
 	{Key: "zoomLevel", Category: CatAppearance, Kind: KindNumber, Min: MinZoomLevel, Max: MaxZoomLevel, Step: 0.5},
 	{Key: "sidebarRight", Category: CatAppearance, Kind: KindBool},
-	{Key: "hideToolboxButton", Category: CatAppearance, Kind: KindBool},
 	{Key: "terminalButtonRight", Category: CatAppearance, Kind: KindBool},
 	{Key: "explorerCompactFolders", Category: CatAppearance, Kind: KindBool},
 	{Key: "searchTree", Category: CatAppearance, Kind: KindBool},
@@ -132,11 +131,6 @@ var Schema = []Field{
 	{Key: "copilotInlineSuggestions", Category: CatAgent, Kind: KindBool},
 	{Key: "aiSecretFiles", Category: CatAgent, Kind: KindList},
 	{Key: "agentSessionsClaudeDirs", Category: CatAgent, Kind: KindList},
-	{Key: "agentRolePresets", Category: CatAgent, Kind: KindJSON},
-	{Key: "agentRoles", Category: CatAgent, Kind: KindJSON},
-	{Key: "roleTemplates", Category: CatAgent, Kind: KindJSON},
-	{Key: "roundtableAnnouncement", Category: CatAgent, Kind: KindText},
-	{Key: "roundtableAutoRoundLimit", Category: CatAgent, Kind: KindNumber, Min: 0, Max: 10, Step: 1},
 
 	{Key: "plugins", Category: CatPlugins, Kind: KindJSON},
 	{Key: "formatOnSave", Category: CatPlugins, Kind: KindJSON, Folder: true},
@@ -199,25 +193,7 @@ func (p *Prefs) Set(key string, raw json.RawMessage) error {
 	}
 	f := reflect.ValueOf(p).Elem().Field(i)
 	v := reflect.New(f.Type())
-	if key == "agentRoles" {
-		roles, err := decodeAgentRoles(raw)
-		if err != nil {
-			return err
-		}
-		v.Elem().Set(reflect.ValueOf(roles))
-	} else if key == "agentRolePresets" {
-		presets, err := decodeRoleMap(raw, ValidateAgentRolePresets)
-		if err != nil {
-			return err
-		}
-		v.Elem().Set(reflect.ValueOf(presets))
-	} else if key == "roleTemplates" {
-		templates, err := decodeRoleTemplates(raw)
-		if err != nil {
-			return err
-		}
-		v.Elem().Set(reflect.ValueOf(templates))
-	} else if err := json.Unmarshal(raw, v.Interface()); err != nil {
+	if err := json.Unmarshal(raw, v.Interface()); err != nil {
 		return err
 	}
 	if key == "agentServers" {

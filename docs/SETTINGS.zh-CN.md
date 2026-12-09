@@ -85,7 +85,6 @@ FIVELEAF_DATA_DIR=~/fiveleaf-test /Applications/FiveLeaf.app/Contents/MacOS/Five
 | `micaIntensity` | `0.8` | 0 到 1，表示背景光影强度 | **设置 → 外观 → 材质 → 云母光影强度** |
 | `micaSpeed` | `1` | 0.25 到 3，以流动速度的倍数表示 | **设置 → 外观 → 材质 → 云母流动速度** |
 | `sidebarRight` | `false` | `true`、`false` | **查看 → 侧边栏位于右侧**、**设置 → 外观 → 布局 → 侧栏在右侧**、侧栏按钮的右键菜单 |
-| `hideToolboxButton` | `false` | `true`、`false` | **设置 → 外观 → 布局 → 隐藏工具箱按钮** |
 | `terminalButtonRight` | `true` | `true`、`false` | **设置 → 外观 → 布局 → 终端按钮在右侧**、终端按钮的右键菜单 |
 | `panelPosition` | `""` | `""`（底部）、`"left"`、`"right"` | **查看 → 面板位置** |
 | `terminalLocation` | `""` | `""`（面板）、`"editor"` | **查看 → 新建终端在编辑器区域打开** |
@@ -125,11 +124,6 @@ FIVELEAF_DATA_DIR=~/fiveleaf-test /Applications/FiveLeaf.app/Contents/MacOS/Five
 | `copilot` | `{}` | 用于补全和起草提交说明的已注册 Agent ID，可选模型 ID。空值表示关闭 | **设置 → Agent → Copilot** |
 | `copilotInlineSuggestions` | `false` | 输入停顿后提供行内补全 | **设置 → Agent → Copilot 行内补全** |
 | `aiSecretFiles` | 无 | 内容不发送给 Copilot 的文件、路径、文件夹或通配模式 | **设置 → Agent → 行内补全和生成提交说明时排除的文件** |
-| `agentRolePresets` | `{}` | 按稳定 ID 保存的角色覆盖配置 | **设置 → Agent → 角色列表** |
-| `agentRoles` | `{}` | 命名角色及其 Agent、模型和提示词 | **设置 → Agent → 角色列表** |
-| `roleTemplates` | `{}` | 按稳定 ID 保存的圆桌角色模板定义 | **设置 → Agent → 角色列表** |
-| `roundtableAnnouncement` | `""` | 新建圆桌时自动带入的群规则 | **设置 → Agent → 默认群公告** |
-| `roundtableAutoRoundLimit` | `0` | 新建圆桌的自动轮次上限；`0` 使用应用默认值 | **设置 → Agent → 默认自动轮次** |
 | `formatOnSave` | 无 | 按语言配置的布尔值。`"*"` 表示手动保存时使用的默认值 | **设置 → 插件 → 格式化 → 保存时格式化** |
 | `formatters` | 无 | 同一语言有多个格式化程序时，指定使用哪个 | 仅此文件 |
 
@@ -181,7 +175,7 @@ FIVELEAF_DATA_DIR=~/fiveleaf-test /Applications/FiveLeaf.app/Contents/MacOS/Five
 - **设置 → 外观 → 材质 → 导入… / 导出…** 可以保存和恢复可移植的 JSON 配置，其中包含六项云母设置和背景不透明度。导入时沿用当前的颜色主题和其他偏好。关闭云母时也可以导入与导出。无效、不完整或不受支持的文件不会写入设置。
 - **`smoothCaret`** 让光标平滑移动，拖尾连续跟随，在光标停下后收拢。鼠标点击、键盘导航和选区移动都可触发近距离或远距离滑动，包括 Vim 和 Helix 带次数的移动，以及按单词、行或文档跳转。源码和实时预览均支持。拖动时选区立即更新，光标和拖尾继续跟向选区端点。设为 `false` 可同时关闭滑动和拖尾。启用减少动态效果、双击、滚动、缩放或失去焦点时，光标会立即定位，省略拖尾。
 - **`sidebarRight`** 为 `true` 时，将侧栏和底部按钮放在右侧。为 `false` 时，放在左侧，这是默认位置。右键点击侧栏按钮，选择 **底部左侧** 或 **底部右侧**。**查看 → 侧边栏位于右侧** 和 **设置 → 外观 → 布局 → 侧栏在右侧** 修改的也是这项设置。它应用到所有窗口，并在重启后生效。
-- **`hideToolboxButton`** 为 `true` 时隐藏侧栏上的工具箱按钮。命令面板仍可打开各项工具，输入 `$` 可单独列出工具。
+- 命令面板仍可打开各项工具，输入 `$` 可单独列出工具。
 - **`terminalButtonRight`** 为 `true` 时，将终端按钮放在右下角，这是默认位置。为 `false` 时，放在左下角。右键点击终端按钮，选择 **底部左侧** 或 **底部右侧**，也可以在 **设置 → 外观 → 布局 → 终端按钮在右侧** 中修改。按钮位置独立于侧栏和终端面板的位置，应用到所有窗口，并在重启后生效。
 - **`lineNumbers`** 选择编辑器的绝对行号（`""` 或 `"absolute"`）或相对行号（`"relative"`）。相对行号显示每行与光标所在行的距离，光标所在行显示绝对行号。设置应用到所有窗口，并在重启后生效。
 - **`panelPosition`** 指定终端面板的位置。`""` 或 `"bottom"` 表示编辑器下方，`"left"` 或 `"right"` 表示窗口一侧。终端面板与侧栏在同一侧时，终端面板位于更靠外的位置。
@@ -240,7 +234,7 @@ FIVELEAF_DATA_DIR=~/fiveleaf-test /Applications/FiveLeaf.app/Contents/MacOS/Five
 - `workingDirectory` 默认为项目文件夹，相对路径从项目文件夹开始解析。ACP 会话和编辑器的路径仍以项目为准。
 - `capabilities` 默认为 `[]`。`"code"`、`"reasoning"` 和 `"search"` 等标签只用于路由。
 - `disabled` 默认为 `false`。设为 `true` 会停用这个 Agent、断开连接并停止正在进行的工作。
-- `timeoutSeconds` 允许 1 到 3600 秒，`0` 表示使用默认设置。ACP 单聊默认持续等待回复。配置后，连续这么多秒没有进展时会请求取消，等待授权时暂停计时。连接准备有独立时限。CLI 和圆桌会议默认超时为 120 秒。
+- `timeoutSeconds` 允许 1 到 3600 秒，`0` 表示使用默认设置。ACP 单聊默认持续等待回复。配置后，连续这么多秒没有进展时会请求取消，等待授权时暂停计时。连接准备有独立时限。CLI 默认超时为 120 秒。
 - `promptArgument` 默认为 `false`。对于 CLI，设为 `true` 时将提示词作为最后一个参数追加到命令，默认通过标准输入传递。
 
 ```json
@@ -270,19 +264,19 @@ FIVELEAF_DATA_DIR=~/fiveleaf-test /Applications/FiveLeaf.app/Contents/MacOS/Five
 
 使用第一个示例前请先安装 OpenCode。Gemini 示例需要 Node.js，首次连接时会下载指定版本的软件包。请先通过相应 Agent 的 CLI 登录，凭据和模型配置由该 Agent 管理。最后一个 CLI 示例需要已经安装并登录的 Claude CLI。Agent 对话目前使用本地项目文件夹。
 
-**导入… / 导出…** 用于交换 JSON 文件。仅含 `agentServers` 映射的文件使用 `version: 1`，还含有 `agentRoles` 自定义角色时使用 `version: 2`。改过内置角色的配置使用 `version: 3`，包含 `agentRolePresets`。有跟随当前 Agent 的命名角色时，导出使用 `version: 4`。Agent 席位带模板版本时使用 `version: 5`。导出文件只收录自定义定义与覆盖项。
+**导入… / 导出…** 用于交换含 `version: 1` 和 `agentServers` 映射的 JSON 文件。
 
-导出文件以私有权限写入，并包含相关的环境变量值。导入会合并新的 Agent ID 和角色名，并接受等效定义。遇到冲突或无效条目会拒绝整个导入。所有映射一起生效。注册和导入均不会启动程序。
+导出文件以私有权限写入，并包含相关的环境变量值。导入会合并新的 Agent ID，并接受等效定义。遇到冲突或无效条目会拒绝整个导入。注册和导入均不会启动程序。
 
-在 **设置 → Agent → 对话设置** 中编辑最近一次聚焦的聊天所用的系统提示词和上下文窗口。圆桌会议使用主持人指定的 Agent 和模型来协调讨论。
+在 **设置 → Agent → 对话设置** 中编辑最近一次聚焦的聊天所用的系统提示词和上下文窗口。
 
-这是用户级设置。仓库的 `.fiveleaf/settings.json` 无法添加或替换 Agent 程序。也可以在 **设置 → 插件** 中按名称安装并启用 Agent。[ACP Agent 插件](PLUGINS.zh-CN.md#acp-agent-servers)介绍了使用要求和自定义插件声明。[Agent 聊天和圆桌会议](AGENTS-ACP.zh-CN.md)介绍了路由、上下文和代码审阅。
+这是用户级设置。仓库的 `.fiveleaf/settings.json` 无法添加或替换 Agent 程序。也可以在 **设置 → 插件** 中按名称安装并启用 Agent。[ACP Agent 插件](PLUGINS.zh-CN.md#acp-agent-servers)介绍了使用要求和自定义插件声明。[Agent 聊天](AGENTS-ACP.zh-CN.md)介绍了路由、上下文和代码审阅。
 
 <a name="copilot"></a>
 
 ### Copilot
 
-在 **设置 → Agent → Copilot** 中选择 **配置 Copilot…**，选一个已注册的 Agent 后保存。模型留空时使用 Agent 的默认模型，也可以通过 **加载模型** 从 ACP Agent 提供的列表中选择，或直接输入完整的模型 ID。要为 CLI Agent 选择模型，需要在注册的参数中加入 `{model}`。更换 Agent 会清空模型字段。选择 **关闭** 可停用 Copilot。该配置保存到用户设置中，与聊天或角色所选的模型独立。
+在 **设置 → Agent → Copilot** 中选择 **配置 Copilot…**，选一个已注册的 Agent 后保存。模型留空时使用 Agent 的默认模型，也可以通过 **加载模型** 从 ACP Agent 提供的列表中选择，或直接输入完整的模型 ID。要为 CLI Agent 选择模型，需要在注册的参数中加入 `{model}`。更换 Agent 会清空模型字段。选择 **关闭** 可停用 Copilot。该配置保存到用户设置中，与聊天所选的模型独立。
 
 ```json
 { "copilot": { "agent": "my-agent", "model": "my-model" } }
@@ -295,70 +289,6 @@ FIVELEAF_DATA_DIR=~/fiveleaf-test /Applications/FiveLeaf.app/Contents/MacOS/Five
 **Git → 用 Copilot 生成提交说明** 使用同一 Agent 和模型填写提交说明框。提交前可以编辑草稿。
 
 草稿根据已暂存的改动生成，没有暂存内容时使用工作树中的改动。在用户设置中通过 `aiSecretFiles` 排除更多文件，生成提交草稿时会省略这些文件的内容，例如 `["private-notes.txt"]`。
-
-<a name="agent-roles"></a>
-
-### Agent 角色
-
-新建圆桌的邀请列表提供 11 个[内置角色](AGENTS-ACP.zh-CN.md#configure-and-use-roles)。在 **设置 → Agent → 角色列表** 中，每行都会预览当前生效的提示词。编辑条目可查看完整提示词，并选择 Agent 和模型。**新增角色…** 打开空白角色。**复制角色** 打开新名称的草稿，带入原角色当前的 Agent、模型和完整提示词。保存后创建角色。
-
-选择 **跟随当前 Agent** 可让角色不绑定特定 Agent。模型留空时使用 Agent 的默认模型。如果打开的聊天都没有所选 ACP 适配器的模型列表，可用 **加载模型** 查询，也可以自己输入模型 ID。查询模型时不会发送提示词。新的邀请使用该角色保存的 Agent、模型和提示词。
-
-预设行及其编辑窗口中的 **还原默认设置** 会将该预设恢复为跟随当前 Agent、使用 Agent 的默认模型和本地化提示词。**还原所有预设角色的默认设置** 可一次重置所有预设。两项操作均可通过通知撤销。
-
-`agentRolePresets` 只保存改过的项，键为 `explore`、`plan`、`implement`、`test`、`review`、`diagnose`、`document`、`requirements`、`interaction`、`compatibility` 或 `moderate`。例如 `"agentRolePresets": {"review": {"agent": "opencode"}}` 为代码审查者指定 Agent，同时沿用本地化提示词。省略 `prompt` 会使用内置文本，显式设置为 `""` 则不使用角色提示词。同名自定义角色是独立的。
-
-已保存和导入的命名角色显示在同一个列表中。角色名是 `agentRoles` 的键。设置 `"followCurrentAgent": true` 的条目应将 `agent` 和 `model` 留空，实际使用时才确定 Agent。指定了 Agent 的条目也可以指定模型。
-
-```json
-{
-  "agentRoles": {
-    "Code review": {
-      "agent": "opencode",
-      "model": "",
-      "prompt": "Review changes for correctness. Cite specific files and explain each finding."
-    }
-  }
-}
-```
-
-在 **圆桌会议 → 邀请参会成员** 中选择角色。即使多个角色使用同一个 Agent，每位成员也会使用各自保存的提示词和模型。
-
-`model` 留空时使用 Agent 的默认模型。要指定模型，请输入该 Agent 支持的完整模型 ID。显式指定模型要求 ACP 适配器声明支持模型选择，或要求 CLI Agent 的参数数组包含 `{model}` 字面占位符，例如 `args: ["--print", "--model", "{model}"]`。FiveLeaf 将占位符替换为单个参数值，直接执行程序。模型不受支持或缺少占位符时，FiveLeaf 会阻止发送并保留草稿。如果 CLI 模板含有 `{model}`，必须为角色显式指定模型。若要沿用 CLI 的默认参数，请使用不含占位符的 Agent 定义。
-
-在空闲的 ACP 单聊里，通过输入框的 **模型** 菜单选择模型。输入框下方的上下文指示器显示适配器上报的 token 用量和容量。适配器尚未上报用量时，显示 **上下文 —**。
-
-角色名称可以包含中文和空格。最多支持 128 个角色，每个角色的提示词最多 64 KiB。绑定的 Agent 缺失或已停用时，角色仍会保留并显示，但无法发送消息。更改角色名称会创建新的对话目标，原会话保留历史，继续发送前需选择可用目标。`agentRoles` 属于用户设置，仓库的 `.fiveleaf/settings.json` 无法覆盖。
-
-<a name="share-roles-and-create-them-from-an-agent"></a>
-
-### 分享角色和通过 Agent 创建角色
-
-在 **设置 → Agent → 角色列表** 中选择 **导出角色…**，会保存 `fiveleaf-roles.json`。文件包含你的命名角色和全部内置预设。每个预设都带有稳定 ID、本地化的 `name` 和 `defaultPrompt`，以及已保存的 `agent`、`model` 或 `prompt` 覆盖项。本地化字段供参考，要修改预设提示词请设置 `prompt`。显式设置 `""` 会清空提示词。**导入角色…** 也可以读取第 1 到 4 版 Agent 配置文件里的角色定义。导出 Agent 注册及其环境变量时，使用单独的 Agent 配置导出入口。
-
-有 Shell 访问权限的 Agent 可以一次创建多个命名角色。`roles` 的键是角色名称。设置 `followCurrentAgent` 可以使用当前可用的 Agent，也可以提供 `agent` ID 和可选的 `model` 来指定 Agent 和模型。
-
-```sh
-ff roles import - <<'JSON'
-{
-  "version": 1,
-  "roles": {
-    "Keyboard reviewer": {"followCurrentAgent": true, "prompt": "Check focus after each action."},
-    "Upgrade tester": {"followCurrentAgent": true, "prompt": "Try the upgrade on a copy of the old profile."}
-  }
-}
-JSON
-ff roles export > roles.json
-ff roles import roles.json
-```
-
-`ff roles list` 输出与 **导出角色…** 相同的角色包。导入成功时，会输出新建的命名角色数和已应用的预设覆盖项数，例如 `{"created":2,"presetsApplied":0}`。再次导入相同定义时，两项计数都为零。如果任何定义有冲突或条目无效，整个批次会被拒绝。每个文件或请求负载限 1 MiB，每份用户配置最多保存 128 个命名角色。
-
-要直接调用本地 JSON API，请保持 FiveLeaf 运行，并连接到 `ff roles socket` 输出的 Unix 套接字。每个连接发送一个以换行符结尾的 JSON 对象，读取响应后再关闭套接字。套接字仅供当前用户访问。`list` 和 `export` 将角色包放在 `data` 中。`import` 接收同样的角色包，并在 `data` 中返回计数。失败时返回 `error` 字符串。下面的请求会创建一个命名角色。
-
-```json
-{"roles":{"action":"import","bundle":{"version":1,"roles":{"Release reviewer":{"followCurrentAgent":true,"prompt":"Verify the release notes."}}}}}
-```
 
 <a name="example"></a>
 

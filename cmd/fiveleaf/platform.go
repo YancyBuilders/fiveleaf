@@ -23,6 +23,7 @@ func macKeys() bool { return hostOS == "darwin" }
 // they are not macOS's with Control for Command: VS Code's, "" for none.
 // Control and Alt together are AltGr there, which types text.
 var otherAccels = map[string]string{
+	"agent.addSelection":     "Ctrl+Shift+L",
 	"task.spawn":             "Ctrl+Shift+B",
 	"edit.findNext":          "F3",
 	"edit.findPrev":          "Shift+F3",

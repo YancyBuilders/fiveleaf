@@ -76,7 +76,7 @@ func (a *app) agentTranscript(c *ui.Context, r *agentChat, p *palette) {
 	}
 	empty := last < 0 && len(r.tools) == 0 && len(r.plan) == 0 && len(r.permissions) == 0 &&
 		len(r.authMethods) == 0 && r.err == "" && !r.busy && !r.connecting && r.contextLoading == 0
-	needsSetup := !r.hasRole() && len(a.agentProviders()) == 0
+	needsSetup := len(a.agentProviders()) == 0
 	transcript := ui.Scroll(c.Key("agent-transcript")).TrackScroll(&r.scroll).Grow(1).MinHeight(0).Padding(agentTranscriptInset, 0)
 	if empty && (needsSetup || a.agentTargetAvailable(r)) {
 		transcript.Padding(0)
@@ -98,15 +98,7 @@ func (a *app) agentTranscript(c *ui.Context, r *agentChat, p *palette) {
 			Padding(0, agentTranscriptInset).Gap(14)
 		bodyY := body.Bounds().Y
 		body.Children(func() {
-			if r.hasRole() && !a.agentTargetAvailable(r) {
-				_, _, err := a.resolveAgentRole(r)
-				if err != nil && r.err != err.Error() {
-					ui.Text(c, err.Error()).FontSize(12).TextColor(p.dangerFg)
-				}
-				if actionButton(c.Key("configure-role"), locales.AgentRolesConfigure(), iconSettings).AlignSelf(ui.Start).Clicked() {
-					a.post(func() { a.host.showSettings(settings.CatAgent, "agentRolePresets") })
-				}
-			} else if needsSetup {
+			if needsSetup {
 				ui.Text(c, locales.AgentNoProviders()).FontSize(12).TextColor(p.muted)
 				a.agentSetupActions(c, ui.Start)
 			}

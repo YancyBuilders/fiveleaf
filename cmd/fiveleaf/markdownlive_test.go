@@ -203,7 +203,7 @@ func TestLivePreview(t *testing.T) {
 	d := a.activeEditor()
 	hs.until("Live Preview parsed", func() bool {
 		l := d.document.live
-		return a.livePreview(d) && l != nil && l.doc != nil && !l.quick && len(d.liveHits) == 1
+		return a.livePreview(d) && l != nil && l.doc != nil && len(d.liveHits) == 1
 	})
 	var cell ui.Rect
 	hs.until("a visible, measured table cell", func() bool {
@@ -228,6 +228,7 @@ func TestLivePreview(t *testing.T) {
 
 	// The wheel over the table scrolls the text, as over its text.
 	before := d.vscroll.Y
+	d.pinFrame, d.pinY = a.frame-1, before
 	hs.tt.Scroll(cell.X+cell.W/2, cell.Y+cell.H/2, 0, 40)
 	hs.settle()
 	if d.vscroll.Y <= before {
@@ -363,7 +364,7 @@ func TestLiveMarkersHoldStill(t *testing.T) {
 	d := a.activeEditor()
 	hs.until("Live Preview parsed", func() bool {
 		l := d.document.live
-		return a.livePreview(d) && l != nil && l.doc != nil && !l.quick
+		return a.livePreview(d) && l != nil && l.doc != nil
 	})
 	runeOf := func(s string) int { return len([]rune(src[:strings.Index(src, s)])) }
 	x := func(at int) float32 {
@@ -426,7 +427,7 @@ func TestLiveTableKeepsFollowingTextInPlace(t *testing.T) {
 	a.openFile(path, true)
 	d := a.activeEditor()
 	l := func() *liveState { return d.document.live }
-	hs.until("the table rendered", func() bool { return l() != nil && l().doc != nil && !l().quick && len(d.liveViews) == 1 })
+	hs.until("the table rendered", func() bool { return l() != nil && l().doc != nil && len(d.liveViews) == 1 })
 	hs.settle()
 	end := d.buf.Snapshot().LineCount() - 2
 	drawn := d.lines.Top(end)
@@ -511,7 +512,7 @@ func TestLiveCalloutFolds(t *testing.T) {
 	a.settings.MarkdownMode = "live"
 	a.openFile(path, true)
 	d := a.activeEditor()
-	hs.until("parsed", func() bool { l := d.document.live; return l != nil && l.doc != nil && !l.quick })
+	hs.until("parsed", func() bool { l := d.document.live; return l != nil && l.doc != nil })
 	hs.settle()
 	end := d.buf.Snapshot().LineCount() - 2
 	title := 2
@@ -699,7 +700,7 @@ func TestLiveLinkHover(t *testing.T) {
 	a.settings.MarkdownMode = "live"
 	a.openFile(path, true)
 	d := a.activeEditor()
-	hs.until("parsed", func() bool { l := d.document.live; return l != nil && l.doc != nil && !l.quick })
+	hs.until("parsed", func() bool { l := d.document.live; return l != nil && l.doc != nil })
 	hs.settle()
 	_, y0, h, ok := d.lines.Caret(0)
 	if !ok {
@@ -744,7 +745,7 @@ func openLive(t *testing.T, hs *harness, name, src string, blocks int) *editor {
 	d := hs.a.activeEditor()
 	hs.until("Live Preview parsed", func() bool {
 		l := d.document.live
-		return l != nil && l.doc != nil && !l.quick && len(d.liveViews) == blocks
+		return l != nil && l.doc != nil && len(d.liveViews) == blocks
 	})
 	hs.settle()
 	return d
@@ -879,7 +880,7 @@ func TestLiveHeadingGaps(t *testing.T) {
 	d := a.activeEditor()
 	hs.until("Live Preview parsed", func() bool {
 		l := d.document.live
-		return a.livePreview(d) && l != nil && l.doc != nil && !l.quick
+		return a.livePreview(d) && l != nil && l.doc != nil
 	})
 	hs.place(d, len("# Top\n\nt"), len("# Top\n\nt"))
 	hs.settle()

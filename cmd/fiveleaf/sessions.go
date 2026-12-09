@@ -18,9 +18,7 @@ import (
 
 	"fiveleaf/internal/agents"
 	"fiveleaf/internal/bg"
-	"fiveleaf/internal/roundtable"
 	"fiveleaf/locales"
-	uiicons "github.com/smallnest/uix/components/lucide"
 )
 
 // The Sessions view lists the sessions of the coding agents on this
@@ -48,7 +46,6 @@ const (
 // sessionsState is the Sessions view: its query, which folders, the
 // sessions read and those running in a FiveLeaf terminal.
 type sessionsState struct {
-	meetingList  meetingSidebarState
 	query        string
 	harness      agents.Harness
 	ambiguous    map[string]bool
@@ -84,11 +81,9 @@ type sessionsState struct {
 	read bg.Poller[string]
 	// readAgain has the sessions read again once the reading going ends,
 	// as the agents changed meanwhile.
-	readAgain        bool
-	sessions         []agents.Session
-	loaded           bool
-	meetingLibraries map[string]roundtable.Library
-	meetingReadErr   error
+	readAgain bool
+	sessions  []agents.Session
+	loaded    bool
 	// version counts the sessions read, and rows are the sessions shown
 	// as of rowsKey.
 	version int
@@ -171,9 +166,8 @@ func (a *app) readSessions() {
 	if st.read.Start(root, sessionsEvery) {
 		e := a.agentEnv()
 		version := st.version
-		dataDir, folders := a.roundtableDataDir(), a.meetingProjectFolders()
 		bg.Go(func() {
-			ss, libraries, err := withMeetingHistory(agentScanner.Scan(e), dataDir, folders)
+			ss := agentScanner.Scan(e)
 			a.post(func() {
 				if !st.read.Done(root) || a.root != root {
 					return
@@ -186,7 +180,6 @@ func (a *app) readSessions() {
 				if hidden := a.settings.RemovedAgentSessions; len(hidden) > 0 {
 					ss = slices.DeleteFunc(ss, func(s agents.Session) bool { return hidden[s.Key()] })
 				}
-				st.meetingLibraries, st.meetingReadErr = libraries, err
 				st.sessions, st.loaded = ss, true
 				st.version++
 				a.placeLive(time.Now())
@@ -311,7 +304,6 @@ func (a *app) ownAgents() []liveAgent {
 // change: after the reading going, if one is.
 func (a *app) readSessionsNow() {
 	st := &a.sessions
-	st.meetingList.expire()
 	if st.read.Running() {
 		st.readAgain = true
 	} else {
@@ -358,7 +350,7 @@ func (a *app) sessionRows() []agents.Session {
 		if st.harness != "" && s.Harness != st.harness || len(words) > 0 && !agents.HasWords(st.texts[i], words) {
 			continue
 		}
-		if !all && !sessionInProject(s, a.root) {
+		if !all && !s.In(a.root) {
 			continue
 		}
 		rows = append(rows, s)
@@ -888,10 +880,6 @@ func (st *sessionsState) noteChoice(lines []sessionLine) {
 // sessionsView is the Sessions view: the query, which folders, and the
 // sessions.
 func (a *app) sessionsView(c *ui.Context) {
-	if meeting := a.meetingListWindow(); meeting != nil {
-		a.meetingSidebar(c, meeting)
-		return
-	}
 	p := a.pal
 	st := &a.sessions
 	a.readSessions()
@@ -931,9 +919,6 @@ func (a *app) sessionsView(c *ui.Context) {
 			a.sessionsScope(c.Key("sessions-scope"))
 		}
 		a.sessionsFilters(c)
-		if st.meetingReadErr != nil && (st.harness == "" || st.harness == meetingHistorySource) {
-			ui.Text(c, locales.SessionsMeetingReadFailed(st.meetingReadErr.Error())).FontSize(11).TextColor(p.dangerFg).Selectable()
-		}
 	})
 	if !st.loaded {
 		a.sessionsSkeleton(c)
@@ -1093,11 +1078,7 @@ func (a *app) sessionsView(c *ui.Context) {
 			if st.row < 0 || st.row >= len(rows) || !rows[st.row].session() {
 				return false
 			}
-			if line := rows[st.row]; line.s.Harness == meetingHistorySource {
-				a.copySessionIDs(st.pickedSessions(rows, line))
-			} else {
-				a.copyText(a.agentEnv().ResumeCommand(line.s))
-			}
+			a.copyText(a.agentEnv().ResumeCommand(rows[st.row].s))
 			return true
 		}
 		return false
@@ -1185,9 +1166,6 @@ func (a *app) sessionsEmpty(c *ui.Context) {
 	st := &a.sessions
 	if st.query != "" || st.harness != "" {
 		msg := locales.SessionsNoMatch()
-		if st.harness == meetingHistorySource && st.query == "" {
-			msg = locales.SessionsNoMeetings()
-		}
 		ui.Text(c, msg).FontSize(12).TextColor(p.muted).Padding(10, 18, 0, 18)
 		return
 	}
@@ -1250,15 +1228,11 @@ func (a *app) sessionRow(c *ui.Context, l sessionLine, now time.Time, choice *se
 		if going {
 			return
 		}
-		meeting := s.Harness == meetingHistorySource
 		label := locales.SessionsResume()
-		if meeting {
-			label = locales.SessionsOpenMeeting()
-		}
 		if m.Item(label).Shortcut(0, ui.KeyEnter).Chosen() {
 			*action = func() { a.resumeSession(s) }
 		}
-		if !meeting {
+		{
 			m.Submenu(locales.SessionsContinueWith(), func(menu *ui.Menu) { a.sessionContinueMenu(menu, s, action) })
 			m.Separator()
 			if m.Item(locales.SessionsCopyCommand()).Shortcut(ui.Cmd, ui.KeyC).Chosen() {
@@ -1274,14 +1248,6 @@ func (a *app) sessionRow(c *ui.Context, l sessionLine, now time.Time, choice *se
 		}
 		if m.Item(label).Chosen() {
 			*action = func() { a.copySessionIDs(ids) }
-		}
-		if meeting {
-			library := st.meetingLibraries[s.Root]
-			m.Separator()
-			if a.meetingDeleteItem(m, library, s.ID) {
-				*action = func() { a.askDeleteMeetingRecord(library, s.ID, s.Label()) }
-			}
-			return
 		}
 		// What was said in it, of an agent that keeps it in a file.
 		m.Separator()
@@ -1529,11 +1495,7 @@ func (a *app) sessionLook(l sessionLine) *sessionLook {
 		tip:   s.Dir + "\n" + s.ID + "\n" + dateTime(s.Updated.Local()),
 		live:  liveKey(s.Harness, s.ID),
 	}
-	if s.Harness == meetingHistorySource {
-		lk.icon, lk.tint = uiicons.UsersRound(), p.accent
-	} else {
-		lk.icon, lk.tint = agentIcon(p, s.Harness)
-	}
+	lk.icon, lk.tint = agentIcon(p, s.Harness)
 	if why := a.sessionWhy(s, words); why != "" {
 		lk.why = wordSpans(why, words, p.muted, p.text)
 	}
@@ -1617,12 +1579,6 @@ func snippetAt(text string, i, n int) string {
 // sessionActions are the buttons of a session's row: one resumes it, the
 // other copies the command that does.
 func (a *app) sessionActions(c *ui.Context, s agents.Session, action *func()) {
-	if s.Harness == meetingHistorySource {
-		if a.smallButton(c, uiicons.UsersRound(), locales.SessionsOpenMeeting()) {
-			*action = func() { a.resumeMeeting(s) }
-		}
-		return
-	}
 	if a.smallButton(c, iconMessageText, locales.SessionsResume()) {
 		*action = func() { a.resumeSession(s) }
 	}
@@ -1691,9 +1647,7 @@ func wordSpans(text string, words []string, normal, hit ui.Color) []ui.Span {
 // lists every folder's.
 func (a *app) sessionMeta(s agents.Session) string {
 	parts := []string{s.Harness.Name()}
-	if s.Harness == meetingHistorySource {
-		parts = []string{locales.SessionsRoundtable(), s.Prompt}
-	} else if base := filepath.Base(s.Root); s.Root != "" && base != ".claude" {
+	if base := filepath.Base(s.Root); s.Root != "" && base != ".claude" {
 		parts = append(parts, cmp.Or(strings.TrimPrefix(base, ".claude-"), base))
 	}
 	if (a.sessions.all == 1 || a.root == "") && s.Dir != "" {
@@ -1742,13 +1696,6 @@ func (a *app) copyTranscript(path string) {
 }
 
 func (a *app) resumeSession(s agents.Session) {
-	if !agentCapabilityEnabled && s.Harness != meetingHistorySource {
-		return
-	}
-	if s.Harness == meetingHistorySource {
-		a.resumeMeeting(s)
-		return
-	}
 	a.continueSessionWith(s, "")
 }
 
@@ -1758,10 +1705,6 @@ func (a *app) showSessions() {
 	a.window.SidebarClosed, a.window.SidebarView = false, "sessions"
 	a.agent.focusNext = false
 	a.settings.Changed()
-	if window := a.activeRoundtableTab(); window != nil {
-		window.input.CancelFocus()
-		window.tab.tool.pane.CancelFocus()
-	}
 	a.sessions.input.Focus()
 	a.invalidate()
 }

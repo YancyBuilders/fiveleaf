@@ -352,9 +352,8 @@ func liveTableBlock(src []byte, table *east.Table, off int, runeAt, lineStart, l
 }
 
 // parseLive parses source, the text of the Markdown document at path,
-// for Live Preview, from and into the cache. Unless full is set, it is
-// quick, for the first frame to show: it draws no picture, formula or
-// block, which show as their source until a full parse.
+// for Live Preview, from and into the cache. A partial parse skips
+// pictures, formulas and rendered blocks.
 func parseLive(source string, path, root string, full bool, cache *markdownCache) *liveDoc {
 	images := full
 	src := []byte(source)
@@ -638,6 +637,7 @@ func parseLive(source string, path, root string, full bool, cache *markdownCache
 					}
 					switch {
 					case image.bitmap != nil:
+						image.image, image.text = dest, string(x.Text(src))
 						add(liveSpan{start: s, end: e, kind: liveObject, from: s, to: e, obj: objImage, drawn: &livePicture{image: image, dest: dest}})
 					case images && markdownFetching(dest):
 						// A picture of the web on its way: a card in its place.
@@ -1248,8 +1248,10 @@ func liveWikiLink(src []byte, s, e int, x *wikiLinkNode, path, root string, imag
 	}
 	if x.embed && images && x.target != "" {
 		if file := wikiLinkFile(root, path, x.target); file != "" && isImage(file) {
-			image := markdownPicture(cache, used, path, root, wikiLinkDest(path, file, ""))
+			dest := wikiLinkDest(path, file, "")
+			image := markdownPicture(cache, used, path, root, dest)
 			if image.bitmap != nil {
+				image.image = dest
 				sp := liveSpan{start: s, end: e, kind: liveObject, from: s, to: e, obj: objImage, drawn: &livePicture{image: image}}
 				w, _, _ := strings.Cut(x.label, "x")
 				if n, err := strconv.Atoi(w); err == nil && n > 0 {

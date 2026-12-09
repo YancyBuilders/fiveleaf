@@ -2,15 +2,156 @@ package main
 
 import (
 	"image"
+	"os"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"fiveleaf/internal/settings"
 	"fiveleaf/locales"
 
 	"github.com/egoist/mygo/ui"
 )
+
+func openLiveBeforeRender(t *testing.T, hs *harness, source string) *editor {
+	t.Helper()
+	hs.a.settings.MarkdownMode = "live"
+	path := hs.path("opening.md")
+	if err := os.WriteFile(path, []byte(source), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	hs.a.openFile(path, true)
+	ed := hs.a.activeEditor()
+	ed.document.live = &liveState{running: true}
+	for deadline := time.Now().Add(settleTimeout); ed.unread(); {
+		if time.Now().After(deadline) {
+			t.Fatal("the file did not load")
+		}
+		time.Sleep(time.Millisecond)
+		hs.tt.Frame()
+	}
+	return ed
+}
+
+func TestLiveOpenWaitsForRenderedContent(t *testing.T) {
+	const cell = "First rendered cell"
+	const start = "# Opening note\n\n| Heading | State |\n| --- | --- |\n| " + cell + " | Ready |\n\n" +
+		"```mermaid\nflowchart LR\n  Start --> Finish\n" +
+		"  %% drawing notes\n  %% drawing notes\n  %% drawing notes\n  %% drawing notes\n```\n"
+	for _, size := range []string{"small", "large"} {
+		t.Run(size, func(t *testing.T) {
+			hs := newHarness(t, false)
+			tt := hs.tt
+			source := start
+			if size == "large" {
+				source += strings.Repeat("\nMore paragraphs.\n", 16_000)
+			}
+			ed := openLiveBeforeRender(t, hs, source)
+			label := locales.EditorLabel(ed.name())
+			if tt.HasText(label) {
+				t.Fatal("Live Preview displayed its text area before the drawing was ready")
+			}
+
+			ed.document.live.running = false
+			deadline := time.Now().Add(settleTimeout)
+			for !tt.HasText(label) && time.Now().Before(deadline) {
+				time.Sleep(time.Millisecond)
+				step(tt)
+			}
+			if !tt.Focused(label) {
+				t.Fatal("the editor did not take focus when shown")
+			}
+			cellBox, ok := tt.Find(cell)
+			if !ok || markdownPixelInk(tt.Image(), cellBox) < 1000 {
+				t.Fatal("the first visible frame did not draw the table")
+			}
+			diagramBox, ok := tt.Find("mermaid")
+			if !ok || markdownPixelInk(tt.Image(), diagramBox) < 1000 {
+				t.Fatal("the first visible frame did not draw the diagram")
+			}
+			tt.Advance(motionShow)
+			if later, _ := tt.Find("mermaid"); later != diagramBox {
+				t.Fatalf("the diagram moved after showing, from %v to %v", diagramBox, later)
+			}
+		})
+	}
+}
+
+func TestLiveOpenKeepsFocusAfterClickInAnotherEditor(t *testing.T) {
+	hs, left := editHarness(t, "left.txt", "Keep typing here.")
+	hs.a.splitRight()
+	hs.settle()
+	ed := openLiveBeforeRender(t, hs, "# Opening note\n\n| Heading | State |\n| --- | --- |\n| Second editor | Ready |\n")
+	label := locales.EditorLabel(left.name())
+	if err := hs.tt.Click(label); err != nil {
+		t.Fatal(err)
+	}
+	if !hs.tt.Focused(label) {
+		t.Fatal("clicking the left editor did not focus it")
+	}
+	ed.document.live.running = false
+	hs.until("the right preview", func() bool { return hs.tt.HasText("Second editor") })
+	if !hs.tt.Focused(label) {
+		t.Fatal("the completed preview took focus back from the left editor")
+	}
+}
+
+func TestLiveOpenShowsRestoredScrollOnFirstPaint(t *testing.T) {
+	const marker = "Section target"
+	part := "# Section\n\n" + strings.Repeat("Paragraph text with **bold** and words for the next line.\n\n", 10) +
+		"| Column A | Column B |\n| --- | --- |\n| Test line one | Some data to read |\n\n"
+	source := strings.Repeat(part, 4) + strings.Replace(part, "Test line one", marker, 1) + strings.Repeat(part, 5)
+	hs := newHarness(t, false)
+	a := hs.a
+	var ed *editor
+	var tt *ui.Tester
+	var firstCell ui.Rect
+	var firstScroll float32
+	var painted, sawCell bool
+	tt = ui.NewTester(func(c *ui.Context) {
+		a.view(c)
+		if ed != nil && ed.liveReady && !painted {
+			ui.Overlay(c, func() {
+				ui.Box(c).Size(1, 1).PassThrough().Draw(func(*ui.Painter, ui.Rect) {
+					painted, firstScroll = true, ed.vscroll.Y
+					firstCell, sawCell = tt.Find(marker)
+				})
+			})
+		}
+	}, 1200, 760)
+	hs.tt = tt
+	a.settings.MarkdownMode = "live"
+	firstPath, restoredPath := hs.path("first.md"), hs.path("restored.md")
+	for _, path := range []string{firstPath, restoredPath} {
+		if err := os.WriteFile(path, []byte(source), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a.openFile(firstPath, true)
+	previous := a.activeEditor()
+	hs.until("the first preview settles", func() bool { return previous.liveReady && previous.pinFrame == 0 })
+	at := strings.Index(source, marker)
+	previous.vscroll.Y = previous.lines.Top(strings.Count(source[:at], "\n")-7) + editorPadY
+	hs.settle()
+	if !tt.HasText(marker) {
+		t.Fatal("the target cell is outside the saved viewport")
+	}
+	selection := strings.LastIndex(source[:at], "Paragraph text")
+	scroll := previous.vscroll.Y
+	a.openFile(restoredPath, true)
+	ed = a.activeEditor()
+	a.restoreTab(a.activeTab(), settings.Tab{Live: true, ScrollY: scroll, Sel: [2]int{selection, selection}})
+	hs.until("the restored preview", func() bool { return painted })
+	hs.settle()
+	last, ok := tt.Find(marker)
+	if !painted || !sawCell || !ok || !near(firstScroll, ed.vscroll.Y) || !near(firstCell.Y, last.Y) {
+		t.Fatalf("the restored view moved after showing: scroll %.1f to %.1f, cell y %.1f to %.1f", firstScroll, ed.vscroll.Y, firstCell.Y, last.Y)
+	}
+	if ed.sel != [2]int{selection, selection} || !near(ed.vscroll.Y, scroll) {
+		t.Fatalf("the view did not restore scroll %.1f and caret %d: %.1f at %v", scroll, selection, ed.vscroll.Y, ed.sel)
+	}
+}
 
 func markdownPixelInk(frame *image.RGBA, bounds ui.Rect) float64 {
 	var ink float64

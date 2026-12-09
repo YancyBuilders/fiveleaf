@@ -1,5 +1,3 @@
-//go:build fiveleaf_agents
-
 package main
 
 // Latency budgets: what a person feels as the app's speed, measured as
@@ -245,7 +243,7 @@ func bigNote(hs *harness) *editor {
 	hs.a.settings.MarkdownMode = "live"
 	hs.a.openFile(hs.path("big.md"), true)
 	d := hs.a.activeEditor()
-	hs.until("the note parsed", func() bool { l := d.document.live; return l != nil && l.doc != nil && !l.quick })
+	hs.until("the note parsed", func() bool { l := d.document.live; return l != nil && l.doc != nil })
 	d.vscroll.Y = 40000
 	hs.settle()
 	return d

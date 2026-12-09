@@ -32,7 +32,7 @@ Enable **Settings → Appearance → Material → Mica Material** to add frosted
 
 ![Colored light moves behind the editor, then particles form a five-leaf emblem in an Agent chat](docs/media/fiveleaf-mica.gif)
 
-Open an Agent chat or a roundtable conversation to see the five-leaf particle emblem form. Move the pointer across it and nearby particles scatter, then gather again. [Mica settings](docs/SETTINGS.md#the-rest)
+Open an Agent chat to see the five-leaf particle emblem form. Move the pointer across it and nearby particles scatter, then gather again. [Mica settings](docs/SETTINGS.md#the-rest)
 
 ## Native Helix keys
 
@@ -63,12 +63,6 @@ FiveLeaf connects to Agent Client Protocol (ACP) adapters and can also launch re
 ![An Agent chat beside the editor attaches caret.go with @ and streams a reply about the code](docs/media/fiveleaf-agent.gif)
 
 *The demo uses a local scripted ACP adapter and a copy of FiveLeaf's source.*
-
-### Check a change with a roundtable
-
-Open **Agent Sessions → Roundtable**, then choose **New roundtable → Use a template… → Implementation verification** to prefill an implementer, a test engineer and a reviewer. For a change to the caret, add a brief such as “Verify that keyboard navigation works with Reduce Motion enabled.” An AI or human chair can direct the discussion.
-
-Pin requirements in **Group memory**. Open **Execution Graph** to inspect assignments, tool activity and handoffs. From a conclusion, choose **Continue with an Agent…** to prepare a follow-up draft. Reopen saved meetings from the sidebar or export their transcripts as Markdown. [Roundtables](docs/AGENTS-ACP.md#hold-a-roundtable)
 
 ### Request completions and commit drafts
 

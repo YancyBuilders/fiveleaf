@@ -62,7 +62,7 @@ ff plugin remove material-icons
 
 ### 工具箱
 
-在 **设置 → 插件 → 工具** 中启用工具。点击 **Agent 会话** 旁的 **工具箱** 按钮，或在命令面板输入 `$`。按名称或功能搜索，再按 `Enter` 将工具打开为编辑器标签页。再次选中该工具会切回已打开的标签页，并保留输入。在官方工具中，选择 **切换工具** 或按 `Cmd+K`（Windows 和 Linux 用 `Ctrl+K`）即可打开命令面板。点击对应标签页的关闭按钮即可关闭工具。
+在 **设置 → 插件 → 工具** 中启用工具，再在命令面板输入 `$` 列出工具。按名称或功能搜索，再按 `Enter` 将工具打开为编辑器标签页。再次选中该工具会切回已打开的标签页，并保留输入。在官方工具中，选择 **切换工具** 或按 `Cmd+K`（Windows 和 Linux 用 `Ctrl+K`）即可打开命令面板。点击对应标签页的关闭按钮即可关闭工具。
 
 - **Timestamp** 提供时间戳转换、时区换算和日期计算。
 - **Base64** 可将 UTF-8 文本编码为 Base64，也可将 Base64 解码为文本。
@@ -232,7 +232,7 @@ word-stats/
 | `debugAdapters` | 供 **运行和调试** 使用的 DAP 服务器，包括语言 ID、传输方式和启动或附加参数 |
 | `toolbox` | 工具箱中的工具，包括 `page`、`title` 和可搜索的 `features` |
 | `agents` | 在 **Agent 会话** 中列出和恢复会话的编码 Agent，见下文 |
-| `agentServers` | 聊天和圆桌会议使用的 ACP 或 CLI Agent，可声明命令、环境和路由标签，无需 `main` |
+| `agentServers` | 聊天使用的 ACP 或 CLI Agent，可声明命令、环境和路由标签，无需 `main` |
 
 <a name="keyboard-shortcuts"></a>
 
@@ -685,7 +685,7 @@ agents.register("pi.agent", async () => {
 
 ### ACP Agent 服务
 
-**Agent** 界面通过 [Agent Client Protocol](https://agentclientprotocol.com/) 连接 Agent，也可以运行一次性的 CLI 命令。两种 Agent 都能参加独立的圆桌会议。声明 Agent 服务无需 JavaScript 入口文件或会话扫描器。
+**Agent** 界面通过 [Agent Client Protocol](https://agentclientprotocol.com/) 连接 Agent，也可以运行一次性的 CLI 命令。声明 Agent 服务无需 JavaScript 入口文件或会话扫描器。
 
 ```json
 {
@@ -709,7 +709,7 @@ agents.register("pi.agent", async () => {
 
 使用 `npx` 等启动器时，将 `localCommand` 设为同时必须安装的 Agent CLI。FiveLeaf 在启用插件前会检查两个可执行文件。`localCommandEnv` 可以指定一个保存 Agent 可执行文件路径的环境变量，例如 Codex 使用的 `CODEX_PATH`。
 
-可选字段与[用户级 Agent 设置](SETTINGS.zh-CN.md#acp-agents)一致，包括 `protocol`（默认 `acp`，也可为 `cli`）、`workingDirectory`、`capabilities`、`disabled`、`timeoutSeconds`（默认 120 秒）以及仅 CLI 支持的 `promptArgument`。相对工作目录以项目为起点。ACP 会话和编辑器的文件访问范围仍以原有边界为准。`code`、`reasoning` 和 `search` 等标签用来选择下一位圆桌发言者，本身不授予权限。CLI 默认从标准输入接收提示词。`promptArgument` 为 `true` 时，提示词会作为一个完整的参数追加到命令末尾。命令必须以非交互方式运行，并在回复后退出。
+可选字段与[用户级 Agent 设置](SETTINGS.zh-CN.md#acp-agents)一致，包括 `protocol`（默认 `acp`，也可为 `cli`）、`workingDirectory`、`capabilities`、`disabled`、`timeoutSeconds`（默认 120 秒）以及仅 CLI 支持的 `promptArgument`。相对工作目录以项目为起点。ACP 会话和编辑器的文件访问范围仍以原有边界为准。`code`、`reasoning` 和 `search` 等标签本身不授予权限。CLI 默认从标准输入接收提示词。`promptArgument` 为 `true` 时，提示词会作为一个完整的参数追加到命令末尾。命令必须以非交互方式运行，并在回复后退出。
 
 在 **设置 → 插件** 中安装并启用 Agent，再在聊天中选用它。
 

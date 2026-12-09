@@ -61,7 +61,7 @@ func markdownScrollSplit(t testing.TB, source, marker string) (*harness, *editor
 	hs.place(left, 0, 0)
 	left.vscroll.Focus()
 	hs.until("independent source and live preview", func() bool {
-		return hs.a.activeEditor() == left && right.document.live != nil && !right.document.live.quick && right.document.live.doc != nil
+		return hs.a.activeEditor() == left && right.document.live != nil && right.document.live.doc != nil
 	})
 	markerIndex := strings.Index(source, marker)
 	if markerIndex < 0 {

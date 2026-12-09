@@ -76,9 +76,9 @@ enable it on the **Plugins** page or set `"enabled": true` in its settings. See 
 
 ### Toolbox
 
-Enable a tool under **Settings → Plugins → Tools**. Open the **Toolbox** button beside **Sessions**, or type `$`
-in the command palette. Search by name or feature and press `Enter` to open the tool in an editor tab. Selecting it
-again brings its tab forward with your input intact. Use **Switch Tool** or `Cmd+K` (`Ctrl+K` on Windows and Linux)
+Enable a tool under **Settings → Plugins → Tools**, then type `$` in the command palette to list the tools.
+Search by name or feature and press `Enter` to open the tool in an editor tab. Selecting it again brings its tab
+forward with your input intact. Use **Switch Tool** or `Cmd+K` (`Ctrl+K` on Windows and Linux)
 in an official tool to open the palette. Close the tool with its tab's close button.
 
 - **Timestamp** includes timestamp conversion, time zones and a date calculator.
@@ -248,7 +248,7 @@ languages plugins declare.
 | `debugAdapters`   | DAP servers for **Run and Debug** with language IDs, a transport and launch or attach arguments |
 | `toolbox`         | A Toolbox tool: its `page`, `title` and searchable `features`                             |
 | `agents`          | Coding agents whose sessions the **Sessions** view lists and resumes; see below                 |
-| `agentServers`    | ACP/CLI agents for chat and roundtables: commands, environment and routing tags; no `main` needed |
+| `agentServers`    | ACP/CLI agents for chat: commands, environment and routing tags; no `main` needed |
 
 #### Keyboard shortcuts
 
@@ -784,7 +784,7 @@ off takes its agents and their sessions with it.
 ### ACP agent servers
 
 The **Agent** view connects to agents using the [Agent Client Protocol](https://agentclientprotocol.com/)
-or runs one-shot CLI commands. Both can participate in a separate roundtable window.
+or runs one-shot CLI commands.
 An agent server declaration needs no JavaScript entry point or session scanner:
 
 ```json
@@ -818,8 +818,7 @@ variable with the agent's executable path, such as `CODEX_PATH` for Codex.
 Optional fields match the user-level [agent settings](SETTINGS.md#acp-agents): `protocol` (`acp` by default,
 or `cli`), `workingDirectory`, `capabilities`, `disabled`, `timeoutSeconds` (default 120) and CLI-only
 `promptArgument`. Relative working directories resolve from the project; they do not change the ACP session
-or editor file boundary. Tags such as `code`, `reasoning` and `search` choose the next roundtable speaker
-and grant no permissions. CLI receives its prompt on stdin unless `promptArgument` is true, which appends
+or editor file boundary. Tags such as `code`, `reasoning` and `search` grant no permissions. CLI receives its prompt on stdin unless `promptArgument` is true, which appends
 it as one final argument. Commands must run non-interactively and exit after replying.
 
 Install and enable an agent in **Settings → Plugins**, then select it in chat.

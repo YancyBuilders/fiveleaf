@@ -31,6 +31,10 @@ type debugWorkspace struct {
 	settings   pluginCommandSettings
 }
 
+func isDelveAdapter(provider *plugin.Plugin, adapter *plugin.DebugAdapterContrib) bool {
+	return provider != nil && adapter != nil && provider.Name == "debug-go" && adapter.ID == "debug-go.dlv"
+}
+
 func debugRebasePath(file, from, to string) string {
 	if from != to && from != "" && to != "" {
 		if relative, err := filepath.Rel(from, file); err == nil && filepath.IsLocal(relative) {
@@ -111,6 +115,11 @@ func (workspace debugWorkspace) resolve(ctx context.Context, adapter *plugin.Deb
 	if _, err := workspace.expandValue(launch.Launch); err != nil {
 		return launch, err
 	}
+	if isXMakeAdapter(workspace.provider, adapter) {
+		if err := workspace.resolveXMake(ctx, &launch); err != nil {
+			return launch, err
+		}
+	}
 	if _, set := launch.Launch["request"]; !set {
 		launch.Launch["request"] = request
 	}
@@ -118,6 +127,16 @@ func (workspace debugWorkspace) resolve(ctx context.Context, adapter *plugin.Deb
 	case "launch":
 		if _, set := launch.Launch["program"]; !set {
 			launch.Launch["program"] = hostPath(workspace.file)
+		}
+		if isDelveAdapter(workspace.provider, adapter) {
+			mode := launch.Launch["mode"]
+			_, outputModeSet := launch.Launch["outputMode"]
+			_, redirectStdout := launch.Launch["stdoutTo"]
+			_, redirectStderr := launch.Launch["stderrTo"]
+			if (mode == nil || mode == "" || mode == "debug") && !outputModeSet && !redirectStdout && !redirectStderr {
+				// Delve sends the program's output to the debug console in this mode.
+				launch.Launch["outputMode"] = "remote"
+			}
 		}
 	case "attach":
 	default:

@@ -564,7 +564,7 @@ func TestMermaidExport(t *testing.T) {
 }
 
 // TestMermaidOverlay: a diagram of a Markdown preview opens over the
-// window from its button or a double click, zooms there, closes with
+// window from its button or a click, zooms there, closes with
 // Escape, and closes as its block stops drawing a diagram.
 func TestMermaidOverlay(t *testing.T) {
 	hs := newHarness(t, true)
@@ -583,6 +583,15 @@ func TestMermaidOverlay(t *testing.T) {
 	x, y := box.X+box.W/2, box.Y+box.H/2
 	hs.tt.Move(x, y)
 	hs.settle()
+	// A click on the diagram itself opens it, without the toolbar.
+	hs.tt.ClickAt(x, y)
+	hs.settle()
+	if a.diagram == nil {
+		t.Fatal("a click on the diagram did not open it")
+	}
+	hs.tt.Key(0, ui.KeyEscape)
+	hs.settle()
+	// A click on the card around it opens it too, not its source.
 	if err := hs.tt.Click(locales.OpenDiagram()); err != nil {
 		t.Fatal(err)
 	}
@@ -616,11 +625,102 @@ func TestMermaidOverlay(t *testing.T) {
 	}
 
 	hs.tt.ClickAt(x, y)
-	hs.tt.ClickAt(x, y)
 	hs.settle()
 	if a.diagram == nil {
-		t.Fatal("a double click did not open the diagram")
+		t.Fatal("a click did not open the diagram")
 	}
 	a.settings.PreviewMermaid = false
 	hs.until("closed", func() bool { return a.diagram == nil })
+}
+
+func TestLiveMermaidInteractions(t *testing.T) {
+	const chart = "flowchart LR\n  Begin --> End"
+	source := "# Flow\n\nAbove.\n\n```mermaid\n" + chart + "\n" +
+		strings.Repeat("  %% layout notes\n", 24) + "```\n\n" + strings.Repeat("More text.\n\n", 60)
+	for _, action := range []string{"wheel", "diagram", "expand button", "copy button", "source button", "image button", "export button", "spacing"} {
+		t.Run(action, func(t *testing.T) {
+			hs := newHarness(t, false)
+			a, tt := hs.a, hs.tt
+			d := openLive(t, hs, "flow.md", source, 1)
+			diagram, ok := tt.Find("mermaid")
+			if !ok {
+				t.Fatal("no diagram in Live Preview")
+			}
+			x, y := diagram.X+diagram.W/2, diagram.Y+diagram.H/2
+			beforeScroll, beforeSelection := d.vscroll.Y, d.sel
+			clickButton := func(label string) {
+				t.Helper()
+				tt.Move(x, y)
+				hs.settle()
+				button, ok := tt.Find(label)
+				if !ok {
+					t.Fatalf("hover did not show %q", label)
+				}
+				tt.ClickAt(button.X+button.W/2, button.Y+button.H/2)
+			}
+			switch action {
+			case "wheel":
+				tt.Scroll(x, y, 0, 60)
+				hs.settle()
+				if d.vscroll.Y <= beforeScroll {
+					t.Fatalf("wheel over diagram left the scroll position at %.1f", d.vscroll.Y)
+				}
+			case "diagram", "expand button":
+				if action == "diagram" {
+					tt.ClickAt(x, y)
+				} else {
+					clickButton(locales.OpenDiagram())
+				}
+				hs.settle()
+				if a.diagram == nil || !tt.HasText(locales.CloseDiagram()) {
+					t.Fatal("the diagram overlay did not stay open")
+				}
+				v := a.diagram.view
+				if scale := v.fitScale(v.paneW, v.paneH); scale <= 1 {
+					t.Fatalf("the small diagram opened at %.2f×", scale)
+				}
+			case "copy button":
+				clickButton(locales.CopyCode())
+				hs.settle()
+				if got := tt.Clipboard(); !strings.HasPrefix(got, chart) {
+					t.Fatalf("copy button wrote %q to the clipboard", got)
+				}
+			case "source button":
+				clickButton(locales.ShowSource())
+				hs.settle()
+				if _, ok := tt.Find("mermaid"); ok || a.diagram != nil {
+					t.Fatal("source button did not switch the card to its source")
+				}
+			case "image button":
+				clickButton(locales.CopyAsImage())
+				hs.settle()
+				if !bytes.HasPrefix(hs.h.image, []byte("\x89PNG")) {
+					t.Fatalf("copy as image wrote %d bytes, not a PNG", len(hs.h.image))
+				}
+			case "export button":
+				hs.h.saveTo = hs.path("flow.svg")
+				clickButton(locales.ExportDiagram())
+				if err := tt.ChooseMenuItem(locales.ExportSVG()); err != nil {
+					t.Fatal(err)
+				}
+				hs.settle()
+				if data, err := os.ReadFile(hs.h.saveTo); err != nil || !bytes.Contains(data, []byte("<svg")) {
+					t.Fatalf("exported SVG: %d bytes, %v", len(data), err)
+				}
+			case "spacing":
+				above, _ := d.buf.Snapshot().LineRange(2)
+				_, textTop, textHeight, ok := d.lines.Caret(above)
+				if !ok {
+					t.Fatal("no text line above the diagram")
+				}
+				textBottom := d.liveAt.Y + editorPadY + textTop + textHeight - d.vscroll.Y
+				if gap := diagram.Y - textBottom; gap > 4*a.settings.FontSize {
+					t.Fatalf("the diagram starts %.1f px below the text above it", gap)
+				}
+			}
+			if d.sel != beforeSelection {
+				t.Errorf("diagram interaction moved selection from %v to %v", beforeSelection, d.sel)
+			}
+		})
+	}
 }

@@ -445,9 +445,6 @@ func (a *app) activate(col *column, i int, focus bool) {
 		a.fileCol = col
 	}
 	t := col.tabs[i]
-	if t.tool != nil && t.tool.meeting != nil && !focus {
-		a.showMeetingSidebar()
-	}
 	if !focus && t.tool != nil && t.tool.chat != nil {
 		a.setCurrentChat(t.tool.chat)
 		a.connectChatOnOpen(t.tool.chat)
@@ -477,9 +474,6 @@ func (a *app) addRecent(p string) {
 func (a *app) cancelPendingTabFocus() {
 	for _, col := range a.cols {
 		if shown := col.tab(); shown != nil && shown.tool != nil {
-			if meeting := shown.tool.meeting; meeting != nil {
-				meeting.input.CancelFocus()
-			}
 			if chat := shown.tool.chat; chat != nil {
 				chat.focusNext = false
 			}
@@ -507,16 +501,7 @@ func (a *app) focusTab(t *colTab) {
 	case t.diff != nil:
 		t.diff.pane.Focus()
 	case t.tool != nil:
-		if meeting := t.tool.meeting; meeting != nil {
-			a.showMeetingSidebar()
-			if meeting.creating {
-				meeting.focusTopic = true
-			} else if meeting.meeting != nil && !meeting.meeting.readOnly && meeting.memberID == "" {
-				meeting.input.Focus()
-			} else {
-				t.tool.pane.Focus()
-			}
-		} else if t.tool.kind == toolAgent {
+		if t.tool.kind == toolAgent {
 			t.tool.pane.CancelFocus()
 			a.setCurrentChat(t.tool.chat)
 			a.connectChatOnOpen(t.tool.chat)
@@ -700,9 +685,6 @@ func (a *app) dropTab(t *colTab) {
 	col.take(i)
 	if t.tool != nil && t.tool.toolbox != nil {
 		t.tool.toolbox.release()
-	}
-	if t.tool != nil && t.tool.meeting != nil {
-		t.tool.meeting.finish()
 	}
 	if t.tool != nil && t.tool.chat != nil && t.tool.chat == a.agent {
 		chat := a.lastOpenChat()

@@ -44,10 +44,11 @@ func (a *app) sidebar(c *ui.Context) {
 	if view == "agent" {
 		view = "sessions"
 	}
-	if a.root == "" && view != "sessions" {
+	canShowDebug := a.root != "" || a.activeEditor() != nil || a.debug.busy()
+	if a.root == "" && view != "sessions" && !(view == "debug" && canShowDebug) {
 		view = ""
 	}
-	scm, search, sessions, debug := view == "git", view == "search", agentCapabilityEnabled && view == "sessions", view == "debug"
+	scm, search, sessions, debug := view == "git", view == "search", view == "sessions", view == "debug"
 	pluginView := a.root != "" && a.pluginSidebarView() != ""
 	sb.Children(func() {
 		// The sidebar is a card of its own: it keeps its rounded corners
@@ -66,7 +67,11 @@ func (a *app) sidebar(c *ui.Context) {
 							a.sidebarSwitch(c, iconFiles, a.withKey(locales.SidebarExplorer(), "view.explorer"), "", !scm && !search && !sessions && !debug && !pluginView, 0, a.showExplorer)
 							a.sidebarSwitch(c, iconSearch, a.withKey(locales.SidebarSearch(), "edit.findInFiles"), "", search, 0, func() { a.showSearch(false) })
 							a.sidebarSwitch(c, iconBranch, a.withKey(locales.SidebarScm(), "view.scm"), "", scm, a.changeCount(), a.showSourceControl)
+						}
+						if canShowDebug {
 							a.sidebarSwitch(c, iconBug, a.withKey(locales.DebugShow(), "view.debug"), "", debug, 0, a.showDebug)
+						}
+						if a.root != "" {
 							a.pluginSwitches(c)
 						}
 						pending := a.agentPermissionCount()
@@ -74,12 +79,7 @@ func (a *app) sidebar(c *ui.Context) {
 						if pending > 0 {
 							detail = locales.AgentPermission()
 						}
-						if agentCapabilityEnabled {
-							a.sidebarSwitch(c, iconAgent, locales.CmdViewSessions(), detail, sessions, pending, a.showSessions).ContextMenu(a.openChatsMenu)
-						}
-						if len(plugins.toolboxPlugins()) > 0 && !a.settings.HideToolboxButton {
-							a.sidebarSwitch(c, iconToolbox, locales.ToolboxTitle(), "", false, 0, a.quickToolsPicker).Role(ui.RoleButton)
-						}
+						a.sidebarSwitch(c, iconAgent, locales.CmdViewSessions(), detail, sessions, pending, a.showSessions).ContextMenu(a.openChatsMenu)
 					})
 				})
 			})
@@ -88,16 +88,16 @@ func (a *app) sidebar(c *ui.Context) {
 					a.sessionsView(c)
 					return
 				}
+				if debug {
+					a.debugView(c)
+					return
+				}
 				if a.root == "" {
 					a.noFolder(c)
 					return
 				}
 				if scm {
 					a.scmView(c)
-					return
-				}
-				if debug {
-					a.debugView(c)
 					return
 				}
 				if search {

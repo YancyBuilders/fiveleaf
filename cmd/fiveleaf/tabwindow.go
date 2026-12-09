@@ -132,17 +132,13 @@ func (a *app) tabWindowTitleBar(c *ui.Context, t *colTab, update updateStatus) {
 		actionsWidth += m.control
 	}
 	leadingWidth := bar.Left
-	if update.phase != updateDisabled {
-		leadingWidth += m.control
+	if updateAvailableOrRequired(update) {
+		actionsWidth += m.control
 	}
 	inset := max(leadingWidth, bar.Right+actionsWidth) + m.inset
 	row := ui.Row(c.Key("document-title")).Height(max(bar.Height, titleBarH)).Shrink(0).AlignItems(ui.Center).Justify(ui.Center).
 		Padding(0, inset).Background(windowBackground(c, a.settings.WindowOpacity, p.titlebar)).DragWindow()
 	row.ContextMenu(a.tabWindowMenu).Children(func() {
-		if update.phase != updateDisabled {
-			ui.Row(c.Key("update-control")).Absolute().Top(0).Bottom(0).Left(bar.Left + m.inset).AlignItems(ui.Center).
-				Children(func() { a.updateTitleButton(c, update) })
-		}
 		if t == nil {
 			return
 		}
@@ -166,6 +162,7 @@ func (a *app) tabWindowTitleBar(c *ui.Context, t *colTab, update updateStatus) {
 			}
 		})
 		ui.Row(c.Key("return")).Absolute().Top(0).Bottom(0).Right(bar.Right + m.inset).AlignItems(ui.Center).Children(func() {
+			a.updateTitleButton(c, update, m.control)
 			a.chatTabActions(c, t)
 			button := a.iconButtonBase(c.Key("return-tab"), iconImport, locales.MoveToMainWindow(), false).Disabled(!available).Tooltip(locales.ReturnTabHint())
 			if available {
@@ -207,7 +204,7 @@ func (a *app) canDetachTab(t *colTab) bool {
 	}
 	var doc *document
 	switch {
-	case t.tool != nil && (t.tool.meeting != nil || t.tool.toolbox != nil):
+	case t.tool != nil && t.tool.toolbox != nil:
 		return false
 	case t.ed != nil:
 		doc = t.ed.document

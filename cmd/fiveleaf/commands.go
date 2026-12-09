@@ -25,13 +25,6 @@ type command struct {
 
 func (a *app) commands() []command { return a.commandsIn(locales.In(i18n.Locale())) }
 
-func agentCommands(cmds []command) []command {
-	if agentCapabilityEnabled {
-		return cmds
-	}
-	return slices.DeleteFunc(cmds, func(cmd command) bool { return agentCommandID(cmd.id) })
-}
-
 // commandsIn are the commands, labelled in the language of t: the palette
 // also matches their English names.
 func (a *app) commandsIn(t locales.Messages) []command {
@@ -45,9 +38,12 @@ func (a *app) commandsIn(t locales.Messages) []command {
 		{"file.clearRecent", t.CmdFileClearRecent(), "", a.clearRecent},
 		{"file.compareFiles", t.CmdGitCompareFiles(), "", a.compareLocalFiles},
 		{"remote.connect", t.CmdRemoteConnect(), "", a.openRemotePicker},
+		{"debug.run", t.DebugRun(), "", a.runProgram},
 		{"debug.start", t.DebugStart(), "F5", a.startDebug},
 		{"debug.stop", t.DebugStop(), "Shift+F5", a.debugStop},
+		{"debug.finish", t.DebugFinish(), "", a.debugFinish},
 		{"debug.continue", t.DebugContinue(), "", a.debugContinue},
+		{"debug.nextBreakpoint", t.DebugNextBreakpoint(), "", a.debugContinue},
 		{"debug.pause", t.DebugPause(), "", a.debugPause},
 		{"debug.stepOver", t.DebugStepOver(), "F10", a.debugStepOver},
 		{"debug.stepInto", t.DebugStepInto(), "F11", a.debugStepInto},
@@ -167,7 +163,7 @@ func (a *app) commandsIn(t locales.Messages) []command {
 		{"view.agentPage", t.AgentOpenPage(), "", a.openAgentPage},
 		{"agent.newChat", t.AgentNewSession(), "", a.newChatPage},
 		{"agent.configure", t.AgentConfigure(), "", func() { a.host.showSettings(settings.CatAgent, "agentServers") }},
-		{"agent.addSelection", t.CmdAgentAddSelection(), "Shift+CmdOrCtrl+L", a.addAgentSelection},
+		{"agent.addSelection", t.CmdAgentAddSelection(), "Alt+CmdOrCtrl+L", a.addAgentSelection},
 		{"agent.addFile", t.CmdAgentAddFile(), "", func() { a.addAgentFile("") }},
 		{"agent.reviewChanges", t.CmdAgentReviewChanges(), "", func() { a.openChangesTab(true) }},
 		{"agent.addReview", t.CmdAgentAddReview(), "", a.addAgentReview},
@@ -296,7 +292,6 @@ func (a *app) commandsIn(t locales.Messages) []command {
 		a.lspMenu = lspMenuState{open: true, root: a.root, focus: true}
 	}})
 	cmds = append(cmds, a.pluginCommands(t, cmds)...)
-	cmds = agentCommands(cmds)
 	for i := range cmds {
 		cmds[i].accel = platformAccel(cmds[i].id, cmds[i].accel)
 	}
@@ -326,9 +321,6 @@ func (a *app) solveActiveConflicts() {
 const recentCommand = "file.recent:"
 
 func (a *app) run(id string) {
-	if !agentCommand(id) {
-		return
-	}
 	if a.updateRequired() {
 		switch id {
 		case "file.save", "file.saveAs", "file.saveAll", "help.checkForUpdates":
@@ -566,7 +558,6 @@ func (a *app) fontZoom(by float32) {
 // "Check for Updates…", in the app menu on macOS and the Help menu
 // elsewhere.
 func (a *app) menu(cli bool, run func(id string, win *mygo.Window)) *mygo.Menu {
-	nativeEditing := a.activeRoundtableTab() != nil
 	taskTab := len(a.cols) > 0 && a.activeTab().isTask()
 	byID := map[string]command{}
 	for _, cmd := range a.commands() {
@@ -574,10 +565,7 @@ func (a *app) menu(cli bool, run func(id string, win *mygo.Window)) *mygo.Menu {
 	}
 	item := func(id string) *mygo.MenuItem {
 		cmd := byID[id]
-		if !agentCommand(id) {
-			return nil
-		}
-		disabled := id == "view.splitRight" && (nativeEditing || taskTab) || id == "view.terminalMove" && taskTab && a.focus != paneTerminal
+		disabled := id == "view.splitRight" && taskTab || id == "view.terminalMove" && taskTab && a.focus != paneTerminal
 		return &mygo.MenuItem{ID: id, Label: cmd.label, Disabled: disabled, Accelerator: a.menuAccel(cmd), Click: func(_ *mygo.MenuItem, win *mygo.Window) {
 			run(id, win)
 		}}
@@ -708,15 +696,12 @@ func (a *app) menu(cli bool, run func(id string, win *mygo.Window)) *mygo.Menu {
 		return it
 	}
 	cut, selectAll := &mygo.MenuItem{Role: mygo.RoleCut}, &mygo.MenuItem{Role: mygo.RoleSelectAll}
-	if a.keyFocus == placeEditor && !nativeEditing {
+	if a.keyFocus == placeEditor {
 		cut, selectAll = item("edit.cut"), item("edit.selectAll")
 	}
 	undo, redo := item("edit.undo"), item("edit.redo")
 	compactMenu := func(items []*mygo.MenuItem) []*mygo.MenuItem {
 		return slices.DeleteFunc(items, func(item *mygo.MenuItem) bool { return item == nil })
-	}
-	if nativeEditing {
-		undo, redo = &mygo.MenuItem{Role: mygo.RoleUndo}, &mygo.MenuItem{Role: mygo.RoleRedo}
 	}
 	if a.window.Detached {
 		returnTab := item("file.returnTab")
@@ -801,8 +786,8 @@ func (a *app) menu(cli bool, run func(id string, win *mygo.Window)) *mygo.Menu {
 			item("go.nextProject"), item("go.prevProject"),
 		}},
 		{Label: locales.MenuRun(), Submenu: []*mygo.MenuItem{
-			item("debug.start"), item("debug.stop"), mygo.Separator(),
-			item("debug.continue"), item("debug.pause"), mygo.Separator(),
+			item("debug.run"), item("debug.start"), item("debug.finish"), item("debug.stop"), mygo.Separator(),
+			item("debug.nextBreakpoint"), item("debug.continue"), item("debug.pause"), mygo.Separator(),
 			item("debug.stepOver"), item("debug.stepInto"), item("debug.stepOut"), mygo.Separator(),
 			item("debug.toggleBreakpoint"), item("view.debug"),
 		}},

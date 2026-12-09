@@ -37,7 +37,6 @@ type Request struct {
 	// Settings is what `ff settings` asks of the preferences, which
 	// the command does itself rather than the app.
 	Settings *Settings    `json:"settings,omitempty"`
-	Roles    *RoleRequest `json:"roles,omitempty"`
 	// DisablePlugins turns off the plugins but those FiveLeaf comes with,
 	// until the app starts again.
 	DisablePlugins bool `json:"disablePlugins,omitempty"`
@@ -110,7 +109,7 @@ type Reply struct {
 // Plain reports whether the request only opens folders and files, which
 // starting the app with them does as well.
 func (r Request) Plain() bool {
-	if r.Window != "" || r.NewWindow || r.Wait || r.Diff != nil || r.Remote != "" || r.Run != nil || r.List || r.Settings != nil || r.Roles != nil || r.DisablePlugins {
+	if r.Window != "" || r.NewWindow || r.Wait || r.Diff != nil || r.Remote != "" || r.Run != nil || r.List || r.Settings != nil || r.DisablePlugins {
 		return false
 	}
 	for _, t := range r.Paths {
@@ -130,7 +129,6 @@ var (
 // Usage is what ff --help prints.
 const Usage = `Usage: ff [options] [folder or file]...
        ff settings [list | get <key>... | set <key>=<value>... | unset <key>...]
-       ff roles [list | export | import [<file>|-] | socket]
        ff run <command>[=<argument>]...
        ff commands
 
@@ -180,8 +178,6 @@ Examples:
   ff settings set fontSize=16 vim=true
   ff settings --folder set autoSave=false
   ff settings unset theme
-  ff roles export > roles.json
-  ff roles import roles.json
   ff settings set 'fontFeatures+=calt=0'
   ff settings set projectTabStyle.'~/src/fiveleaf'.label=MG
 `
@@ -189,11 +185,6 @@ Examples:
 // Parse reads the ff command's arguments, run in cwd.
 func Parse(args []string, cwd string) (Request, error) {
 	r := Request{Cwd: cwd}
-	if len(args) > 0 && args[0] == "roles" {
-		roles, err := parseRoleRequest(args[1:], cwd)
-		r.Roles = roles
-		return r, err
-	}
 	abs := func(p string) string {
 		if !filepath.IsAbs(p) {
 			p = filepath.Join(cwd, p)

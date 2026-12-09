@@ -94,7 +94,6 @@ type agentProvider struct {
 type codexChatRecovery struct {
 	root, sessionID string
 	provider        *agentProvider
-	role            *settings.AgentRole
 	profile         codexLaunchProfile
 	instructions    *string
 }
@@ -165,7 +164,6 @@ type agentChat struct {
 	cancel                                  context.CancelFunc
 	generation                              uint64
 	connected                               *agentProvider
-	connectedRole                           *settings.AgentRole
 	pendingPrompt                           string
 	pendingMessage                          *agentMessage
 	promptWritten                           bool
@@ -187,7 +185,7 @@ type agentChat struct {
 	contextLoading                          int
 	turn                                    uint64
 	replyBoundary                           int
-	systemPrompt, presetDefaultPrompt       string
+	systemPrompt                           string
 	contextMessages                         int
 	contextUsage                            *acp.UsageState
 	contextDetailsOpen                      bool
@@ -213,12 +211,7 @@ func (s *agentChat) usesPiThread() bool {
 		s.adapterName == "pi-acp"
 }
 
-func (s *agentChat) instructions() string {
-	if s.connectedRole != nil {
-		return s.connectedRole.Prompt
-	}
-	return s.systemPrompt
-}
+func (s *agentChat) instructions() string { return s.systemPrompt }
 
 func (s *agentChat) taskState() agentTaskState {
 	switch {
@@ -232,9 +225,6 @@ func (s *agentChat) taskState() agentTaskState {
 }
 
 func (a *app) agentProviders() []agentProvider {
-	if !agentCapabilityEnabled {
-		return nil
-	}
 	var out []agentProvider
 	if a.settings != nil {
 		for _, id := range slices.Sorted(maps.Keys(a.settings.AgentServers)) {
@@ -268,7 +258,7 @@ func (a *app) showAgent() {
 }
 
 func (a *app) initChatTarget(chat *agentChat) {
-	if chat.provider == "" && !chat.hasRole() {
+	if chat.provider == "" {
 		for _, provider := range a.agentProviders() {
 			if !provider.config.Disabled {
 				chat.provider = provider.id
@@ -302,7 +292,7 @@ func (a *app) clearChat(s *agentChat) {
 	*s = agentChat{events: s.events, group: s.group, lastFocused: s.lastFocused, agentTarget: s.agentTarget, draft: s.draft, generation: s.generation, focusNext: true,
 		transportDone: s.transportDone,
 		sources:       chatSourceState{draft: s.sources.draft, pastedImages: s.sources.pastedImages},
-		systemPrompt:  s.systemPrompt, presetDefaultPrompt: s.presetDefaultPrompt, contextMessages: s.contextMessages, modelOverride: s.modelOverride, recentModels: s.recentModels}
+		systemPrompt:  s.systemPrompt, contextMessages: s.contextMessages, modelOverride: s.modelOverride, recentModels: s.recentModels}
 }
 
 func (a *app) disconnectAgent() { a.disconnectChat(a.agent) }
@@ -314,7 +304,7 @@ func (a *app) disconnectChat(s *agentChat) {
 func (a *app) closeChatConnection(s *agentChat, task agentTaskState, reason string) {
 	defer a.recordTaskChange(s, s.taskState())
 	if s.sessionID != "" && s.continuation == nil && s.connected != nil && s.usesCodexThread() {
-		s.codexRecovery = &codexChatRecovery{root: a.root, sessionID: s.sessionID, provider: s.connected, role: s.connectedRole,
+		s.codexRecovery = &codexChatRecovery{root: a.root, sessionID: s.sessionID, provider: s.connected,
 			profile: s.codexProfile, instructions: cmp.Or(s.sessionInstructions, s.codexSeedAttempt)}
 	}
 	if s.pendingPrompt != "" || task == agentTaskIdle {
@@ -355,7 +345,6 @@ func (a *app) closeChatConnection(s *agentChat, task agentTaskState, reason stri
 	s.currentModel, s.models = "", nil
 	s.commands = nil
 	s.modelPicker = agentModelPickerState{}
-	s.connectedRole = nil
 }
 
 // checkAgentConfig is cheap while disconnected. An enabled plugin can disappear
@@ -379,27 +368,13 @@ func (a *app) checkAgentConfig() {
 			match := slices.ContainsFunc(providers, func(p agentProvider) bool {
 				return p.id == old.id && !p.config.Disabled && reflect.DeepEqual(p.config, old.config)
 			})
-			if s.hasRole() {
-				role, exists := a.chatRoleDefinition(s)
-				match = match && exists && s.connectedRole != nil && role == *s.connectedRole && role.Validate() == nil
-			}
 			if !match {
 				s.err = locales.AgentConfigurationChanged()
 				a.disconnectChat(s)
 				s.codexRecovery = nil
 			}
 		}
-		if s.role != "" && s.connected == nil {
-			if role, exists := a.chatRoleDefinition(s); exists {
-				s.provider, s.systemPrompt = role.Agent, role.Prompt
-			}
-		} else if s.preset != nil && s.connected == nil {
-			if role, _ := a.chatRoleDefinition(s); role.Agent == s.provider {
-				s.systemPrompt = role.Prompt
-			}
-		}
 	}
-	a.checkMeetingConfig(providers)
 }
 
 func (a *app) connectAgent() { a.beginAgent("") }
@@ -423,9 +398,6 @@ func (a *app) reconnectChat(s *agentChat) {
 }
 
 func (a *app) connectChatOnOpen(s *agentChat) {
-	if !agentCapabilityEnabled {
-		return
-	}
 	if s.connectionAttempted || s.client != nil || s.connected != nil || s.requestInFlight() || (!s.continuationReady() && !s.continuation.needsNativeHistory()) ||
 		a.loadsClosed || a.root == "" || a.conn != nil || remote.Is(a.root) {
 		return
@@ -437,9 +409,6 @@ func (a *app) connectChatOnOpen(s *agentChat) {
 }
 
 func (a *app) beginChat(s *agentChat, prompt string) {
-	if !agentCapabilityEnabled {
-		return
-	}
 	if s.requestInFlight() || (prompt != "" && s.contextLoading > 0) || (!s.continuationReady() && (prompt != "" || !s.continuation.needsNativeHistory())) {
 		return
 	}
@@ -449,28 +418,17 @@ func (a *app) beginChat(s *agentChat, prompt string) {
 	}
 	s.connectionAttempted = true
 	var p agentProvider
-	var role *settings.AgentRole
-	if s.hasRole() {
-		resolved, provider, err := a.resolveAgentRole(s)
-		if err != nil {
-			s.err = err.Error()
-			return
-		}
-		role, p = &resolved, provider
-		s.provider, s.systemPrompt = resolved.Agent, resolved.Prompt
-	} else {
-		all := a.agentProviders()
-		if s.provider == "" && len(all) > 0 {
-			s.provider = all[0].id
-		}
-		i := slices.IndexFunc(all, func(p agentProvider) bool { return p.id == s.provider })
-		if i < 0 {
-			s.err = locales.AgentNoProviders()
-			return
-		}
-		p = all[i]
-		p.config = cloneAgentServer(p.config)
+	all := a.agentProviders()
+	if s.provider == "" && len(all) > 0 {
+		s.provider = all[0].id
 	}
+	i := slices.IndexFunc(all, func(p agentProvider) bool { return p.id == s.provider })
+	if i < 0 {
+		s.err = locales.AgentNoProviders()
+		return
+	}
+	p = all[i]
+	p.config = cloneAgentServer(p.config)
 	if p.config.Disabled {
 		s.err = locales.AgentDisabled()
 		return
@@ -480,7 +438,7 @@ func (a *app) beginChat(s *agentChat, prompt string) {
 			s.err = s.continuation.readError
 			return
 		}
-		a.sendCLIChat(s, p, role, prompt)
+		a.sendCLIChat(s, p, prompt)
 		return
 	}
 	if err := p.config.Validate(); err != nil {
@@ -506,12 +464,12 @@ func (a *app) beginChat(s *agentChat, prompt string) {
 		s.ctx, s.cancel = context.WithCancel(context.Background())
 	}
 	if recovery := s.codexRecovery; recovery != nil && (recovery.root != a.root || !reflect.DeepEqual(recovery.provider, &p) ||
-		!reflect.DeepEqual(recovery.role, role) || recovery.instructions != nil && *recovery.instructions != s.instructions()) {
+		recovery.instructions != nil && *recovery.instructions != s.instructions()) {
 		s.codexRecovery = nil
 	}
 	recovery := s.codexRecovery
 	client, profile := s.client, s.codexProfile
-	s.err, s.connecting, s.connected, s.connectedRole = "", true, &p, role
+	s.err, s.connecting, s.connected = "", true, &p
 	if prompt != "" {
 		s.reconnecting = false
 	}
@@ -809,9 +767,6 @@ func (a *app) sendAgent() {
 }
 
 func (a *app) sendChat(s *agentChat) {
-	if !agentCapabilityEnabled {
-		return
-	}
 	a.checkAgentConfig()
 	if s.requestInFlight() || s.contextLoading > 0 || !s.continuationReady() || !s.hasDraft() {
 		return
@@ -845,22 +800,6 @@ func (s *agentChat) chatDraftLimit() int {
 }
 
 func (a *app) promptChat(s *agentChat, text string) {
-	if !agentCapabilityEnabled {
-		return
-	}
-	if s.hasRole() {
-		role, provider, err := a.resolveAgentRole(s)
-		if err != nil || s.connectedRole == nil || role != *s.connectedRole || s.connected == nil || !reflect.DeepEqual(provider.config, s.connected.config) {
-			s.pendingPrompt = text
-			s.err = locales.AgentConfigurationChanged()
-			if err != nil {
-				s.err = err.Error()
-			}
-			a.disconnectChat(s)
-			s.codexRecovery = nil
-			return
-		}
-	}
 	s.turn++
 	s.replyBoundary = len(s.messages)
 	s.busy, s.stopping, s.err = true, false, ""
@@ -1242,6 +1181,7 @@ type agentHandler struct {
 	root           string
 	meeting        bool
 	meetingLife    context.Context
+	replyText      *strings.Builder
 	toolChanged    func(*agentTool)
 	updateMeta     map[string]any
 	projectMeta    map[string]any
@@ -1304,6 +1244,9 @@ func (h *agentHandler) appendOutput(session, role string, messageID *string, con
 	text, id := content.Text.Text, ""
 	if messageID != nil {
 		id = *messageID
+	}
+	if h.replyText != nil && role == "assistant" {
+		h.replyText.WriteString(text)
 	}
 	subagentID := agentUpdateMetaString(h.updateMeta, "fiveleaf_subagent")
 	h.post(func() {

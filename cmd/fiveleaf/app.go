@@ -201,10 +201,6 @@ type app struct {
 	agentMenu          agentMenuState
 	agentWrites        map[string]bool
 	agentContextSource agentContextSource
-	meeting            *agentMeeting
-	backgroundMeetings map[meetingRecordKey]*agentMeeting
-	meetingWindow      *roundtableWindow
-	meetingOpenSerial  uint64
 	// conn is the connection to the host of a remote folder, nil for one
 	// of this machine, link how it goes as last seen, and connUnsub stops
 	// following it.
@@ -395,6 +391,8 @@ type app struct {
 	asks        []*confirm      // the questions asked in the background, waiting their turn
 	diagram     *diagramOverlay // a preview's diagram shown over the window
 	errors      []string        // to show as toasts
+
+	markdownPicture *markdownPictureOverlay
 	// fails counts the errors shown, which stop the commands of
 	// runCommands.
 	fails             int
@@ -416,7 +414,6 @@ type app struct {
 	keyFocus      keyPlace
 	cutInEditor   bool
 	menuMarkdown  markdownKeySet
-	menuInMeeting bool
 	menuTaskTab   bool
 	menuTaskFocus bool
 	menuCanReturn bool
@@ -464,9 +461,7 @@ func newApp(h host, s *settings.Settings, w *settings.Window) *app {
 	a := &app{host: h, settings: s, window: w, fileRow: -1, agent: &agentChat{contextMessages: 10}}
 	a.debug.app = a
 	w.Normalize(settings.DefaultLayout)
-	if !agentCapabilityEnabled {
-		w.SidebarView = ""
-	} else if w.SidebarView == "agent" {
+	if w.SidebarView == "agent" {
 		w.SidebarView = "sessions"
 	}
 	a.scm.row, a.inFiles.row = -1, -1
@@ -610,7 +605,7 @@ func (a *app) openFolder(dir string) {
 	if a.root != dir {
 		a.closeAllAgents()
 		a.syncToolboxTabs(nil)
-		if a.debug.active() {
+		if a.debug.busy() {
 			a.debug.stop()
 		}
 	}

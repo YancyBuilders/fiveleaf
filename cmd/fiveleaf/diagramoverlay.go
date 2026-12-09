@@ -23,7 +23,7 @@ type diagramOverlay struct {
 
 // openDiagram shows a block of Mermaid of a preview over the window.
 func (a *app) openDiagram(from *viewer, b markdownBlock) {
-	o := &diagramOverlay{from: from, line: b.line, view: &viewer{loaded: true}}
+	o := &diagramOverlay{from: from, line: b.line, view: &viewer{loaded: true, fitEnlarge: true}}
 	o.show(b.diagram, a.mermaidStyle())
 	a.diagram = o
 }
@@ -65,6 +65,13 @@ func (a *app) viewerShown(v *viewer) bool {
 		for _, t := range col.tabs {
 			if t.view == v || t.ed != nil && t.ed.preview == v {
 				return true
+			}
+			if t.ed != nil && a.livePreview(t.ed) {
+				for _, live := range t.ed.liveViews {
+					if live.v == v && live.frame == a.frame {
+						return true
+					}
+				}
 			}
 		}
 	}

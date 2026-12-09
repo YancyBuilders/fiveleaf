@@ -193,7 +193,7 @@ func TestAgentModelPickerFitsWindowAndScrolls(t *testing.T) {
 }
 
 func TestAgentModelPickerRejectsStaleSelection(t *testing.T) {
-	for _, change := range []string{"role", "root", "generation", "session"} {
+	for _, change := range []string{"target", "root", "generation", "session"} {
 		t.Run(change, func(t *testing.T) {
 			hs, _ := agentRoleHarness(t, "acp")
 			connectAgentModelTest(t, hs)
@@ -203,8 +203,9 @@ func TestAgentModelPickerRejectsStaleSelection(t *testing.T) {
 			}
 			a.chooseAgentModel(s, "model-b")
 			switch change {
-			case "role":
-				a.selectAgent("backend")
+			case "target":
+				a.settings.AgentServers["beta"] = a.settings.AgentServers["backend"]
+				a.selectAgent("beta")
 			case "root":
 				a.root += "/other"
 			case "generation":

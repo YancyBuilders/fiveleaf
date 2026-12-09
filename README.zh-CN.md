@@ -32,7 +32,7 @@ go run ./cmd/fiveleaf .
 
 ![云母光影在编辑器和侧栏下流动，打开 Agent 会话后粒子聚成五叶图案](docs/media/fiveleaf-mica.gif)
 
-打开 Agent 会话或圆桌对话，可以看到粒子聚成五叶图案。移动指针时，附近的粒子散开，然后慢慢聚回去。[云母设置](docs/SETTINGS.zh-CN.md#the-rest)
+打开 Agent 会话，可以看到粒子聚成五叶图案。移动指针时，附近的粒子散开，然后慢慢聚回去。[云母设置](docs/SETTINGS.zh-CN.md#the-rest)
 
 ## 原生 Helix 键位
 
@@ -63,12 +63,6 @@ FiveLeaf 可以连接 ACP（Agent Client Protocol）适配器，也能启动已�
 ![在代码旁的 Agent 会话里用 @ 附加 caret.go 并查看流式回复](docs/media/fiveleaf-agent.gif)
 
 *演示使用本地脚本模拟的 ACP 适配器和 FiveLeaf 源码副本。*
-
-### 用圆桌会议验收一次改动
-
-从 **Agent 会话 → 圆桌会议** 打开会议，选择 **新建圆桌 → 使用模板… → 实现验收**，预填实现者、测试工程师和审阅者。比如改了光标动效，可以把「开启减少动态效果后，键盘移动仍然正常」写进验收要求。会议可以交给 AI 主持，也可以由你来分配问题。
-
-把要求固定到 **群记忆**，在 **执行 Graph** 里查看任务、工具调用和交接。结论出来后，可以选择 **交给 Agent 继续…** 生成后续对话的草稿。会议记录可以重新打开，也可以导出为 Markdown。[圆桌会议指南](docs/AGENTS-ACP.zh-CN.md#hold-a-roundtable)
 
 ### 补全代码和起草提交说明
 

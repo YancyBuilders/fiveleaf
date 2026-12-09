@@ -50,6 +50,36 @@ func TestLiveTableEditClickedCell(t *testing.T) {
 	}
 }
 
+func TestLiveTableImageActions(t *testing.T) {
+	hs := newHarness(t, true)
+	writePNG(t, hs.path("art.png"), 120, 60)
+	const source = "# Table\n\n| Preview | Status |\n| --- | --- |\n| ![Cell image](art.png) | Finished |\n"
+	d := openLive(t, hs, "notes.md", source, 1)
+	image, ok := hs.tt.Find("Cell image")
+	if !ok || image.W < 50 || image.H < 30 {
+		t.Fatalf("the table image has no visible body: %+v", image)
+	}
+	x, y := image.X+image.W/2, image.Y+image.H*0.8
+	hs.tt.Move(x, y)
+	hs.settle()
+	hs.tt.ClickAt(x, y)
+	hs.settle()
+	if hs.a.markdownPicture == nil || d.tableCell != nil {
+		t.Fatalf("the picture did not open independently of editing the cell: cell editor active = %v", d.tableCell != nil)
+	}
+	hs.tt.Key(0, ui.KeyEscape)
+	hs.settle()
+	hs.tt.Move(x, y)
+	hs.settle()
+	if err := hs.tt.Click(locales.MarkdownEdit()); err != nil {
+		t.Fatal(err)
+	}
+	hs.until("the image's Edit action opens source", func() bool { return !hs.a.livePreview(d) })
+	if line := d.buf.Snapshot().LineAt(d.sel[1]); line != 4 || hs.a.activeEditor() != d {
+		t.Fatalf("Edit selected line %d of the source", line+1)
+	}
+}
+
 func TestLiveTableNavigateAndPaste(t *testing.T) {
 	const source = "前言\n\n| 甲 | 乙 |\n| -- | -- |\n| 一 | 二 |\n| 三 | 四 |\n\n后记"
 	hs, d := editHarness(t, "cells.md", source)
@@ -180,7 +210,7 @@ func TestLiveTableHeaderWithoutBody(t *testing.T) {
 	const source = "前言\n\n> | 左 | 右 |\n> | --- | --- |\n\n后记\n"
 	hs, d := editHarness(t, "notes.md", source)
 	hs.a.setMarkdownMode("live")
-	hs.until("parsed table", func() bool { return d.document.live != nil && d.document.live.doc != nil && !d.document.live.quick })
+	hs.until("parsed table", func() bool { return d.document.live != nil && d.document.live.doc != nil })
 	hs.settle()
 	if err := hs.tt.Click("右"); err != nil {
 		t.Fatal(err)

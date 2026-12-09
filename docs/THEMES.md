@@ -29,9 +29,9 @@ Copyright (c) Konstantin Pschera, under the [MIT license](https://github.com/ayu
 
 **Settings → Appearance → Mica Material** adds a frosted surface over slow, curling bands of color.
 The light appearance blends the selected hue into pearl white. The dark appearance draws it out of deep shadow.
-Tabs, notifications, popovers and roundtables share the window’s current. The sidebar and chat input sit
-just above the compact status bar. Roundtable messages, member lists and the execution graph use the same frost.
-Particles gather into the FiveLeaf icon as soon as an Agent chat or roundtable conversation opens.
+Tabs, notifications and popovers share the window’s current. The sidebar and chat input sit
+just above the compact status bar, and chat messages use the same frost.
+Particles gather into the FiveLeaf icon as soon as an Agent chat opens.
 The particles are silver in dark mode and gray in light mode. Moving the pointer shifts the highlight.
 As you pass over a leaf, nearby particles scatter and settle back into its outline.
 Its frost, hue, intensity and speed can be adjusted there, with a live preview while dragging.

@@ -246,9 +246,15 @@ type editor struct {
 	// reads, rather than as its source; liveHits are the tasks' boxes the
 	// last frame drew, by where they show in the text area, and liveAt
 	// where the area showed.
-	live            bool
-	liveHits        []liveHit
-	liveAt          ui.Point
+	live             bool
+	liveReady        bool
+	liveHits         []liveHit
+	liveAt           ui.Point
+	livePicturePress *markdownInline
+	// liveScrolling is set by a wheel over a block of Live Preview, which
+	// moves the text without moving its caret: the next frame keeps the
+	// offset it chose.
+	liveScrolling   bool
 	liveViews       map[string]*liveView
 	tableCell       *liveCellEditor
 	tableFocusAt    int

@@ -33,25 +33,26 @@ func (a *app) openUpdates() {
 	a.invalidate()
 }
 
-func (a *app) updateTitleButton(c *ui.Context, update updateStatus) {
-	if update.phase == updateDisabled {
+func (a *app) updateTitleButton(c *ui.Context, update updateStatus, width float32) {
+	if !updateAvailableOrRequired(update) {
 		return
 	}
-	label := locales.CmdHelpCheckForUpdates()
+	label := locales.UpdateAvailable(update.version)
 	switch {
 	case update.minimum != "":
 		label = locales.UpdateRequired()
-	case update.version != "":
-		label = locales.UpdateAvailable(update.version)
 	}
-	highlighted := update.version != "" || update.minimum != ""
-	button := a.iconButton(c.Key("title:update"), iconUpdate, label, highlighted).Shrink(0)
-	if highlighted && !button.Hovered() && !button.Pressed() {
+	button := a.iconButton(c.Key("title:update"), iconUpdate, label, true).Width(width).Shrink(0)
+	if !button.Hovered() && !button.Pressed() {
 		button.Background(a.pal.accent.Alpha(0.16))
 	}
 	if button.Clicked() {
 		a.post(a.openUpdates)
 	}
+}
+
+func updateAvailableOrRequired(update updateStatus) bool {
+	return update.phase != updateDisabled && (update.version != "" || update.minimum != "")
 }
 
 func (a *app) updateView(c *ui.Context, update updateStatus) {

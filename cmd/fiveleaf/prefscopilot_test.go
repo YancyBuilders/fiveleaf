@@ -29,7 +29,7 @@ func TestCopilotPrefsPersistAndClearModelOnAgentChange(t *testing.T) {
 	prefsAgentClick(t, ph, locales.CopilotConfigure())
 	prefsAgentClick(t, ph, "first")
 	prefsAgentClick(t, ph, "second")
-	if ph.w.roleDraft.model != "" {
+	if ph.w.copilotDraft.model != "" {
 		t.Fatal("new agent inherited the old agent's model")
 	}
 	prefsAgentClick(t, ph, locales.ButtonCancel())

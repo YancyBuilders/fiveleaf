@@ -42,7 +42,7 @@ func (a *app) exportChat(chat *agentChat) {
 		heading += "\n> " + locales.SessionsContinuePartial() + "\n"
 	}
 	parts := []io.Reader{strings.NewReader(heading)}
-	user, assistant := locales.AgentYou(), cmp.Or(chat.roleLabel(), locales.AgentTitle())
+	user, assistant := locales.AgentYou(), locales.AgentTitle()
 	for _, message := range chat.messages {
 		if !message.exportable() {
 			continue

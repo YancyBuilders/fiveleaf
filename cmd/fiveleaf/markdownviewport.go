@@ -27,12 +27,14 @@ func (v *liveViewport) capture(ed *editor, snap ui.TextSnapshot, parsed *liveDoc
 }
 
 func (v *liveViewport) scroll(ed *editor, delta float32) bool {
-	if !v.restore || !v.seen || delta == 0 {
+	if delta == 0 {
 		return false
 	}
 	ed.vscroll.Y = clamp(ed.vscroll.Y+delta, 0, ed.vscroll.MaxY)
-	v.capture(ed, ed.buf.Snapshot(), ed.document.live.doc)
-	v.painted = false
+	if v.restore && v.seen {
+		v.capture(ed, ed.buf.Snapshot(), ed.document.live.doc)
+		v.painted = false
+	}
 	return true
 }
 

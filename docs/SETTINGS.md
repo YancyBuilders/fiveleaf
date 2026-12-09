@@ -85,7 +85,6 @@ takes its default.
 | `micaIntensity`         | `0.8`         | 0 to 1, as the background light's strength                  | **Settings → Appearance → Material → Mica Intensity** |
 | `micaSpeed`             | `1`           | 0.25 to 3, as a speed multiplier                            | **Settings → Appearance → Material → Mica Speed** |
 | `sidebarRight`          | `false`       | `true`, `false`                                             | **View → Sidebar on Right**, **Settings → Appearance → Layout → Sidebar on Right**, sidebar button's context menu |
-| `hideToolboxButton`     | `false`       | `true`, `false`                                             | **Settings → Appearance → Layout → Hide Toolbox Button** |
 | `terminalButtonRight`   | `true`        | `true`, `false`                                             | **Settings → Appearance → Layout → Terminal Button on Right**, terminal button's context menu |
 | `panelPosition`         | `""`          | `""` (bottom), `"left"`, `"right"`                          | **View → Panel Position**                      |
 | `terminalLocation`      | `""`          | `""` (the panel), `"editor"`                                | **View → New Terminals in Editor Area**        |
@@ -125,11 +124,6 @@ takes its default.
 | `copilot`               | `{}`          | Registered Agent ID and optional model ID for suggestions and commit drafts; empty is off | **Settings → Agent → Copilot** |
 | `copilotInlineSuggestions` | `false` | Offer an inline completion after typing pauses | **Settings → Agent → Inline Copilot Suggestions** |
 | `aiSecretFiles`         | none          | Files, paths, folders or globs whose contents never go to Copilot | **Settings → Agent → Files Excluded from Copilot** |
-| `agentRolePresets`      | `{}`          | Role overrides by stable ID | **Settings → Agent → Role List** |
-| `agentRoles`            | `{}`          | Named roles with their Agent, model and prompt | **Settings → Agent → Role List** |
-| `roleTemplates`         | `{}`          | Installed roundtable role definitions by stable ID | **Settings → Agent → Role List** |
-| `roundtableAnnouncement` | `""`         | Group rule copied into a new roundtable | **Settings → Agent → Default roundtable announcement** |
-| `roundtableAutoRoundLimit` | `0`       | Automatic round limit for a new roundtable; `0` uses the app default | **Settings → Agent → Default automatic rounds** |
 | `formatOnSave`          | none          | A boolean per language, with `"*"` as the default on explicit saves | **Settings → Plugins → Formatting → Format on Save** |
 | `formatters`            | none          | The formatter of each language, where plugins offer several | Only this file                                 |
 
@@ -210,8 +204,7 @@ differ in width lines them up only roughly.
   default). Right-click the sidebar button and choose **Bottom Left** or **Bottom Right** to change it. **View →
   Sidebar on Right** and **Settings → Appearance → Layout → Sidebar on Right** change the same setting; it applies to every
   window and is saved between launches.
-- **`hideToolboxButton`** takes the Toolbox button out of the sidebar when `true`. The tools are still in the
-  command palette, and `$` lists only them.
+- The command palette lists every enabled tool; type `$` to list only them.
 - **`terminalButtonRight`** puts the terminal button at the bottom right when `true` (the default), or the bottom
   left when `false`. Right-click the terminal button and choose **Bottom Left** or **Bottom Right**, or use
   **Settings → Appearance → Layout → Terminal Button on Right**. Its choice is independent of the sidebar and terminal panel
@@ -328,7 +321,7 @@ a message. Commands run without a shell; put flags in `args` and use an absolute
 - `disabled` defaults to `false`. Set it to `true` to pause this agent and disconnect its active work.
 - `timeoutSeconds` accepts 1–3600 seconds. Use `0` for the default. Direct ACP chats wait for replies by
   default. A configured timeout cancels a reply after that many seconds without progress, with the timer
-  paused during approvals. Connection setup has a separate deadline. CLI jobs and roundtable turns default to 120 seconds.
+  paused during approvals. Connection setup has a separate deadline. CLI jobs default to 120 seconds.
 - `promptArgument` defaults to `false`. For CLI, `true` appends the prompt as one final argument instead of stdin.
 
 ```json
@@ -361,21 +354,18 @@ package on its first connection. Sign in with the corresponding agent's CLI firs
 credentials and model configuration. The CLI example needs an installed, authenticated Claude CLI.
 Agent conversations currently use local project folders.
 
-**Import… / Export…** exchanges a JSON file with `version: 1` and an `agentServers` map, or `version: 2`
-when custom roles are included in an `agentRoles` map. Files with customized built-ins use `version: 3`
-and include `agentRolePresets`. An export with a named role that follows the current Agent uses `version: 4`.
-An export whose Agent seats keep a template version uses `version: 5`.
-Untouched built-ins and plugin-owned agents are not exported.
-Export includes custom definitions and plugin overrides, including environment values, and writes a private file.
-Import merges new agent IDs and role names and accepts equivalent definitions; a conflict or invalid entry rejects
-the whole import. All maps are applied together. Registration and import do not start any program.
+**Import… / Export…** exchanges a JSON file with `version: 1` and an `agentServers` map.
+Plugin-owned agents are not exported. Export includes custom definitions and plugin overrides,
+including environment values, and writes a private file. Import merges new agent IDs and accepts
+equivalent definitions; a conflict or invalid entry rejects the whole import. Registration and
+import do not start any program.
 Use **Settings → Agent → Conversation settings** to edit the last focused chat's system prompt and
-context window. Roundtables use the moderator’s assigned Agent and model to coordinate discussions.
+context window.
 
 This is a user setting: a repository's `.fiveleaf/settings.json` cannot add or replace agent programs.
 Alternatively, install and enable an Agent by name in **Settings → Plugins**. See
 [ACP agent plugins](PLUGINS.md#acp-agent-servers) for their requirements and custom plugin declarations.
-See [Agent chats and roundtables](AGENTS-ACP.md) for routing, context and code review.
+See [Agent chats](AGENTS-ACP.md) for routing, context and code review.
 
 ### Copilot
 
@@ -383,7 +373,7 @@ In **Settings → Agent → Copilot**, choose **Configure Copilot…**, select a
 Leave the model blank for the Agent’s default, use **Load models** to choose from an ACP Agent’s catalog,
 or enter an exact model ID. To select a model for a CLI Agent, include `{model}` in its registered arguments.
 Switching Agents clears the model field. **Off** disables Copilot. The choice is saved in user settings,
-independently of models selected for chat or roles.
+independently of models selected for chat.
 
 ```json
 { "copilot": { "agent": "my-agent", "model": "my-model" } }
@@ -402,102 +392,6 @@ When the word completion menu is open, its candidates take keyboard priority. Fi
 You can edit the draft before committing.
 The draft uses staged changes, or working-tree changes when nothing is staged. Use `aiSecretFiles` in
 user settings to omit the contents of additional files from commit drafts, for example `["private-notes.txt"]`.
-
-### Agent roles
-
-The invitation list for a new roundtable offers eleven [built-in roles](AGENTS-ACP.md#configure-and-use-roles).
-In **Settings → Agent → Role List**, each row previews its effective prompt. Edit the row to read the
-full prompt and choose an Agent and model. **Add Role…** opens a blank role. **Copy Role** opens a
-draft with a new name and the source role’s current Agent, model and full prompt. Save to create the role.
-**Current agent** keeps the role unbound; an empty model uses the Agent's default. Use **Load models**
-to query the selected ACP adapter if no open chat has its list, or enter a model ID yourself. The lookup
-does not send a prompt. New invitations use the Agent, model and prompt saved for the role.
-
-**Restore defaults** in a preset row or its editor resets that preset to the current Agent, the Agent’s
-default model and its localized prompt. **Restore all preset role defaults** resets every preset.
-Either action can be undone from the notification.
-
-Only edits are saved in `agentRolePresets`, under `explore`, `plan`, `implement`, `test`, `review`,
-`diagnose`, `document`, `requirements`, `interaction`, `compatibility` or `moderate`.
-For example, `"agentRolePresets": {"review": {"agent": "opencode"}}`
-assigns Code Reviewer without replacing its localized prompt. Omit `prompt` for the built-in text or set
-it to `""` for no role prompt. A custom role of the same name is independent.
-
-Saved and imported named roles appear in the same list. Their names are the keys in `agentRoles`.
-An entry with `"followCurrentAgent": true` leaves `agent` and `model` empty and resolves its Agent
-when used. An entry with an assigned Agent can also specify a model.
-
-```json
-{
-  "agentRoles": {
-    "Code review": {
-      "agent": "opencode",
-      "model": "",
-      "prompt": "Review changes for correctness. Cite specific files and explain each finding."
-    }
-  }
-}
-```
-
-Choose a role in **Roundtable → Invite members**. Each member uses its own saved prompt and model,
-including when several roles share an Agent.
-Leave `model` empty to use the Agent's default, or enter an exact model ID supported
-by that Agent. An ACP adapter must advertise model selection for an explicit model. A CLI Agent must have a
-literal `{model}` placeholder in its argument array, such as `args: ["--print", "--model", "{model}"]`.
-FiveLeaf replaces that placeholder with one argument value and does not invoke a shell. Unsupported models
-and missing placeholders prevent sending and keep the draft. A CLI template containing `{model}` requires
-an explicit role model; use an Agent definition without the placeholder to keep the CLI's default arguments.
-
-In an idle direct ACP chat, use the composer's **Model** menu to choose its model.
-The context indicator below the composer displays the adapter's reported
-token occupancy and capacity; adapters that have not reported usage show **Context —**.
-
-Role names support Chinese and spaces within the name. Up to 128 roles are supported, with a 64 KiB prompt
-limit per role. A role with a missing or disabled Agent remains saved and visible but cannot send.
-Renaming creates a new target; the old conversation keeps its history but requires choosing an available target.
-`agentRoles` is a user setting and cannot be overridden by a repository's `.fiveleaf/settings.json`.
-
-### Share roles and create them from an Agent
-
-In **Settings → Agent → Role List**, **Export Roles…** saves `fiveleaf-roles.json`.
-It contains your named roles and every built-in preset. Each preset has a stable ID, its localized
-`name` and `defaultPrompt`, and any `agent`, `model` or `prompt` override you saved. The localized
-fields are for reference. Set `prompt` to customize the preset. An explicit `""` keeps it empty.
-**Import Roles…** also reads the role definitions from version 1–4 Agent configuration files.
-Agent registrations and their environment values stay in the separate Agent configuration export.
-
-An Agent with shell access can create several named roles with one command. The role names are the
-keys of `roles`. Set `followCurrentAgent` to use the available Agent or supply an `agent` ID and
-an optional `model` to use a specific one.
-
-```sh
-ff roles import - <<'JSON'
-{
-  "version": 1,
-  "roles": {
-    "Keyboard reviewer": {"followCurrentAgent": true, "prompt": "Check focus after each action."},
-    "Upgrade tester": {"followCurrentAgent": true, "prompt": "Try the upgrade on a copy of the old profile."}
-  }
-}
-JSON
-ff roles export > roles.json
-ff roles import roles.json
-```
-
-`ff roles list` prints the same bundle as **Export Roles…**. A successful import prints the number
-of named roles created and preset overrides applied, for example `{"created":2,"presetsApplied":0}`.
-Repeating it returns zero for both. A conflicting definition or invalid entry rejects the whole batch.
-The limit is 1 MiB per file or request payload and 128 saved named roles per profile.
-
-To call the local JSON API directly, connect to the Unix socket printed by `ff roles socket` while
-FiveLeaf is running. Send one newline-terminated JSON object per connection and read the response
-before closing the socket. The socket is private to the current user. `list` and `export` return the
-bundle under `data`. `import` accepts the same bundle and returns counts under `data`. Failures
-return an `error` string. For example, the following request creates a named role.
-
-```json
-{"roles":{"action":"import","bundle":{"version":1,"roles":{"Release reviewer":{"followCurrentAgent":true,"prompt":"Verify the release notes."}}}}}
-```
 
 ### Example
 

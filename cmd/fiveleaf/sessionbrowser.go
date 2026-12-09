@@ -5,11 +5,9 @@ import (
 	"strconv"
 
 	"fiveleaf/internal/agents"
-	"fiveleaf/internal/remote"
 	"fiveleaf/internal/settings"
 	"fiveleaf/locales"
 	"github.com/egoist/mygo/ui"
-	uiicons "github.com/smallnest/uix/components/lucide"
 )
 
 type sessionAgentCount struct {
@@ -56,12 +54,9 @@ func (a *app) sessionsActions(c *ui.Context) {
 		})
 	}
 	ui.Row(c.Key("session-actions")).FillWidth().Gap(metrics.gap).Wrap().Children(func() {
-		if !agentCapabilityEnabled {
-			return
-		}
 		tint := pal.accent.Alpha(0.14)
-		newLabel, meetingLabel := locales.AgentNewSession(), locales.SessionsRoundtable()
-		newWidth, meetingWidth := labelWidth(newLabel), labelWidth(meetingLabel)
+		newLabel := locales.AgentNewSession()
+		newWidth := labelWidth(newLabel)
 		ui.Row(c.Key("start-chat")).Basis(newWidth + metrics.control + 1).Grow(1).Shrink(1).MinWidth(0).Gap(1).Children(func() {
 			start := button("new", locales.SessionsStartChat(), tint, true).Grow(1).MinWidth(0).Radius(metrics.radiusField, 0, 0, metrics.radiusField)
 			labelButton(start, iconPlus, newLabel, newWidth, pal.text)
@@ -72,17 +67,6 @@ func (a *app) sessionsActions(c *ui.Context) {
 			more.Children(func() { ui.Icon(c, iconChevronDown).FontSize(12).TextColor(pal.muted) })
 			a.agentMenuButton(c, more, a.agent, true)
 		})
-		enabled := a.root != "" && !remote.Is(a.root)
-		meeting := button("roundtable", locales.RoundtableOpen(), pal.text.Alpha(0.06), enabled).Basis(meetingWidth).Grow(1).Shrink(1).MinWidth(0)
-		ink := pal.text
-		if !enabled {
-			ink = pal.muted
-			meeting.Description(locales.SessionsRoundtableNeedsFolder()).Tooltip(locales.SessionsRoundtableNeedsFolder())
-		}
-		labelButton(meeting, uiicons.UsersRound(), meetingLabel, meetingWidth, ink)
-		if enabled && meeting.Clicked() {
-			post(a.openRoundtable)
-		}
 	})
 }
 
@@ -127,7 +111,7 @@ func (a *app) sessionAgentCounts() []sessionAgentCount {
 	}
 	counts := map[agents.Harness]int{}
 	for index, session := range state.sessions {
-		if session.Harness == meetingHistorySource || !key.all && !session.In(a.root) {
+		if !key.all && !session.In(a.root) {
 			continue
 		}
 		if len(state.words) > 0 && !agents.HasWords(state.texts[index], state.words) {
@@ -184,9 +168,7 @@ func (a *app) sessionsFilters(c *ui.Context) {
 	state, palette := &a.sessions, a.pal
 	name := locales.SessionsAllAgents()
 	icon := iconAgent
-	if state.harness == meetingHistorySource {
-		name, icon = locales.SessionsMeetingHistory(), uiicons.UsersRound()
-	} else if state.harness != "" {
+	if state.harness != "" {
 		name = state.harness.Name()
 	}
 	ui.Row(c.Key("sessions-filters")).Gap(6).AlignItems(ui.Center).Children(func() {
@@ -204,9 +186,6 @@ func (a *app) sessionsFilters(c *ui.Context) {
 			if menu.Item(locales.SessionsAllAgents()).Checked(state.harness == "").Chosen() {
 				state.harness = ""
 			}
-			if menu.Item(locales.SessionsMeetingHistory()).Checked(state.harness == meetingHistorySource).Chosen() {
-				state.harness = meetingHistorySource
-			}
 			menu.Separator()
 			for _, choice := range a.sessionAgentCounts() {
 				if menu.Item(choice.harness.Name() + " · " + strconv.Itoa(choice.count)).Checked(state.harness == choice.harness).Chosen() {
@@ -217,9 +196,6 @@ func (a *app) sessionsFilters(c *ui.Context) {
 		ui.Spacer(c)
 		if state.loaded {
 			count := locales.SessionsCount(len(state.rows))
-			if state.harness == meetingHistorySource {
-				count = locales.SessionsMeetingCount(len(state.rows))
-			}
 			ui.Text(c, count).FontSize(10.5).FontFeatures("tnum").TextColor(palette.faint).SingleLine().Shrink(0)
 		}
 		if a.iconButton(c, iconRefresh, locales.Refresh(), false).Size(24, 26).Shrink(0).Clicked() {
