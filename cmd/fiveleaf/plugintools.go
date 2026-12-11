@@ -27,6 +27,7 @@ const (
 	toolLog
 	toolAgent
 	toolCommitGraph
+	toolRoundtable
 	toolToolbox
 )
 
@@ -34,6 +35,7 @@ const (
 type toolView struct {
 	kind              toolKind
 	chat              *agentChat
+	meeting           *roundtableWindow
 	graph             *commitGraph
 	toolbox           *toolboxTab
 	pane, chatActions ui.Handle
@@ -60,6 +62,12 @@ func (v *toolView) name() string {
 	if v.toolbox != nil {
 		return toolboxTitle(v.toolbox.provider)
 	}
+	if w := v.meeting; w != nil {
+		if !w.creating && w.meeting != nil {
+			return w.meeting.group.Topic
+		}
+		return locales.RoundtableNew()
+	}
 	if v.graph != nil {
 		return v.graph.title()
 	}
@@ -75,6 +83,9 @@ func (v *toolView) name() string {
 func (v *toolView) icon() *ui.SVG {
 	if v.kind == toolToolbox {
 		return iconToolbox
+	}
+	if v.kind == toolRoundtable {
+		return iconMessageText
 	}
 	if v.kind == toolCommitGraph {
 		return iconGitGraph
@@ -165,6 +176,10 @@ func (a *app) toolViewUI(c *ui.Context, v *toolView) {
 	pane.Children(func() {
 		if v.toolbox != nil {
 			v.toolbox.draw(c, a)
+			return
+		}
+		if v.meeting != nil {
+			v.meeting.render(c)
 			return
 		}
 		if v.graph != nil {

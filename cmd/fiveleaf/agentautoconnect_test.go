@@ -36,7 +36,7 @@ func TestChatAutoConnectOncePerTarget(t *testing.T) {
 	a.splitRight()
 	sibling := a.agent
 	hs.untilLong("split connection", func() bool { return sibling.sessionID != "" })
-	if sibling == chat || sibling.client == chat.client || sibling.draft != "" || false {
+	if sibling == chat || sibling.client == chat.client || sibling.draft != "" || sibling.hasRole() {
 		t.Fatal("the split did not get an independent connection and draft")
 	}
 	a.settings.AgentServers["other"] = a.settings.AgentServers[sibling.provider]

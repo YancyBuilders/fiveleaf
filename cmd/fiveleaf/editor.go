@@ -306,7 +306,6 @@ func (a *app) editorView(c *ui.Context, d *editor) {
 	// Live Preview has no line numbers: its text stands in the middle,
 	// as the Reading view's does.
 	live := a.livePreview(d)
-	openingLive := live && !d.liveReady
 	var parsedLive *liveDoc
 	if live {
 		gutterW = 0
@@ -367,8 +366,7 @@ func (a *app) editorView(c *ui.Context, d *editor) {
 		keepLine = min(max(top, 0), lines-1)
 	}
 
-	scroller := ui.ScrollHorizontal(c).TrackScroll(&d.hscroll).Fill().Background(ground)
-	scroller.Children(func() {
+	ui.ScrollHorizontal(c).TrackScroll(&d.hscroll).Fill().Background(windowBackground(c, a.settings.WindowOpacity, p.editor)).Children(func() {
 		area := ui.TextAreaBufferBase(c, d.buf)
 		if live {
 			// The text in the app's font, as it reads, its lines as high as
@@ -389,9 +387,6 @@ func (a *app) editorView(c *ui.Context, d *editor) {
 		a.editorKeys(area, d, func(ev ui.InputEvent) bool {
 			switch ev.Kind {
 			case ui.InputPointerDown:
-				if ev.Button == 0 {
-					a.cancelPendingTabFocus()
-				}
 				viewport.restore = false
 				d.pressing = true
 				d.caretPaint.snap = ev.Button != 0 || ev.Clicks != 1
@@ -409,9 +404,7 @@ func (a *app) editorView(c *ui.Context, d *editor) {
 				}
 			case ui.InputScroll, ui.InputZoom:
 				if live && ev.Kind == ui.InputScroll && ev.Mods == 0 && viewport.scroll(d, ev.DY) {
-					d.pinFrame = 0
 					d.caretPaint.snap = true
-					d.liveScrolling = true
 					d.liveSelection.active = false
 					a.invalidate()
 					return true
@@ -523,7 +516,7 @@ func (a *app) editorView(c *ui.Context, d *editor) {
 				area.SetTextSelection(d.parked, d.parked)
 			} else {
 				a.setSelection(d, area)
-				if shown && !openingLive && (wrap || view.H <= 0 || !a.inView(d, g, snap, d.sel[1], view.H)) {
+				if shown && (wrap || view.H <= 0 || !a.inView(d, g, snap, d.sel[1], view.H)) {
 					d.coverFrame = a.frame
 				}
 			}
@@ -558,7 +551,7 @@ func (a *app) editorView(c *ui.Context, d *editor) {
 				// The keyboard is back: so is the caret.
 				d.parked = -1
 				a.setSelection(d, area)
-				if shown && !openingLive {
+				if shown {
 					d.coverFrame = a.frame
 				}
 				anchor, caret = d.sel[0], d.sel[1]
@@ -629,12 +622,7 @@ func (a *app) editorView(c *ui.Context, d *editor) {
 		}
 		// Show the caret's line before the area takes the offset, so that
 		// it finds the caret in view and leaves the offset be.
-		reveal := jump || caretMoved || edited && follows && !quiet
-		if d.liveScrolling {
-			reveal = false
-			d.liveScrolling = false
-		}
-		d.sticky = append(d.sticky[:0], a.scrollToCaret(d, g, snap, caret, view.H, a.findCovers(c, d, view), center, reveal)...)
+		d.sticky = append(d.sticky[:0], a.scrollToCaret(d, g, snap, caret, view.H, a.findCovers(c, d, view), center, jump || caretMoved || edited && follows && !quiet)...)
 		var sticky []stickyRow
 		if len(d.sticky) > 0 {
 			sticky = d.stuck.rows(a, d, snap, d.sticky)
@@ -683,7 +671,7 @@ func (a *app) editorView(c *ui.Context, d *editor) {
 			// The area is as wide as its widest line: keep its scroll bar
 			// at the right of the view, wherever it scrolls sideways.
 			ScrollbarInsets(2, max(0, d.hscroll.MaxX-d.hscroll.X)+2, 2, 0)
-		if d.focusNext && !openingLive {
+		if d.focusNext {
 			d.focusNext = false
 			d.vscroll.Focus(c)
 		}
@@ -699,20 +687,8 @@ func (a *app) editorView(c *ui.Context, d *editor) {
 			if hideSingleHelixSelection {
 				area.SelectionColor(ui.Transparent)
 			}
-			measured := a.liveArea(c, d, area, liveFrame{doc: parsedLive, snap: snap, g: g, first: first, last: last, left: textX,
+			a.liveArea(c, d, area, liveFrame{doc: parsedLive, snap: snap, g: g, first: first, last: last, left: textX,
 				width: max(1, contentW-textX-padR), anchor: anchor, caret: caret, vimKeys: vimKeys, focused: focused})
-			if openingLive {
-				pinning := d.pinFrame == a.frame && (d.pinY > 0 || !near(d.pinY, d.vscroll.Y))
-				d.liveReady = snap.Len() == 0 || view.W > 0 && measured && !pinning
-				if !d.liveReady {
-					d.focusNext = d.focusNext || focused
-					scroller.Invisible()
-					c.AnimationFrame()
-				} else if d.focusNext {
-					d.focusNext = false
-					d.vscroll.Focus(c)
-				}
-			}
 			if peerLine >= 0 {
 				d.vscroll.Y = viewport.target(d, peerLine)
 				area.TrackScroll(&d.vscroll)
@@ -1149,7 +1125,7 @@ func (a *app) editorView(c *ui.Context, d *editor) {
 			})
 		})
 	})
-	if !openingLive && d.coverFrame == a.frame {
+	if d.coverFrame == a.frame {
 		// Built again, the text area scrolls to the selection it is given:
 		// it is covered for that frame, until the pin puts it back.
 		ui.Box(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Background(ground)

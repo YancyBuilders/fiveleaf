@@ -39,6 +39,9 @@ func (a *app) openChatPageIn(col *column, at int, chat *agentChat) {
 }
 
 func (a *app) openAgentPage() {
+	if !agentCapabilityEnabled {
+		return
+	}
 	a.openChatPage(a.agent)
 }
 
@@ -57,13 +60,18 @@ func (a *app) freshChatPage(col *column, source *agentChat) {
 	a.rememberChat(source)
 	chat := a.blankChat()
 	chat.provider, chat.contextMessages = source.provider, source.contextMessages
-	chat.systemPrompt = source.systemPrompt
-	chat.modelOverride, chat.recentModels = source.modelOverride, slices.Clone(source.recentModels)
+	if !source.hasRole() {
+		chat.systemPrompt = source.systemPrompt
+		chat.modelOverride, chat.recentModels = source.modelOverride, slices.Clone(source.recentModels)
+	}
 	a.initChatTarget(chat)
 	a.openChatPageIn(col, col.active+1, chat)
 }
 
 func (a *app) newChatPage() {
+	if !agentCapabilityEnabled {
+		return
+	}
 	a.freshChatPage(a.column(), a.agent)
 }
 
@@ -76,6 +84,9 @@ func (a *app) newChatBeside(source *agentChat) {
 }
 
 func (a *app) launchAgent() {
+	if !agentCapabilityEnabled {
+		return
+	}
 	chat := a.agent
 	for _, pending := range a.allAgentChats() {
 		if len(pending.permissions) > 0 {
@@ -189,7 +200,7 @@ func (a *app) selectChat(from, to *agentChat) {
 			}
 			chat := workspace.agentChats[to.agentTarget.key(history.targetGroup)]
 			if chat == nil {
-				chat = &agentChat{group: history.targetGroup, agentTarget: to.agentTarget, systemPrompt: to.systemPrompt, contextMessages: 10}
+				chat = &agentChat{group: history.targetGroup, agentTarget: to.agentTarget, systemPrompt: to.systemPrompt, presetDefaultPrompt: to.presetDefaultPrompt, contextMessages: 10}
 				workspace.rememberChat(chat)
 			}
 			workspace.openChatPage(chat)

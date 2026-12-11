@@ -21,25 +21,32 @@ func TestUpdateIndicator(t *testing.T) {
 	}
 	hs.h.updateState.phase = updateIdle
 	hs.settle()
-	if _, ok := hs.tt.Find(check); ok {
-		t.Fatal("an idle build shows an update control before anything is found")
+	left, ok := hs.tt.Find(check)
+	if !ok || left.X > 150 || left.Y >= titleBarH {
+		t.Fatalf("check for updates button is outside the top-left corner: %+v", left)
 	}
-	prefs, prefsOK := hs.tt.Find(locales.PrefsTitle())
-	if !prefsOK {
-		t.Fatal("the Settings button is missing from the title bar")
+	clickUpdateControl(hs, check)
+	if hs.h.updateChecks != 1 || !hs.tt.HasText(locales.UpdateChecking()) {
+		t.Fatal("clicking the update icon did not start a visible check")
 	}
+	hs.h.updateState.phase = updateCurrent
+	hs.settle()
+	if !hs.tt.HasText(locales.UpdateCurrent()) {
+		t.Fatal("up-to-date check result is missing")
+	}
+	hs.key(0, ui.KeyEscape)
 	hs.h.updateState = updateStatus{phase: updateAvailable, version: "0.22.0", notes: testUpdateNotes}
 	hs.settle()
 	available := locales.UpdateAvailable("0.22.0")
 	where, ok := hs.tt.Find(available)
-	if !ok || where.Y >= titleBarH || where.X > prefs.X+prefs.W || where.X+where.W < prefs.X {
-		t.Fatalf("update available indicator is not beside Settings in the title bar: %+v settings=%+v", where, prefs)
+	if !ok || where != left {
+		t.Fatalf("update available indicator moved: %+v, want %+v", where, left)
 	}
 	clickUpdateControl(hs, available)
 	if !hs.tt.HasText(locales.UpdateReleaseNotes()) || !hs.tt.HasText("the last workspace more quickly") {
 		t.Fatal("clicking the update icon did not show the changelog")
 	}
-	if hs.h.updateChecks != 0 || hs.h.updateInstalls != 0 {
+	if hs.h.updateChecks != 1 || hs.h.updateInstalls != 0 {
 		t.Fatal("viewing a found release repeated the check or started installation")
 	}
 	clickUpdateControl(hs, locales.UpdateLater())

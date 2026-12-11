@@ -12,6 +12,7 @@ import (
 
 	"fiveleaf/internal/acp"
 	"fiveleaf/internal/agents"
+	"fiveleaf/internal/roundtable"
 	"fiveleaf/internal/settings"
 )
 
@@ -44,7 +45,7 @@ func agentContextTextTokens(text string) int {
 	return (len(text) + 3) / 4
 }
 
-func captureAgentContext(s *agentChat, messages []agents.Message) string {
+func captureAgentContext(s *agentChat, messages []roundtable.Message) string {
 	accounting := agentContextAccounting{session: s.sessionID, generation: s.generation,
 		messageStart: len(s.messages), input: make(map[string]int)}
 	for _, message := range messages {
@@ -57,11 +58,11 @@ func captureAgentContext(s *agentChat, messages []agents.Message) string {
 		if kind == "user" || kind == "assistant" {
 			// chatContext already limits history below FormatPrompt's aggregate
 			// byte budget; formatting each retained block also respects its caps.
-			accounting.input[kind] += agentContextTextTokens(agents.FormatPrompt([]agents.Message{message}))
+			accounting.input[kind] += agentContextTextTokens(roundtable.FormatPrompt([]roundtable.Message{message}))
 		}
 	}
 	s.contextAccounting = accounting
-	return agents.FormatPrompt(messages)
+	return roundtable.FormatPrompt(messages)
 }
 
 func captureCodexAgentContext(chat *agentChat, text string) []acp.ContentBlock {

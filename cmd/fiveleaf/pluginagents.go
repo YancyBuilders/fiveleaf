@@ -25,6 +25,10 @@ import (
 // on, once those change, and has the Sessions view read again; on the
 // main thread.
 func (h *pluginHost) syncAgents() {
+	if !agentCapabilityEnabled {
+		agents.Use(nil)
+		return
+	}
 	var sig strings.Builder
 	var more []agents.Agent
 	for _, p := range h.enabled() {

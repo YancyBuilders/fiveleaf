@@ -107,6 +107,9 @@ func (a *app) view(c *ui.Context) {
 			a.focus, a.col = paneEditor, i
 			a.rememberAgentContextSource(t)
 		case t.tool != nil && (t.tool.pane.FocusWithin(c) || t.tool.chatActions.FocusWithin(c)):
+			if t.tool.meeting != nil && a.col != i {
+				a.showMeetingSidebar()
+			}
 			a.focus, a.col = paneEditor, i
 			if t.tool.chat != nil {
 				a.setCurrentChat(t.tool.chat)
@@ -229,7 +232,6 @@ func (a *app) view(c *ui.Context) {
 		a.taskPickerView(c)
 		a.conflictsView(c)
 		a.diagramOverlayView(c)
-		a.markdownPictureOverlayView(c)
 		a.updateView(c, update)
 	}
 	a.promptView(c)
@@ -239,12 +241,13 @@ func (a *app) view(c *ui.Context) {
 	}
 	inEditor := a.keyFocus == placeEditor
 	markdownKeys := a.activeMarkdownKeys()
+	inMeeting := a.activeRoundtableTab() != nil
 	taskTab := a.activeTab().isTask()
 	taskFocus := taskTab && a.focus != paneTerminal
 	canReturn := a.window.Detached && a.canDetachTab(a.activeTab())
-	if inEditor != a.cutInEditor || markdownKeys != a.menuMarkdown || canReturn != a.menuCanReturn || taskTab != a.menuTaskTab || taskFocus != a.menuTaskFocus {
+	if inEditor != a.cutInEditor || markdownKeys != a.menuMarkdown || inMeeting != a.menuInMeeting || canReturn != a.menuCanReturn || taskTab != a.menuTaskTab || taskFocus != a.menuTaskFocus {
 		a.menuMarkdown = markdownKeys
-		a.cutInEditor, a.menuCanReturn = inEditor, canReturn
+		a.cutInEditor, a.menuInMeeting, a.menuCanReturn = inEditor, inMeeting, canReturn
 		a.menuTaskTab, a.menuTaskFocus = taskTab, taskFocus
 		a.host.menuChanged()
 	}
@@ -622,15 +625,7 @@ func (a *app) tabPage(c *ui.Context, col *column, shown *colTab) {
 				a.previewFindView(c, v)
 			}
 		default:
-			ed := shown.ed
-			if a.editorReviewView(c, ed) {
-				break
-			}
-			live := a.livePreview(ed)
-			if live && (ed.document.live == nil || ed.document.live.doc == nil) && a.followLive(ed.document) == nil {
-				ed.focusNext = ed.focusNext || ed.vscroll.Focused(c)
-				a.hideEditor(ed)
-				a.liveLoadingView(c, ed)
+			if a.editorReviewView(c, shown.ed) {
 				break
 			}
 			shown.ed.areaKept = shown.ed.areaShown(a, col)
@@ -640,11 +635,7 @@ func (a *app) tabPage(c *ui.Context, col *column, shown *colTab) {
 				a.hideEditor(ed)
 			}
 			shown.ed.areaCol, shown.ed.areaBuild, shown.ed.seenBuild = col, a.builds, a.builds
-			a.editorView(c, ed)
-			if live && !ed.liveReady {
-				a.liveLoadingView(c, ed)
-				break
-			}
+			a.editorView(c, shown.ed)
 			a.inlineCompletionControls(c, shown.ed)
 			a.wordSuggestionsView(c, shown.ed)
 			a.hunkPeekView(c, shown.ed)
