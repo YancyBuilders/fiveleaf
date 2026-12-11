@@ -33,12 +33,6 @@ needs a `## <version>` section here, or its build fails.
 - **Variables** lets you return to parent values after opening a nested object.
 - The play button runs the program without debugging, and the bug button starts debugging.
 - **Run and Debug** continues past system frames after stepping off the last source line.
-- Click a Markdown image to zoom it, or hover over it to edit its source.
-- Markdown tables use a clean outer border, a header rule and lighter row stripes.
-- The mouse wheel scrolls the note over a Mermaid diagram, and a click opens it.
-- Mermaid hover controls open, show source, copy and export the diagram.
-- Rendered Mermaid diagrams sit closer to the surrounding text.
-- Markdown Live Preview opens directly to rendered content, without flashing its source.
 
 ## 0.1.3
 
