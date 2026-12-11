@@ -6,10 +6,10 @@ needs a `## <version>` section here, or its build fails.
 ## Unreleased
 
 - Agent chats, **Settings → Agent** and Agent commands are available in every build.
-- The roundtable meeting view, its saved records and its settings are gone.
-- **Settings → Agent → Role List** and its built-in and named roles are gone.
-- The `ff roles` command and role import and export are gone.
-- The Toolbox button is gone from the sidebar; type `$` in the command palette to open a tool.
+- The **Roundtable** meeting view, its saved records and its settings are back.
+- **Settings → Agent → Role List** and its built-in and named roles are back.
+- The `ff roles` command and role import and export are back.
+- The Toolbox button is back in the sidebar.
 - The update button sits beside Settings on the right, and only appears when an update is available.
 - **Run and Debug** now uses cards for the call stack, variables, breakpoints and console, with state and counts.
 - **Run and Debug** keeps the controls and cards in place when you continue or step.
