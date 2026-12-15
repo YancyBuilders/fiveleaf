@@ -2,6 +2,7 @@ package main
 
 import (
 	"cmp"
+	"encoding/json"
 	"fmt"
 	"math"
 	"slices"
@@ -369,6 +370,24 @@ func (w *prefsWindow) pluginDetail(c *ui.Context, it *pluginItem) {
 		slideIn(c, ui.Column(c.Key("prefs-page-plugin-"+pl.Name)).Padding(20, 28, 32, 28).Gap(10).AlignSelf(ui.Center).
 			WidthPercent(100).MaxWidth(prefsPageWidth), pageSlide).Children(func() {
 			w.detailCard(c, it)
+			if len(pl.Contributes.Formatters) != 0 {
+				w.sectionLabel(c, "formatter-defaults", locales.FormatterSettings()+" · "+locales.PrefsUser(), 0)
+				w.card(c, "formatter-choices", func() {
+					ui.Column(c).Padding(16).Gap(8).Children(func() {
+						w.formatterControls(c, w.m.s.Formatters, pl, func(value any) {
+							raw, err := json.Marshal(value)
+							if err != nil {
+								w.errors = append(w.errors, err.Error())
+								return
+							}
+							w.set("formatters", raw)
+						})
+						if settingsAction(c.Key("editor"), locales.FormatterSettings(), iconFileCode).AlignSelf(ui.Start).Clicked() {
+							w.navigate(settings.CatEditor, "formatters", nil)
+						}
+					})
+				})
+			}
 			if len(d.settings) > 0 {
 				w.sectionLabel(c, "plugin-settings-head", locales.PluginsSettings(), len(d.settings))
 				w.card(c, "plugin-settings", func() { w.detailSettings(c, pl, d.settings) })
@@ -501,14 +520,14 @@ func (w *prefsWindow) detailCard(c *ui.Context, it *pluginItem) {
 						}
 					}
 					if it.canUpdate && !pl.Bundled {
-						b := actionButton(c.Key("update"), locales.PluginsUpdate(), nil).Disabled(busy)
+						b := settingsAction(c.Key("update"), locales.PluginsUpdate(), nil).Disabled(busy)
 						pressPose(b)
 						if b.Clicked() {
 							w.updatePlugin(pl.Name)
 						}
 					}
 					if !pl.Bundled && !pl.Script {
-						b := actionButton(c.Key("remove"), locales.PluginsRemove(), iconTrash).Disabled(busy)
+						b := settingsAction(c.Key("remove"), locales.PluginsRemove(), iconTrash).Disabled(busy)
 						if !busy {
 							b.TextColor(p.dangerFg)
 						}
@@ -521,6 +540,7 @@ func (w *prefsWindow) detailCard(c *ui.Context, it *pluginItem) {
 				})
 			})
 			w.agentCommandWarning(c, pl, 0)
+			w.formatterUsage(c, pl, !on || pg.confirm == pl.Name)
 			if st.Err != "" {
 				w.note(c, "plugin-err", iconOctagonAlert, p.dangerFg, st.Err, nil)
 			}

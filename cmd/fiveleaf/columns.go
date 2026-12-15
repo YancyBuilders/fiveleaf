@@ -43,6 +43,7 @@ type column struct {
 // or a terminal.
 type colTab struct {
 	id    int
+	group *tabGroup
 	ed    *editor
 	view  *viewer
 	diff  *diffView
@@ -583,6 +584,13 @@ func (a *app) closeTab(t *colTab, then, cancelled func()) {
 		done()
 		return
 	}
+	if then == nil && cancelled == nil && a.settings.LastTabAction == "close" {
+		then = func() {
+			if len(a.cols) == 1 && len(a.cols[0].tabs) == 0 && a.panelTerm == nil {
+				a.host.closeWindow()
+			}
+		}
+	}
 	if t.term != nil {
 		a.removeTerminal(t.term)
 		done()
@@ -640,7 +648,7 @@ func (a *app) closeTab(t *colTab, then, cancelled func()) {
 		remove()
 		return
 	}
-	if a.autoSaves(doc) {
+	if a.autoSaves(doc) && !a.settings.ConfirmUnsaved {
 		a.saveDocElse(doc, remove, stop)
 		return
 	}
@@ -698,6 +706,17 @@ func (a *app) dropTab(t *colTab) {
 		a.agentContextSource = agentContextSource{}
 	}
 	col.take(i)
+	if t.tool != nil && t.tool.source != nil {
+		t.tool.source.hl.Close()
+		for _, chat := range a.allAgentChats() {
+			if chat != nil && chat.preview.group == t.group {
+				chat.preview.paused = chat.turn
+				if !slices.ContainsFunc(col.tabs, func(other *colTab) bool { return other.group == t.group }) {
+					chat.preview.group = nil
+				}
+			}
+		}
+	}
 	if t.tool != nil && t.tool.toolbox != nil {
 		t.tool.toolbox.release()
 	}
@@ -1023,7 +1042,7 @@ func (a *app) moveTab(t *colTab, to *column, at int) {
 func (a *app) moveTabBy(step int) {
 	col := a.column()
 	t := col.tab()
-	if t == nil {
+	if t == nil || t.tool != nil && t.tool.source != nil {
 		return
 	}
 	switch to := a.col + step; {

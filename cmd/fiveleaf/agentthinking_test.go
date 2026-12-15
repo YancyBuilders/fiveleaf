@@ -385,10 +385,11 @@ func TestAgentThinkingAndGenericModesOperateIndependently(t *testing.T) {
 	if err := hs.tt.Click(locales.AgentMode()); err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(hs.tt.Menu(), []string{"Ask", "Plan"}) {
-		t.Fatalf("generic menu includes thought levels or lost choices: %v", hs.tt.Menu())
+	hs.settle()
+	if !hs.tt.HasText("Ask") || !hs.tt.HasText("Plan") || hs.tt.HasText(agentThinkingName) || hs.tt.HasText("high") {
+		t.Fatalf("generic menu includes thought levels or lost choices: %v", hs.tt.Texts())
 	}
-	if err := hs.tt.ChooseMenuItem("Plan"); err != nil {
+	if err := hs.tt.Click("Plan"); err != nil {
 		t.Fatal(err)
 	}
 	hs.untilLong("generic Plan choice", func() bool { return !s.configuring && agentGenericMode(s) == "plan" })
@@ -443,7 +444,8 @@ func TestAgentThinkingAdvertisedEmptyDefault(t *testing.T) {
 	if err := hs.tt.Click(locales.AgentMode()); err != nil {
 		t.Fatal(err)
 	}
-	if err := hs.tt.ChooseMenuItem("Plan"); err != nil {
+	hs.settle()
+	if err := hs.tt.Click("Plan"); err != nil {
 		t.Fatal(err)
 	}
 	hs.untilLong("Plan with provider default", func() bool { return !s.configuring && agentGenericMode(s) == "plan" })

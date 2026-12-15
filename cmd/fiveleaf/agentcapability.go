@@ -29,15 +29,19 @@ func settingsCategories() []string {
 	if agentCapabilityEnabled {
 		return settings.Categories
 	}
-	return slices.DeleteFunc(slices.Clone(settings.Categories), func(category string) bool { return category == settings.CatAgent })
+	return slices.DeleteFunc(slices.Clone(settings.Categories), agentCategory)
+}
+
+func agentCategory(category string) bool {
+	return category == settings.CatAgent || category == settings.CatBots || category == settings.CatBotGroup
 }
 
 func settingsGroupAvailable(group prefGroup) bool {
-	return agentCapabilityEnabled || !slices.Contains(group.categories, settings.CatAgent)
+	return agentCapabilityEnabled || !slices.ContainsFunc(group.categories, agentCategory)
 }
 
 func settingsFieldAvailable(field settings.Field) bool {
-	return agentCapabilityEnabled || field.Category != settings.CatAgent
+	return agentCapabilityEnabled || !agentCategory(field.Category)
 }
 
 func pluginCategoryAvailable(category pluginCategory) bool {

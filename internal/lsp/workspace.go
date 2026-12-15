@@ -89,7 +89,7 @@ func parameterURIs(method string) uriFields {
 	case "initialize":
 		return uriFields{"rootUri": nil, "workspaceFolders": folderURIs}
 	case "textDocument/didOpen", "textDocument/didChange", "textDocument/didSave", "textDocument/didClose",
-		"textDocument/hover", "textDocument/definition", "textDocument/completion", "textDocument/formatting":
+		"textDocument/hover", "textDocument/definition", "textDocument/completion", "textDocument/formatting", "textDocument/documentSymbol":
 		return documentURI
 	case "textDocument/publishDiagnostics":
 		return uriFields{"uri": nil, "diagnostics": {"*": {
@@ -201,6 +201,8 @@ func mapResult(method string, data json.RawMessage, mappings []PathMapping, toSe
 	switch method {
 	case "textDocument/definition":
 		return mapURIFields(data, locationURIs, mappings, toServer)
+	case "textDocument/documentSymbol":
+		return mapURIFields(data, uriFields{"*": {"location": {"uri": nil}}}, mappings, toServer)
 	case "workspace/workspaceFolders":
 		return mapURIFields(data, folderURIs, mappings, toServer)
 	default:

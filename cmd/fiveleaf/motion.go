@@ -37,9 +37,6 @@ const (
 	// shorter than a page's own entrance, so that a picker opened by
 	// the pointer feels ready to type in at once.
 	motionPopover = 90 * time.Millisecond
-	// railRest is how long the project rail stays out after the pointer
-	// leaves it, before it goes back to the window's edge.
-	railRest = 400 * time.Millisecond
 	// motionLeave is a row that goes, as a session a reading dropped:
 	// shorter than motionShow, which it came in over, as going out is.
 	motionLeave = 110 * time.Millisecond
@@ -49,13 +46,16 @@ const (
 	motionMove = 200 * time.Millisecond
 	// motionEnter is a page's blocks coming in once, as the welcome page
 	// shows: the longest, and only for what shows rarely.
-	motionEnter     = 240 * time.Millisecond
-	motionRailFlash = 700 * time.Millisecond
+	motionEnter        = 240 * time.Millisecond
+	motionRailFlash    = 700 * time.Millisecond
+	motionCopyFeedback = 1500 * time.Millisecond
 	// Mica's ambient light drifts slowly, independently of interaction
 	// feedback. A lower paint rate keeps its idle cost bounded.
 	motionMicaCycle    = 60 * time.Second
 	motionMicaFrame    = time.Second / 30
 	motionMicaMaxStep  = 4 * motionMicaFrame
+	motionSidebarCycle = 36 * time.Second
+	motionSidebarFrame = time.Second / 8
 	motionEmblemGather = 1500 * time.Millisecond
 	motionEmblemDrift  = 9 * time.Second
 	motionEmblemFollow = 160 * time.Millisecond
@@ -150,7 +150,7 @@ func riseIn(e ui.Element, delay time.Duration) ui.Element {
 // fadePage brings a page in as it is chosen, as a section of the
 // settings: it fades in, without moving.
 func fadePage(e ui.Element) ui.Element {
-	return e.Opacity(e.Keyframes("show", showIn(false)))
+	return e.Opacity(0.92 + 0.08*e.Keyframes("show", showIn(false)))
 }
 
 // fadeIn brings a pane in as it shows, as the sidebar or the panel does

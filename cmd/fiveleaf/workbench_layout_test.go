@@ -26,6 +26,7 @@ func TestTitleBarOmitsFileCaption(t *testing.T) {
 			run := hs.gitRepo()
 			branch := "feature/" + strings.Repeat("long-navigation-", 4)
 			run("branch", "-m", branch)
+			a.window.SidebarClosed = true
 			a.openFile(hs.path("main.go"), true)
 			hs.settleGit()
 			tt.SetTitleBar(platform.bar)

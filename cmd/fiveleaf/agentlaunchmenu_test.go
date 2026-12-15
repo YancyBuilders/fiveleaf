@@ -111,16 +111,30 @@ func TestAgentPreferencesOpenFocusedConversation(t *testing.T) {
 	if second.systemPrompt != "second prompt" || first.systemPrompt != "first prompt" {
 		t.Fatal("editing the prompt changed the wrong chat")
 	}
+	prefsAgentClick(t, ph, locales.BotSessionResources())
+	switchBounds := ph.w.firstH.Bounds(ph.c)
+	ph.pt.ClickAt(switchBounds.X+5, switchBounds.Y+5)
+	ph.frames()
+	if !second.skipHistory || first.skipHistory || ph.pt.HasText(locales.BotHistoryBudget()) {
+		t.Fatal("history replay switch changed the wrong chat or left the budget visible")
+	}
+	ph.pt.ClickAt(switchBounds.X+5, switchBounds.Y+5)
+	ph.frames()
 	ph.pt.Key(0, ui.KeyTab)
 	ph.pt.Key(0, ui.KeyUp)
 	if second.contextMessages != 11 || first.contextMessages != 10 {
 		t.Fatalf("recent message limits are not scoped: first=%d second=%d", first.contextMessages, second.contextMessages)
 	}
+	second.historyTokens = 8000
+	prefsAgentClick(t, ph, locales.AgentConversationSettings())
+	if target := ph.w.conversation; target == nil || target.chat != second || target.resources {
+		t.Fatal("back from resources did not return to the original conversation settings")
+	}
 	if err := ph.pt.Click(locales.AgentClearChat()); err != nil {
 		t.Fatal(err)
 	}
 	hs.settle()
-	if len(second.messages) != 0 || second.draft != "second draft" || first.draft != "first draft" || second.systemPrompt != "second prompt" {
+	if second.historyTokens != 8000 || len(second.messages) != 0 || second.draft != "second draft" || first.draft != "first draft" || second.systemPrompt != "second prompt" {
 		t.Fatal("clearing the conversation changed other settings or a draft")
 	}
 	if hs.h.showed != nil {
@@ -131,6 +145,16 @@ func TestAgentPreferencesOpenFocusedConversation(t *testing.T) {
 	ph.frames()
 	if ph.w.conversation != nil || ph.pt.HasText(locales.AgentClearChat()) {
 		t.Fatal("closing the target left a stale form or fell back to another chat")
+	}
+}
+
+func TestChatReplayOffKeepsCurrentTask(t *testing.T) {
+	chat := &agentChat{skipHistory: true, systemPrompt: "instructions", messages: []*agentMessage{
+		{role: "user", text: "previous"}, {role: "assistant", text: "reply"}, {role: "user", text: "current"},
+	}}
+	messages := chatContext(chat)
+	if len(messages) != 2 || messages[0].Text != "instructions" || messages[1].Text != "current" {
+		t.Fatal(messages)
 	}
 }
 

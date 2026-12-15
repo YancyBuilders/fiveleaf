@@ -12,11 +12,12 @@ type agentQueuedDraft struct {
 	draft                   chatSourceDraft
 	generation, turn        uint64
 	instructions, sessionID string
+	interrupt               bool
 }
 
 func (chat *agentChat) canQueueDraft() bool {
 	if !chat.busy || !chat.promptWritten || chat.stopping || chat.reconnecting || chat.sessionID == "" ||
-		chat.client == nil || chat.queued != nil || chat.pendingQueued || chat.contextLoading != 0 || !chat.hasDraft() {
+		chat.client == nil || chat.queued != nil || chat.pendingMessage == nil || chat.replyCancel == nil || chat.contextLoading != 0 || !chat.hasDraft() {
 		return false
 	}
 	select {
@@ -28,20 +29,28 @@ func (chat *agentChat) canQueueDraft() bool {
 	return !chat.offersSlashSetting(name) && !chat.piTerminalOnly(name)
 }
 
-func (a *app) queueChatDraft(chat *agentChat) {
+func (a *app) submitBusyDraft(chat *agentChat, interrupt bool) {
+	if a.queueChatDraft(chat) && interrupt {
+		chat.queued.interrupt = true
+		a.stopChat(chat)
+	}
+}
+
+func (a *app) queueChatDraft(chat *agentChat) bool {
 	a.checkAgentConfig()
 	if !chat.canQueueDraft() {
-		return
+		return false
 	}
 	if chat.sources.draft.promptSize(chat.draft) > chat.chatDraftLimit() {
 		chat.err = locales.AgentContextTooLarge()
-		return
+		return false
 	}
 	chat.queued = &agentQueuedDraft{
 		draft: chat.takeChatDraft(), generation: chat.generation, turn: chat.turn,
 		instructions: chat.instructions(), sessionID: chat.sessionID,
 	}
 	chat.focusNext = true
+	return true
 }
 
 func (queue *agentQueuedDraft) matches(chat *agentChat) bool {
@@ -49,9 +58,16 @@ func (queue *agentQueuedDraft) matches(chat *agentChat) bool {
 		queue.instructions == chat.instructions()
 }
 
-func (a *app) followQueuedChat(chat *agentChat) {
+func (a *app) followQueuedChat(chat *agentChat, result agentTaskState, stopped bool) {
 	queue := chat.queued
 	if queue == nil || !queue.matches(chat) || a.loadsClosed || chat.requestInFlight() {
+		return
+	}
+	if queue.interrupt {
+		if !stopped || !a.chatShown(chat) || result != agentTaskIdle && result != agentTaskCompleted {
+			return
+		}
+	} else if stopped || result != agentTaskCompleted {
 		return
 	}
 	a.checkAgentConfig()
@@ -108,8 +124,10 @@ func (a *app) agentQueueView(c *ui.Context, chat *agentChat) {
 	palette := a.pal
 	metrics := palette.metricsOr()
 	status := locales.AgentQueuedFollowUp()
-	if !chat.busy || chat.stopping || !queue.matches(chat) {
+	if !chat.busy || chat.reconnecting || !queue.matches(chat) || chat.stopping && !queue.interrupt {
 		status = locales.AgentQueuePaused()
+	} else if queue.interrupt {
+		status = locales.AgentInterruptPending()
 	}
 	preview := queue.preview()
 	ui.Row(c.Key("agent-queued-draft")).FillWidth().MinWidth(0).Gap(metrics.gap).AlignItems(ui.Center).

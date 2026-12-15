@@ -144,7 +144,7 @@ func TestAgentPageWithoutFolderOrProviders(t *testing.T) {
 	a.openFolder(workspaceFixture(t))
 	a.showAgent()
 	hs.settle()
-	if !hs.tt.HasText(locales.AgentSetupTitle()) {
+	if !hs.tt.HasText(locales.AgentProjectHint()) || !hs.tt.HasText(locales.AgentChoose()) {
 		t.Fatal("the unconfigured Agent page does not explain the missing provider")
 	}
 	hs.tt.Type("A draft before configuring an agent")

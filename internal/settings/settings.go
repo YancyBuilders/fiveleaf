@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -65,7 +66,9 @@ type State struct {
 	Windows []*Window `json:"windows,omitempty"`
 	// Rail is the order of the windows' IDs on the rail of project tabs,
 	// as they were last.
-	Rail []int `json:"rail,omitempty"`
+	Rail         []int   `json:"rail,omitempty"`
+	RailEdge     string  `json:"railEdge,omitempty"`
+	RailPosition float32 `json:"railPosition,omitempty"`
 	// Sessions are the tabs and the layout of the recent folders no
 	// window has open, by folder, which the next window to open one gets
 	// back.
@@ -135,6 +138,10 @@ type legacy struct {
 // Prefs are the settings a person chooses, which an edit of the file
 // applies as FiveLeaf runs: not the windows and the layout it keeps itself.
 type Prefs struct {
+	RestoreWorkspace bool   `json:"restoreWorkspace"`
+	LastTabAction    string `json:"lastTabAction,omitempty"`
+	ConfirmUnsaved   bool   `json:"confirmUnsaved"`
+	ShowRecent       bool   `json:"showRecent"`
 	// ZoomLevel scales all window content by 1.2 to this power.
 	ZoomLevel  float32 `json:"zoomLevel"`
 	FontSize   float32 `json:"fontSize"`
@@ -265,9 +272,6 @@ type Prefs struct {
 	Themes map[string]json.RawMessage `json:"themes,omitempty"`
 	// SidebarRight puts the sidebar right of the editors, rather than left.
 	SidebarRight bool `json:"sidebarRight"`
-	// ToolboxButton hides the Toolbox button of the sidebar, which opens a
-	// tool, while the command palette still lists every tool.
-	HideToolboxButton bool `json:"hideToolboxButton,omitempty"`
 	// TerminalButtonRight puts the status bar's terminal button at its
 	// right, rather than its left.
 	TerminalButtonRight bool `json:"terminalButtonRight"`
@@ -285,6 +289,14 @@ type Prefs struct {
 	// sessions the Sessions view lists, besides ~/.claude, each
 	// ~/.claude-* folder and $CLAUDE_CONFIG_DIR. A folder may start with ~.
 	AgentSessionsClaudeDirs []string `json:"agentSessionsClaudeDirs,omitempty"`
+	AgentDefaultPermission  string   `json:"agentDefaultPermission,omitempty"`
+	AgentSteps              string   `json:"agentSteps,omitempty"`
+	AgentStepCollapse       string   `json:"agentStepCollapse,omitempty"`
+	AgentRecommendations    bool     `json:"agentRecommendations,omitempty"`
+	AgentCodeView           bool     `json:"agentCodeView"`
+	AgentUsage              string   `json:"agentUsage,omitempty"`
+	AgentFilePreview        bool     `json:"agentFilePreview"`
+	AgentBusySend           string   `json:"agentBusySend,omitempty"`
 	// AgentServers are the ACP and CLI agents available in the Agent view. Only
 	// user settings may supply programs; folder settings cannot override them.
 	AgentServers map[string]AgentServer `json:"agentServers,omitempty"`
@@ -297,6 +309,7 @@ type Prefs struct {
 	RoleTemplates map[string]RoleTemplate `json:"roleTemplates,omitempty"`
 	// RoundtableAnnouncement is the default group rule for a new roundtable.
 	RoundtableAnnouncement string `json:"roundtableAnnouncement,omitempty"`
+	RoundtableChairBot     string `json:"roundtableChairBot,omitempty"`
 	// RoundtableAutoRoundLimit is the default automatic round limit for a
 	// new roundtable. Zero uses the application default.
 	RoundtableAutoRoundLimit int           `json:"roundtableAutoRoundLimit,omitempty"`
@@ -495,6 +508,9 @@ type Layout struct {
 	SidebarView   string  `json:"sidebarView,omitempty"`
 	SidebarClosed bool    `json:"sidebarClosed,omitempty"`
 	SidebarWidth  float32 `json:"sidebarWidth,omitempty"`
+	OutlineClosed bool    `json:"outlineClosed,omitempty"`
+	OutlineHeight float32 `json:"outlineHeight,omitempty"`
+	ConsoleHeight float32 `json:"debugConsoleHeight,omitempty"`
 	PanelHeight   float32 `json:"panelHeight,omitempty"`
 	PanelWidth    float32 `json:"panelWidth,omitempty"`
 	// CommitFilesOpen shows the panel of the files of a commit's tab, hidden
@@ -586,6 +602,7 @@ const MaxDiffContext = 100
 func Default() *Settings {
 	return &Settings{
 		Prefs: Prefs{
+			RestoreWorkspace: true, ShowRecent: true,
 			FontSize: 13, FontFamily: "monospace", FontWeight: 400, LineHeight: 1.55, TabSize: 4, WindowOpacity: 1, SmoothCaret: true, MicaAnimation: true,
 			MicaFrost: 0.55, MicaHue: 177, MicaIntensity: 0.8, MicaSpeed: 1,
 			AutoSave: true, QuickSuggestions: true, Blame: true, TerminalCopyOnSelect: true, PreviewMermaid: true, PreviewMath: true,
@@ -595,6 +612,8 @@ func Default() *Settings {
 			// terminal button sits at the status bar's right.
 			SidebarRight:        false,
 			TerminalButtonRight: true,
+			AgentCodeView:       true,
+			AgentFilePreview:    true,
 			AgentServers:        map[string]AgentServer{},
 			AgentRoles:          map[string]AgentRole{},
 			AgentRolePresets:    map[string]AgentRoleOverride{},
@@ -743,6 +762,14 @@ func (p *Prefs) normalize() {
 	if p.TerminalLocation != "editor" {
 		p.TerminalLocation = ""
 	}
+	for _, field := range agentChatFields {
+		if field.Kind == KindEnum {
+			value := reflect.ValueOf(p).Elem().Field(prefFields[field.Key])
+			if !slices.Contains(field.Options, value.String()) {
+				value.SetString("")
+			}
+		}
+	}
 	switch p.MarkdownMode {
 	case "", "source":
 		p.MarkdownMode = ""
@@ -824,6 +851,29 @@ func (s *Settings) SetRail(ws []*Window) {
 	if !slices.Equal(ids, s.Rail) {
 		s.Rail = ids
 		s.Changed()
+	}
+}
+
+func railPlacement(edge string, position float32) (string, float32) {
+	switch edge {
+	case "left", "right", "top", "bottom":
+		if math.IsNaN(float64(position)) {
+			position = 0
+		}
+		return edge, clamp(position, 0, 1)
+	}
+	return "", 0
+}
+
+func (settings *Settings) RailPlacement() (string, float32) {
+	return railPlacement(settings.RailEdge, settings.RailPosition)
+}
+
+func (settings *Settings) SetRailPlacement(edge string, position float32) {
+	edge, position = railPlacement(edge, position)
+	if settings.RailEdge != edge || settings.RailPosition != position {
+		settings.RailEdge, settings.RailPosition = edge, position
+		settings.Changed()
 	}
 }
 

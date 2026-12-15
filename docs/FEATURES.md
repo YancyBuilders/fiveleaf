@@ -17,6 +17,15 @@ To compare two local files, right-click the first and choose **Select for Compar
 **View → Compact Folders** shows a chain of folders that each hold only one folder on one row, as
 `src/main/java/com/example`. The row's actions use its last folder.
 
+**Outline** below the files follows the active editor. It shows Markdown headings or code declarations with
+line numbers. Click a row to jump, or filter the outline and press `Enter`. Drag the divider to resize it,
+expand it to fill the sidebar, or click its heading to collapse it. FiveLeaf remembers its height and visibility.
+
+Click the file name in the breadcrumbs or press `⌘⇧O` on macOS (`Ctrl+Shift+O` elsewhere) to search the
+same symbols. In Markdown, jumps preserve reading view and place the caret after the heading prefix when
+editing. For code, FiveLeaf uses document symbols from a running language server when available. Local
+recognition covers common declarations and can miss language-specific constructs.
+
 ## Editor
 
 Tabs, line numbers, a highlighted caret line, and Chroma syntax highlighting. Files changed on disk reload unless you
@@ -516,9 +525,13 @@ Click a cell to edit it in place. Open **Table** beside the file path while edit
 
 Choose a language from a code block’s header to highlight its contents, including multiline strings and comments. **Other language…** accepts names supported by the syntax highlighter. Selecting **Plain text** removes the highlighting.
 
-Mermaid flowcharts use amber for decisions and blue-gray for connectors and their labels. In ordinary process flows, light themes use blue, teal and sage for entry paths and sand for shared steps. Dark themes use blue, teal and rose for entry paths, with matching text and a graphite background for shared steps. These flows use layered layout with right-angle connectors and open arrowheads. Image and SVG exports use the current theme’s colors. Click a rendered diagram or display formula to edit its definition, then move the caret out to see the result.
+Mermaid flowcharts use amber for decisions and blue-gray for connectors and their labels. In ordinary process flows, light themes use blue, teal and sage for entry paths and sand for shared steps. Dark themes use blue, teal and rose for entry paths, with matching text and a graphite background for shared steps. These flows use layered layout with right-angle connectors and open arrowheads. Image and SVG exports use the current theme’s colors.
 
-Right-click the text for Undo, Redo, copy and paste, and Markdown formatting. Paragraph headings, bold, italic, strikethrough and inline code format the selection; **Paragraph** changes its block. Links, images, code blocks, tables, lists, tasks and quotes insert or toggle in place. Select text within one line for inline formatting, or use an empty caret to start writing between the marks. Links and images select their destination so it can be typed immediately. These actions are also in **Edit → Markdown** and the command palette, and can be assigned shortcuts in **Settings → Keyboard Shortcuts**. Vim and Helix retain their normal editing modes.
+Click a Mermaid diagram to enlarge it. Click again or press `Esc` to return to your place. The **…** menu lets you show the source, copy code or an image, and export PNG or SVG. In Live Preview, choose **… → Show Source** to edit a diagram or click a display formula to edit it. Move the caret outside the block to see the result.
+
+Wide tables scroll sideways within a narrow split. When `Tab` moves to a cell outside the visible area, the header and rows scroll together.
+
+Right-click the text for Undo, Redo, copy and paste, and Markdown formatting. Bold, italic and strikethrough work across paragraphs in one undo step, keeping blank lines, quotes, headings and list markers intact. Inline code works within one line. With no selection, start writing between the marks. **Paragraph** changes the current block. Links, images, code blocks, tables, lists, tasks and quotes insert or toggle in place. Links and images select their destination so it can be typed immediately. These actions are also in **Edit → Markdown** and the command palette, and can be assigned shortcuts in **Settings → Keyboard Shortcuts**. Vim and Helix retain their normal editing modes.
 
 While typing in Markdown, use `⌘B` for bold, `⌘I` for italic, `⌘E` for inline code and `⌘K` for a link. Hold `Shift` with `⌘X` for strikethrough, `⌘K` for a code block or `⌘L` for an image. On Windows and Linux use `Ctrl` in place of `⌘`. Custom keybindings take precedence.
 
@@ -599,6 +612,12 @@ Command Palette, Find, the terminal and the sidebar toggles, Next and Previous T
 Ctrl+Shift shortcut but Ctrl+Shift+C and Ctrl+Shift+V, the terminal's copy and paste, and those of the function keys.
 
 ## Sessions
+
+Open **Agent sessions → Agent usage** or select **Agent usage** from the context meter above a chat. The dashboard starts with all agents. Select an agent to filter the dashboard, or a date on the seven-day chart or eight-week heatmap to inspect that day's requests. Search sessions, group them by project, and sort by activity, tokens or context size. Select an available session card to open it.
+
+Below the input, select the gauge for **Session statistics** or the database icon for **Token usage**. Time to first token estimates the delay before the first text or reasoning chunk arrives. Tool time sums completed calls, including overlapping calls.
+
+FiveLeaf records direct chat turns from this version onward. Existing sessions from the sidebar index can appear without statistics. Totals use reported data and separate currencies. Active time sums request durations, including overlapping requests. The local `agent-insights.jsonl` in the app data directory contains project, agent and model names, request times, tool types, skill names and program names. It omits message bodies and command arguments.
 
 **Sessions** in the sidebar, also opened by `view.sessions`, lists the sessions of the coding agents on this machine, the one used
 last first: Claude Code's of `~/.claude`, of each `~/.claude-*` folder, of `CLAUDE_CONFIG_DIR` and of the folders

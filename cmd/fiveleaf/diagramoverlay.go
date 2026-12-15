@@ -19,11 +19,12 @@ type diagramOverlay struct {
 	view  *viewer
 	// focused is set once the overlay took the keyboard.
 	focused bool
+	dragged bool
 }
 
 // openDiagram shows a block of Mermaid of a preview over the window.
 func (a *app) openDiagram(from *viewer, b markdownBlock) {
-	o := &diagramOverlay{from: from, line: b.line, view: &viewer{loaded: true}}
+	o := &diagramOverlay{from: from, line: b.line, view: &viewer{loaded: true, enlarged: true}}
 	o.show(b.diagram, a.mermaidStyle())
 	a.diagram = o
 }
@@ -45,7 +46,7 @@ func (o *diagramOverlay) show(d *mermaidDiagram, st mermaidStyle) {
 // once the preview or the block is gone or the block draws no diagram.
 func (a *app) diagramBlock(o *diagramOverlay) *markdownBlock {
 	m := o.from.markdown
-	if m == nil || !a.viewerShown(o.from) {
+	if m == nil || m.stale || m.sources[o.line] || a.diagramColumn(o.from) == nil {
 		return nil
 	}
 	for i := range m.blocks {
@@ -59,16 +60,41 @@ func (a *app) diagramBlock(o *diagramOverlay) *markdownBlock {
 	return nil
 }
 
-// viewerShown reports whether a tab of the editor area has the viewer.
-func (a *app) viewerShown(v *viewer) bool {
+func (a *app) diagramColumn(v *viewer) *column {
 	for _, col := range a.cols {
-		for _, t := range col.tabs {
-			if t.view == v || t.ed != nil && t.ed.preview == v {
-				return true
+		tab := col.tab()
+		if tab == nil {
+			continue
+		}
+		if tab.view == v || tab.ed != nil && tab.ed.preview == v {
+			return col
+		}
+		if tab.ed != nil && tab.ed.document == v.doc && a.livePreview(tab.ed) {
+			if live := tab.ed.liveViews[v.markdown.liveKey]; live != nil && live.v == v && live.frame == a.frame {
+				return col
 			}
 		}
 	}
-	return false
+	return nil
+}
+
+func (a *app) showDiagramSource(from *viewer, block markdownBlock) {
+	preview := from.markdown
+	col := a.diagramColumn(from)
+	if col == nil || preview.stale {
+		return
+	}
+	a.diagram = nil
+	if preview.liveKey != "" && block.embed == 0 {
+		ed := col.tab().ed
+		a.activate(col, col.active, true)
+		a.editLiveBlock(ed, ed.buf.Snapshot(), preview.liveStart)
+		return
+	}
+	if preview.sources == nil {
+		preview.sources = map[int]bool{}
+	}
+	preview.sources[block.line] = true
 }
 
 func (a *app) diagramOverlayView(c *ui.Context) {
@@ -111,11 +137,7 @@ func (a *app) diagramOverlayView(c *ui.Context) {
 					if a.smallButton(c, iconPlus, locales.CmdViewZoomIn()) {
 						v.zoomBy(1)
 					}
-					if a.smallButton(c, iconCopy, locales.CopyCode()) {
-						a.services.WriteClipboard(markdownRunsText(b.runs))
-						a.tell(note{message: locales.CopiedCode()})
-					}
-					a.diagramButtons(c, b.diagram, o.from.doc, a.diagramNumber(o.from, b.line))
+					a.diagramActions(c, o.from, *b)
 					if a.smallButton(c, iconX, locales.CloseDiagram()) {
 						a.diagram = nil
 					}

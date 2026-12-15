@@ -18,7 +18,9 @@ import (
 	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
+	uiicons "github.com/smallnest/uix/components/lucide"
 
+	"fiveleaf/internal/agents"
 	"fiveleaf/internal/git"
 	"fiveleaf/internal/highlight"
 	"fiveleaf/internal/remote"
@@ -43,6 +45,11 @@ func (a *app) view(c *ui.Context) {
 	// project moves to another window.
 	a.setServices(c.Services())
 	a.review.ctx = c
+	for _, doc := range a.docs {
+		if doc.path == "" && doc.number > 0 && doc.languageOverride == "" && doc.languageVersion != doc.buf.Version() {
+			a.refreshLanguage(doc)
+		}
+	}
 	// Restoring a preview uses font metrics to recover its scroll position.
 	if p := a.settings.Prefs; !a.font.is(p) {
 		a.font = newCodeFont(p)
@@ -134,8 +141,17 @@ func (a *app) view(c *ui.Context) {
 	if p.card > 0 && !a.window.Detached {
 		back = p.chrome
 	}
-	shell := ui.Column(c).Fill().Background(windowContainer(c, a.settings.WindowOpacity, back))
-	materialBackdrop(c, shell, p, a.settings.WindowOpacity,
+	railSide := ""
+	if a.rail != nil {
+		railSide = a.rail.layoutRail(c, a, update.minimum == "" && !a.window.Detached)
+	}
+	inset := a.railInset()
+	if inset.Top > 0 || inset.Right > 0 || inset.Bottom > 0 || inset.Left > 0 {
+		defer c.Root().Background(ui.Transparent)
+	}
+	work := ui.Column(c.Key("work")).Fill().Background(windowContainer(c, a.settings.WindowOpacity, back)).
+		Margin(inset.Top, inset.Right, inset.Bottom, inset.Left)
+	materialBackdrop(c, work, p, a.settings.WindowOpacity,
 		!a.settings.MicaAnimation || c.Preferences().ReduceMotion).Children(func() {
 		if update.minimum != "" {
 			a.titleBar(c, update)
@@ -150,11 +166,14 @@ func (a *app) view(c *ui.Context) {
 			return
 		}
 		a.titleBar(c, update)
+		if railSide == "top" {
+			a.rail.inlineRail(c, a, railSide)
+		}
 		// The panes keep their places in the tree, by keys, as the sidebar
 		// and the panel come and go, so that the editors keep their state.
 		ui.Row(c).Grow(1).MinHeight(0).AlignItems(ui.Stretch).Children(func() {
-			if a.rail != nil {
-				a.rail(c)
+			if railSide == "left" {
+				a.rail.inlineRail(c, a, railSide)
 			}
 			s, w := a.settings, a.window
 			// The panel is at the window's edge, past the sidebar, so
@@ -163,6 +182,13 @@ func (a *app) view(c *ui.Context) {
 			if w.PanelOpen {
 				side = a.panelSide()
 			}
+			width, _ := c.Size()
+			room := width - inset.Left - inset.Right - 320 - a.railWidth(railSide)
+			maximum := max(room, 160)
+			sidebarWidth := min(w.SidebarWidth, maximum)
+			if !w.SidebarClosed {
+				room -= sidebarWidth
+			}
 			sidebar := func() {
 				if w.SidebarClosed {
 					a.sidebarRevealed = ""
@@ -170,16 +196,21 @@ func (a *app) view(c *ui.Context) {
 				}
 				// Its splitter is along the edge facing the editors.
 				at, dir := edgeRight, float32(1)
-				box := ui.Column(c.Key("sidebar")).Width(w.SidebarWidth).Shrink(0).BorderColor(p.seam())
+				box := ui.Column(c.Key("sidebar")).Width(sidebarWidth).Shrink(0).BorderColor(p.seam())
 				// The gap around the sidebar's card is the window's own
 				// surface, so it meets the title bar and the editors
 				// without a seam.
-				box.Background(windowBackground(c, a.settings.WindowOpacity, p.sidebarRing()))
+				floating := a.sessionsVisible() && !materialOf(c).mica() && !a.railBesideSidebar()
+				if floating {
+					box.Background(windowContainer(c, a.settings.WindowOpacity, p.editor))
+				} else {
+					box.Background(windowBackground(c, a.settings.WindowOpacity, p.sidebarRing()))
+				}
 				a.grained(box)
 				if s.SidebarRight {
 					at, dir = edgeLeft, -1
 				}
-				if p.card > 0 {
+				if p.card > 0 && !floating {
 					if s.SidebarRight {
 						box.BorderWidth(0, 0, 0, 1)
 					} else {
@@ -187,32 +218,42 @@ func (a *app) view(c *ui.Context) {
 					}
 				}
 				box.Children(func() {
-					a.sidebar(c)
+					a.sidebar(c, sidebarWidth)
 					a.splitter(c, at, func(d float32) {
-						width, _ := c.Size()
-						w.SidebarWidth = clamp(w.SidebarWidth+dir*d, 160, max(width-320, 160))
+						w.SidebarWidth = clamp(sidebarWidth+dir*d, 160, maximum)
 					})
 				})
 			}
 			if side == "left" {
-				a.sidePanel(c, false)
+				a.sidePanel(c, false, room)
 			}
 			if !s.SidebarRight {
 				sidebar()
 			}
 			main := ui.Column(c.Key("main")).MinWidth(0).Grow(1)
-			left := a.rail == nil && side != "left" && (w.SidebarClosed || s.SidebarRight)
-			right := side != "right" && (w.SidebarClosed || !s.SidebarRight)
+			left := railSide != "left" && side != "left" && (w.SidebarClosed || s.SidebarRight)
+			right := railSide != "right" && side != "right" && (w.SidebarClosed || !s.SidebarRight)
 			a.asCard(main, left, right)
-			main.Children(func() { a.main(c) })
+			main.Children(func() {
+				a.main(c, railSide)
+				a.statusBar(c, main.LayoutBounds().W)
+			})
 			if s.SidebarRight {
 				sidebar()
 			}
 			if side == "right" {
-				a.sidePanel(c, true)
+				a.sidePanel(c, true, room)
+			}
+			if railSide == "right" {
+				a.rail.inlineRail(c, a, railSide)
 			}
 		})
-		a.statusBar(c)
+		if railSide == "bottom" {
+			a.rail.inlineRail(c, a, railSide)
+		}
+		if a.rail != nil {
+			a.rail.railOverlay(c, p.accent)
+		}
 	})
 	if update.minimum == "" {
 		a.quickOpenView(c)
@@ -253,8 +294,11 @@ func (a *app) view(c *ui.Context) {
 	}
 	for _, msg := range a.errors {
 		notice := ui.Toast{ID: msg, Title: msg, Type: "error"}
-		notice.Data = a.rememberNotice("FiveLeaf", notice)
-		c.AddToast(notice)
+		receipt := a.rememberNotice("FiveLeaf", notice)
+		if !routeIslandNotice(a, nil, notice, receipt) {
+			notice.Data = receipt
+			c.AddToast(notice)
+		}
 	}
 	a.errors = a.errors[:0]
 	if len(a.notes) > 0 {
@@ -267,14 +311,35 @@ func (a *app) view(c *ui.Context) {
 	clear(a.notes)
 	a.notes = a.notes[:0]
 	a.showChatTaskNotices(c, true)
-	notificationViewport(c, p, a.statusHeight(), a.noticeHistoryOpen)
+	noticeInset := inset.Top + max(c.TitleBar().Height, titleBarH) + p.metricsOr().control
+	notificationViewport(c, p, noticeInset, a.noticeHistoryOpen)
 	a.pluginTick()
 	a.tick()
 }
 
+type railInsets struct{ Top, Right, Bottom, Left float32 }
+
+func (a *app) railInset() railInsets {
+	if a.rail == nil || a.rail.dock.layout.inset <= 0 || a.rail.dock.inline {
+		return railInsets{}
+	}
+	space := a.rail.dock.layout.inset
+	switch a.rail.dock.layout.side {
+	case "top":
+		return railInsets{Top: space}
+	case "bottom":
+		return railInsets{Bottom: space}
+	case "left":
+		return railInsets{Left: space}
+	case "right":
+		return railInsets{Right: space}
+	}
+	return railInsets{}
+}
+
 // main is the columns of editors and, below them, the panel when it is
 // at the bottom.
-func (a *app) main(c *ui.Context) {
+func (a *app) main(c *ui.Context, railSide string) {
 	p, w := a.pal, a.window
 	panel := w.PanelOpen
 	a.remoteBanner(c)
@@ -285,6 +350,9 @@ func (a *app) main(c *ui.Context) {
 	}
 	_, h := c.Size()
 	room := h - titleBarH - a.statusHeight()
+	if horizontalRail(railSide) {
+		room -= railSpace
+	}
 	height := clamp(w.PanelHeight, 80, max(room-80, 80))
 	box := ui.Column(c.Key("panel")).Height(height).Shrink(0).BorderWidth(1, 0, 0, 0).BorderColor(p.border)
 	box.Children(func() {
@@ -307,9 +375,8 @@ func (a *app) panelSide() string {
 
 // sidePanel is the terminal panel at a side of the window, past the
 // sidebar, its splitter along the edge facing the editors.
-func (a *app) sidePanel(c *ui.Context, right bool) {
+func (a *app) sidePanel(c *ui.Context, right bool, room float32) {
 	p, w := a.pal, a.window
-	width, _ := c.Size()
 	at, dir := edgeRight, float32(1)
 	box := ui.Column(c.Key("panel")).Shrink(0).BorderColor(p.border)
 	if right {
@@ -317,15 +384,6 @@ func (a *app) sidePanel(c *ui.Context, right bool) {
 		box.BorderWidth(0, 0, 0, 1)
 	} else {
 		box.BorderWidth(0, 1, 0, 0)
-	}
-	// It leaves the editors 320 points beside the sidebar and the rail,
-	// as the sidebar leaves them, however narrow the window.
-	room := width - 320
-	if !w.SidebarClosed {
-		room -= w.SidebarWidth
-	}
-	if a.rail != nil {
-		room -= railW
 	}
 	room = max(room, minPanelW)
 	size := clamp(w.PanelWidth, minPanelW, room)
@@ -420,7 +478,7 @@ func (a *app) titleBar(c *ui.Context, update updateStatus) {
 	inset, controlWidth := m.inset, m.control
 	showDebug := update.minimum == "" && (a.debug.busy() || !a.window.SidebarClosed && a.window.SidebarView == "debug")
 	projectWidth := a.titleBarProjectWidth()
-	actions := float32(1)
+	actions := float32(3)
 	if updateAvailableOrRequired(update) {
 		actions++
 	}
@@ -440,11 +498,14 @@ func (a *app) titleBar(c *ui.Context, update updateStatus) {
 		inset = min(inset, m.gap/2)
 		controlWidth = min(controlWidth, max(0, available-2*inset)/(actions+1))
 	}
-	bg := windowBackground(c, a.settings.WindowOpacity, p.titlebar)
+	bg := windowBackground(c, a.settings.WindowOpacity, p.editor)
 	row := ui.Row(c).Height(max(bar.Height, titleBarH)).Padding(0, bar.Right+inset, 0, bar.Left+inset).AlignItems(ui.Center).
 		Background(bg).BorderWidth(0, 0, 1, 0).BorderColor(ui.Transparent).DragWindow()
 	a.grained(row)
 	row.Children(func() {
+		if update.minimum == "" && !a.settings.SidebarRight {
+			a.titleSidebarButton(c, controlWidth)
+		}
 		projects := ui.Row(c.Key("title:projects")).Gap(2).AlignItems(ui.Center)
 		switch {
 		case inlineDebug:
@@ -462,7 +523,7 @@ func (a *app) titleBar(c *ui.Context, update updateStatus) {
 				}
 			}
 			if update.minimum == "" {
-				a.titleBarProjects(c)
+				a.projectControls(c, false)
 			}
 		})
 		if inlineDebug {
@@ -474,7 +535,11 @@ func (a *app) titleBar(c *ui.Context, update updateStatus) {
 		ui.Row(c.Key("title:actions")).Shrink(0).AlignItems(ui.Center).Children(func() {
 			a.updateTitleButton(c, update, controlWidth)
 			if update.minimum == "" {
+				if a.settings.SidebarRight {
+					a.titleSidebarButton(c, controlWidth)
+				}
 				a.iconButton(c, iconGear, locales.PrefsTitle(), false).Width(controlWidth).Shrink(0).Menu(a.quickSettingsMenu)
+				a.notificationBell(c, controlWidth)
 			}
 		})
 	})
@@ -974,6 +1039,9 @@ func (a *app) breadcrumbs(c *ui.Context, col *column, t *colTab) {
 				ui.Icon(c, iconChevronRight).FontSize(11).TextColor(p.faint)
 			}
 		}
+		if d != nil && t.diff == nil && (d.preview == nil || d.preview.markdown != nil) && !d.unread() {
+			a.outlineCrumb(c, col, t, bar.Bounds().W, len(scope) == 0)
+		}
 		if d != nil && (canPreview(d.document) || a.settings.EditorAgentContext) {
 			ui.Spacer(c)
 			if a.settings.EditorAgentContext {
@@ -1053,10 +1121,6 @@ func (a *app) previewButton(c *ui.Context, t *colTab, d *editor) {
 type statusVisibility struct {
 	prDetail bool // the checks and the review after the number
 	terminal bool
-	lines    bool
-	indent   bool
-	encoding bool
-	eol      bool
 	language bool
 }
 
@@ -1074,15 +1138,12 @@ func (a *app) statusFit(c *ui.Context, width float32) statusVisibility {
 		return w
 	}
 	var v statusVisibility
-	used := float32(2*6) + 3*(a.pal.metricsOr().control+2)
+	used := float32(2*6) + a.pal.metricsOr().control + 2
 	if a.lspMenu.open || len(a.lspStatuses()) > 0 {
 		used += a.pal.metricsOr().control + 2 // the language server menu
 	}
 	if a.debug.active() {
 		used += measure(a.debug.statusText(), true)
-	}
-	if a.settings.SidebarRight != a.settings.TerminalButtonRight {
-		used += 2
 	}
 	type part struct {
 		on *bool
@@ -1149,14 +1210,10 @@ func (a *app) statusFit(c *ui.Context, width float32) statusVisibility {
 		if d.diskGone {
 			used += measure(locales.DeletedOnDisk(), true)
 		}
-		eol := "LF"
 		if d.crlf {
-			eol = "CRLF"
+			used += measure("CRLF", false)
 		}
-		add(&v.encoding, measure("UTF-8", false))
-		add(&v.lines, measure(locales.LinesCount(n), false))
-		add(&v.eol, measure(eol, false))
-		add(&v.indent, measure(d.indent.String(), false))
+		used += measure("⌄", false)
 		add(&v.language, measure(highlight.DisplayName(d.hl.Lexer()), false))
 	}
 	if pr := a.repository().currentPR(); pr != nil {
@@ -1222,52 +1279,36 @@ func (a *app) vimBadge(c *ui.Context, v *vimState, text func(string) ui.Element)
 	})
 }
 
+func (a *app) titleSidebarButton(c *ui.Context, width float32) {
+	icon := iconSidebar
+	if a.settings.SidebarRight {
+		icon = iconSidebarRight
+	}
+	button := a.iconButton(c.Key("title:sidebar"), icon, a.withKey(locales.CmdViewSidebar(), "view.sidebar"), !a.window.SidebarClosed).
+		Width(width).Shrink(0).ContextMenu(func(menu *ui.Menu) {
+		a.statusControlsMenu(menu, a.settings.SidebarRight, a.setSidebarRight)
+	})
+	if button.Clicked() {
+		a.toggleSidebar()
+	}
+}
+
 func (a *app) statusControls(c *ui.Context, right bool) {
-	if a.settings.SidebarRight != right && a.settings.TerminalButtonRight != right {
+	if a.settings.TerminalButtonRight != right {
 		return
 	}
-	key := "status:layout-controls-left"
-	if right {
-		key = "status:layout-controls-right"
-	}
-	ui.Row(c.Key(key)).Gap(2).Shrink(0).AlignItems(ui.Center).Children(func() {
-		sidebar := func() {
-			if a.settings.SidebarRight != right {
-				return
-			}
-			icon := iconSidebar
-			if right {
-				icon = iconSidebarRight
-			}
-			button := a.iconButton(c.Key("status:sidebar"), icon, a.withKey(locales.CmdViewSidebar(), "view.sidebar"), !a.window.SidebarClosed).
-				Height(statusBarH - 4).ContextMenu(func(menu *ui.Menu) {
-				a.statusControlsMenu(menu, a.settings.SidebarRight, a.setSidebarRight)
-			})
-			if button.Clicked() {
-				a.toggleSidebar()
-			}
-		}
-		if !right {
-			sidebar()
-		}
-		if a.settings.TerminalButtonRight == right {
-			button := a.iconButton(c.Key("status:terminal"), iconTerminal, a.withKey(locales.CmdViewTerminal(), "view.terminal"), a.window.PanelOpen).
-				Height(statusBarH - 4).ContextMenu(func(menu *ui.Menu) {
-				a.statusControlsMenu(menu, a.settings.TerminalButtonRight, a.setTerminalButtonRight)
-			})
-			if runtime.GOOS == "linux" {
-				button.Padding(1, 0, 0, 0)
-			}
-			if it, dropped := ui.Drop[dragItem](button); dropped && it.tab != nil && it.tab.term.isShell() && a.owns(it) {
-				a.post(func() { a.terminalToPanel(it.tab.term) })
-			} else if button.Clicked() {
-				a.togglePanel()
-			}
-		}
-		if right {
-			sidebar()
-		}
+	button := a.iconButton(c.Key("status:terminal"), iconTerminal, a.withKey(locales.CmdViewTerminal(), "view.terminal"), a.window.PanelOpen).
+		Height(statusBarH - 4).Shrink(0).ContextMenu(func(menu *ui.Menu) {
+		a.statusControlsMenu(menu, a.settings.TerminalButtonRight, a.setTerminalButtonRight)
 	})
+	if runtime.GOOS == "linux" {
+		button.Padding(1, 0, 0, 0)
+	}
+	if it, dropped := ui.Drop[dragItem](button); dropped && it.tab != nil && it.tab.term.isShell() && a.owns(it) {
+		a.post(func() { a.terminalToPanel(it.tab.term) })
+	} else if button.Clicked() {
+		a.togglePanel()
+	}
 }
 
 func (a *app) statusControlsMenu(menu *ui.Menu, right bool, set func(bool)) {
@@ -1286,25 +1327,22 @@ func (a *app) statusHeight() float32 {
 	return statusBarH
 }
 
-func (a *app) statusBar(c *ui.Context) {
+func (a *app) statusBar(c *ui.Context, width float32) {
 	p := a.pal
 	m := p.metricsOr()
 	repo := a.repository()
-	width, _ := c.Size()
 	visible := a.statusFit(c, width)
-	bar := ui.Row(c).Height(a.statusHeight()).Padding(0, 6).Gap(2).AlignItems(ui.Center).Background(windowBackground(c, a.settings.WindowOpacity, p.status)).
-		BorderWidth(1, 0, 0, 0).BorderColor(ui.Transparent)
+	bar := ui.Row(c.Key("status-bar")).FillWidth().MinWidth(0).Height(a.statusHeight()).Shrink(0).Padding(0, 6).Gap(2).AlignItems(ui.Center).Background(windowBackground(c, a.settings.WindowOpacity, p.editor))
 	a.grained(bar)
 	bar.Children(func() {
 		a.statusControls(c, false)
 		a.lspStatus(c)
 		a.debugStatus(c)
-		defer a.notificationBell(c)
 		defer a.statusControls(c, true)
 		// Its digits are of one width, so that the caret's line and column,
 		// changing with each key, do not shift the items after them.
 		text := func(s string) ui.Element {
-			return ui.Text(c, s).FontSize(m.textSmall).FontFeatures("tnum").TextColor(p.statusFg).SingleLine()
+			return ui.Text(c, s).FontSize(m.textSmall).FontFeatures("tnum").TextColor(p.muted).SingleLine()
 		}
 		// item is a part of the bar, a button when it does something.
 		item := func(key, label, tip string, icon *ui.SVG, fn func()) {
@@ -1338,20 +1376,6 @@ func (a *app) statusBar(c *ui.Context) {
 			if b.Clicked() {
 				fn()
 			}
-		}
-		// menuItem is a part of the bar that opens a menu.
-		menuItem := func(show bool, key, label, tip string, build func(m *ui.Menu)) {
-			if !show {
-				return
-			}
-			b := ui.ButtonBase(c.Key("status:"+key)).Height(statusBarH-6).Padding(0, m.pad).Radius(m.radius).
-				AlignItems(ui.Center).Label(tip).Tooltip(tip)
-			if b.Hovered() {
-				b.Background(p.hover)
-			}
-			b.Transition(hoverFade)
-			b.Children(func() { text(label) })
-			b.Menu(build)
 		}
 		if m := a.themeMascot(); m != nil {
 			a.statusMascot(c, m)
@@ -1434,10 +1458,7 @@ func (a *app) statusBar(c *ui.Context) {
 			pos += locales.StatusSelected(n)
 		}
 		item("pos", pos, a.withKey(locales.GoToLineLabel(), "go.line"), nil, func() { a.openQuick(":") })
-		if visible.lines {
-			item("lines", locales.LinesCount(snap.LineCount()), "", nil, nil)
-		}
-		menuItem(visible.indent, "indent", d.indent.String(), locales.Indentation(), func(m *ui.Menu) {
+		indentMenu := func(m *ui.Menu) {
 			if m.Item(locales.CmdSelIndentTabs()).Checked(d.indent.tabs).Chosen() {
 				d.indent.tabs = true
 			}
@@ -1457,15 +1478,12 @@ func (a *app) statusBar(c *ui.Context) {
 				}
 				a.editActive(func(d *editor) { reindent(d, indentStyle{size: size}) })()
 			}
-		})
-		if visible.encoding {
-			item("enc", "UTF-8", "", nil, nil)
 		}
 		eol := "LF"
 		if d.crlf {
 			eol = "CRLF"
 		}
-		menuItem(visible.eol, "eol", eol, locales.LineEndings(), func(m *ui.Menu) {
+		endingMenu := func(m *ui.Menu) {
 			for _, crlf := range []bool{false, true} {
 				label := "LF"
 				if crlf {
@@ -1475,10 +1493,29 @@ func (a *app) statusBar(c *ui.Context) {
 					d.crlf = crlf
 				}
 			}
-		})
-		if visible.language {
-			item("lang", highlight.DisplayName(d.hl.Lexer()), "", nil, nil)
 		}
+		language := highlight.DisplayName(d.hl.Lexer())
+		properties := ui.ButtonBase(c.Key("status:properties")).Height(statusBarH-6).Padding(0, m.pad).Gap(5).Radius(m.radius).
+			AlignItems(ui.Center).Label(locales.FileProperties()).Tooltip(locales.FileProperties()).Cursor(ui.CursorPointer)
+		if properties.Hovered() || properties.FocusVisible() {
+			properties.Background(p.hover)
+		}
+		properties.Transition(hoverFade).Children(func() {
+			if d.crlf {
+				text(eol)
+			}
+			if visible.language {
+				text(language)
+			}
+			text("⌄")
+		})
+		properties.Menu(func(menu *ui.Menu) {
+			menu.Submenu(locales.MenuLanguage(), func(sub *ui.Menu) { a.languageMenu(sub, d.document) })
+			menu.Submenu(locales.Indentation()+" · "+d.indent.String(), indentMenu)
+			menu.Submenu(locales.LineEndings()+" · "+eol, endingMenu)
+			menu.Separator()
+			menu.Item("UTF-8 · " + locales.LinesCount(snap.LineCount())).Disabled(true)
+		})
 	})
 }
 
@@ -1524,11 +1561,11 @@ func (a *app) welcome(c *ui.Context) {
 		page.Draw(func(pt *ui.Painter, r ui.Rect) { a.drawRain(pt, r, still) })
 	}
 	page.Children(func() {
-		ui.Column(c).FillWidth().MinHeight(view.H).Center().Padding(40, 24, 64).Children(func() {
-			content := ui.Column(c).Width(380).MaxWidthPercent(100).Gap(32)
+		ui.Column(c).FillWidth().MinHeight(view.H).Center().Padding(32, 24).Children(func() {
+			content := ui.Column(c).Width(657).MaxWidthPercent(100).Gap(22)
 			if p.welcomeRain {
 				// Over the rain, which would run through the words.
-				content.Width(380+2*24).Padding(24).Radius(12).Background(p.editor.Alpha(0.88)).Border(1, p.border)
+				content.Width(588).Padding(24).Radius(12).Background(p.editor.Alpha(0.88)).Border(1, p.border)
 			}
 			content.Children(func() {
 				// Inset as the rows below, so the logo lines up with their icons.
@@ -1536,56 +1573,121 @@ func (a *app) welcome(c *ui.Context) {
 					if m := a.themeMascot(); m != nil {
 						a.welcomeMascot(c, m)
 					} else {
-						mark := iconLogo()
-						if p.dark {
-							mark = logo()
-						}
-						ui.Image(c, mark).Size(52, 52)
+						ui.Icon(c, iconSparkles).FontSize(42).TextColor(p.accent)
 					}
-					ui.Column(c).Gap(3).Children(func() {
-						ui.Text(c, "FiveLeaf").FontSize(m.textTitle * 2).FontWeight(m.weightBold).LetterSpacing(-0.3).TextColor(p.text)
-						ui.Text(c, locales.WelcomeTagline()).FontSize(m.textBody).TextColor(p.muted)
+					ui.Text(c, "FiveLeaf").FontSize(34).FontWeight(m.weightBold).LetterSpacing(-0.3).TextColor(p.text)
+				})
+				ui.Column(c).Padding(0, 10).Children(func() {
+					caption := locales.WelcomeTagline()
+					if a.root != "" {
+						caption = filepath.Base(a.root)
+						if status := a.git.status; status != nil && status.Branch != "" {
+							caption += "  /  " + status.Branch
+						}
+					}
+					ui.Text(c, caption).FontSize(15).TextColor(p.muted).SingleLine().Tooltip(caption)
+				})
+				ui.Row(c.Key("welcome-actions")).Wrap().Gap(11).Padding(0, 10, 32).BorderWidth(0, 0, 1, 0).BorderColor(p.border).Children(func() {
+					if agentCapabilityEnabled && ui.PrimaryButton(c, "＋  "+locales.AgentNewSession()).Label(locales.AgentNewSession()).MinWidth(116).Height(34).Radius(8).Clicked() {
+						a.post(a.newChatPage)
+					}
+					if ui.Button(c, locales.CmdFileOpenFolder()).MinWidth(115).Height(34).Radius(8).Clicked() {
+						a.post(a.chooseFolder)
+					}
+					if ui.Button(c, locales.WelcomeClone()).MinWidth(102).Height(34).Radius(8).Disabled(a.cloning).Clicked() {
+						a.post(a.askClone)
+					}
+				})
+				if a.cloning {
+					ui.Progress(c, -1).Height(2).Label(locales.WelcomeClone())
+				}
+				sessions := a.welcomeSessions()
+				work := ui.Row(c).FillWidth().Gap(56)
+				if view.W < 610 {
+					work.Column().Gap(18)
+				}
+				work.Children(func() {
+					if len(a.closed)+len(sessions) > 0 {
+						a.welcomeSection(c, locales.WelcomeResume(), 0, func() {
+							for _, session := range sessions {
+								source := session.Harness.Name()
+								if session.Harness == meetingHistorySource {
+									source = locales.SessionsRoundtable()
+								}
+								if !session.Updated.IsZero() {
+									source += "  ·  " + ago(session.Updated, time.Now())
+								}
+								if a.welcomeWorkRow(c.Key(session.Key()), uiicons.MessageSquare(), session.Label(), source) {
+									a.post(func() { a.resumeSession(session) })
+								}
+							}
+							remaining := 3 - len(sessions)
+							for index := len(a.closed) - 1; index >= 0 && remaining > 0; index-- {
+								entry := a.closed[index]
+								label, icon := filepath.Base(entry.path), uiicons.File()
+								if entry.chat != nil {
+									if slices.ContainsFunc(sessions, func(session agents.Session) bool { return session.ID != "" && session.ID == entry.chat.sessionID }) {
+										continue
+									}
+									label, icon = agentConversationTitle(entry.chat), uiicons.MessageSquare()
+								} else if entry.diff {
+									label, icon = locales.CmdGitOpenChanges(), iconDiff
+								} else if entry.path == "" {
+									continue
+								}
+								source := filepath.Base(a.root)
+								if entry.chat != nil {
+									source = entry.chat.provider
+								} else if entry.path != "" {
+									source = filepath.Base(filepath.Dir(entry.path))
+								}
+								remaining--
+								if a.welcomeWorkRow(c.Key(index), icon, label, source) {
+									a.post(func() {
+										if index >= len(a.closed) || a.closed[index] != entry {
+											return
+										}
+										copy(a.closed[index:], a.closed[index+1:])
+										a.closed[len(a.closed)-1] = entry
+										a.reopenClosed()
+									})
+								}
+							}
+						})
+					}
+					if v := a.host.update().version; v != "" {
+						a.welcomeSection(c, locales.WelcomeUpdate(), 30*time.Millisecond, func() {
+							a.welcomeAction(c, iconUpdate, locales.UpdateAvailable(v), "", a.openUpdates)
+						})
+					}
+					a.welcomeSection(c, locales.WelcomeStart(), 60*time.Millisecond, func() {
+						if a.root == "" {
+							if remoteSupported {
+								a.welcomeAction(c, iconServer, locales.CmdRemoteConnect(), a.keyHint("remote.connect"), a.openRemotePicker)
+							}
+						} else {
+							a.welcomeAction(c, iconFileSearch, locales.CmdGoQuickOpen(), a.keyHint("go.quickOpen"), func() { a.openQuick("") })
+							a.welcomeAction(c, iconSearch, locales.CmdEditFindInFiles(), a.keyHint("edit.findInFiles"), func() { a.showSearch(false) })
+						}
+						a.welcomeAction(c, iconCommand, locales.CmdGoCommands(), a.keyHint("go.commands"), func() { a.openQuick(">") })
+						a.welcomeAction(c, iconFilePlus, locales.CmdFileNew(), a.keyHint("file.new"), a.newFile)
 					})
 				})
-				if v := a.host.update().version; v != "" {
-					a.welcomeSection(c, locales.WelcomeUpdate(), 30*time.Millisecond, func() {
-						a.welcomeAction(c, iconUpdate, locales.UpdateAvailable(v), "", a.openUpdates)
-					})
-				}
-				a.welcomeSection(c, locales.WelcomeStart(), 60*time.Millisecond, func() {
-					if a.root == "" {
-						a.welcomeAction(c, iconFolderOpen, locales.CmdFileOpenFolder(), a.keyHint("file.openFolder"), a.chooseFolder)
-						if remoteSupported {
-							a.welcomeAction(c, iconServer, locales.CmdRemoteConnect(), a.keyHint("remote.connect"), a.openRemotePicker)
-						}
-					} else {
-						a.welcomeAction(c, iconFileSearch, locales.CmdGoQuickOpen(), a.keyHint("go.quickOpen"), func() { a.openQuick("") })
-						a.welcomeAction(c, iconSearch, locales.CmdEditFindInFiles(), a.keyHint("edit.findInFiles"), func() { a.showSearch(false) })
-					}
-					a.welcomeAction(c, iconCommand, locales.CmdGoCommands(), a.keyHint("go.commands"), func() { a.openQuick(">") })
-					a.welcomeAction(c, iconFilePlus, locales.CmdFileNew(), a.keyHint("file.new"), a.newFile)
-				})
-				var recent []string
-				if a.root == "" {
-					recent = a.settings.RecentExcept("")
-				}
-				if len(recent) > 0 {
-					a.welcomeSection(c, locales.WelcomeRecent(), 120*time.Millisecond, func() {
-						for _, dir := range recent[:min(6, len(recent))] {
-							r := ui.ButtonBase(c.Key("recent:"+dir)).FillWidth().Height(welcomeRowH).Padding(0, 10).Radius(6).Gap(10).
-								Justify(ui.Start).AlignItems(ui.Center).Label(locales.RecentOpenLabel(dir)).Tooltip(shortenHome(dir))
+				recent := a.settings.RecentExcept(a.root)
+				if a.settings.ShowRecent && len(recent) > 0 {
+					ui.Row(c).Wrap().AlignItems(ui.Center).BorderWidth(1, 0, 0, 0).BorderColor(p.border).Padding(16, 10, 0).Gap(6).Children(func() {
+						ui.Text(c, locales.ProjectPickerRecent()).FontSize(13).TextColor(p.muted).Padding(0, 14, 0, 0)
+						for index, dir := range recent[:min(6, len(recent))] {
+							if index > 0 {
+								ui.Text(c, "/").TextColor(p.accent)
+							}
+							r := ui.ButtonBase(c.Key("recent:"+dir)).MaxWidthPercent(65).Height(welcomeRowH).Padding(0, 10).Radius(6).AlignItems(ui.Center).Label(locales.RecentOpenLabel(dir)).Tooltip(shortenHome(dir))
 							if r.Hovered() {
 								r.Background(p.hover)
 							}
 							r.Transition(hoverFade)
 							r.Children(func() {
-								icon := iconFolder
-								if remote.Is(dir) {
-									icon = iconServer
-								}
-								ui.Icon(c, icon).FontSize(15).TextColor(p.accent)
-								ui.Text(c, filepath.Base(dir)).FontSize(m.textBody).TextColor(p.text).SingleLine().Shrink(0)
-								ui.Text(c, shortenHome(filepath.Dir(dir))).FontSize(m.textBody).TextColor(p.faint).SingleLine().Shrink(1)
+								ui.Text(c, filepath.Base(dir)).FontSize(m.textBody).TextColor(p.accent).SingleLine().Ellipsis("…")
 							})
 							// With Cmd, in a window of its own.
 							switch {
@@ -1610,6 +1712,49 @@ func (a *app) welcome(c *ui.Context) {
 	})
 }
 
+func (a *app) welcomeSessions() []agents.Session {
+	if !agentCapabilityEnabled || a.root == "" || !a.settings.ShowRecent {
+		return nil
+	}
+	state := &a.sessions
+	if !state.loaded {
+		a.readSessions()
+	}
+	key := sessionsKey{root: a.root, version: state.version}
+	if state.welcomeKey != key {
+		state.welcomeKey = key
+		state.welcomeRows = nil
+		for _, session := range state.sessions {
+			if sessionInProject(session, a.root) {
+				state.welcomeRows = append(state.welcomeRows, session)
+				if len(state.welcomeRows) == 3 {
+					break
+				}
+			}
+		}
+	}
+	return state.welcomeRows
+}
+
+func (a *app) welcomeWorkRow(c *ui.Context, icon *ui.SVG, label, source string) bool {
+	palette := a.pal
+	row := ui.ButtonBase(c).Label(label).FillWidth().Height(61).Gap(16).Padding(0, 10).Radius(7).AlignItems(ui.Center).Cursor(ui.CursorPointer)
+	if row.Hovered() || row.FocusVisible() {
+		row.Background(palette.hover)
+	}
+	row.Children(func() {
+		ui.Icon(c, icon).FontSize(19).TextColor(palette.accent)
+		ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
+			ui.Text(c, label).FontSize(14).FontWeight(600).SingleLine().Ellipsis("…").TextColor(palette.text).Tooltip(label)
+			if source != "" && source != "." {
+				ui.Text(c, source).SingleLine().FontSize(12).TextColor(palette.muted)
+			}
+		})
+		ui.Icon(c, uiicons.ArrowUpRight()).FontSize(14).TextColor(palette.muted)
+	})
+	return row.Clicked()
+}
+
 // welcomeRowH is the height of every row of the welcome page, with keys
 // or without, so that they keep one rhythm.
 const welcomeRowH = 30
@@ -1619,9 +1764,16 @@ const welcomeRowH = 30
 func (a *app) welcomeSection(c *ui.Context, title string, delay time.Duration, rows func()) {
 	p := a.pal
 	m := p.metricsOr()
-	riseIn(ui.Column(c.Key("welcome:"+title)).Gap(2), delay).Children(func() {
-		// As the sidebar titles its views.
-		ui.Text(c, strings.ToUpper(title)).FontSize(m.textSmall).FontWeight(m.weightBold).LetterSpacing(0.7).TextColor(p.muted).Padding(0, 10, 6)
+	section := ui.Column(c.Key("welcome:" + title)).MinWidth(0).Gap(4)
+	if a.welcomeView.Bounds(c).W < 610 {
+		section.FillWidth()
+	} else if title == locales.WelcomeStart() {
+		section.Width(244).Shrink(0)
+	} else {
+		section.Basis(0).Grow(1)
+	}
+	riseIn(section, delay).Children(func() {
+		ui.Text(c, title).FontSize(17).FontWeight(m.weightBold).TextColor(p.text).Padding(0, 10, 10)
 		rows()
 	})
 }
@@ -1638,15 +1790,19 @@ func (a *app) welcomeAction(c *ui.Context, icon *ui.SVG, label, keys string, fn 
 		r.Background(p.hover)
 	}
 	r.Transition(hoverFade)
-	col := p.muted
-	if hovered {
-		col = p.accent
+	if keys != "" {
+		r.Height(39)
 	}
-	col = r.AnimateColor("icon", col, ui.Animation{Duration: hoverFade.Duration})
 	r.Children(func() {
-		ui.Icon(c, icon).FontSize(15).TextColor(col)
-		ui.Text(c, label).FontSize(m.textBody).TextColor(p.text).Grow(1).SingleLine()
-		a.keycaps(c, keys)
+		if keys == "" {
+			ui.Icon(c, icon).FontSize(15).TextColor(p.muted)
+		}
+		ui.Text(c, label).FontSize(max(14, m.textBody)).TextColor(p.text).Grow(1).SingleLine()
+		if keys != "" {
+			ui.Row(c).MinWidth(59).Height(24).Padding(0, 8).Radius(5).Background(p.hover).Center().Children(func() {
+				ui.Text(c, strings.Join(splitCaps(keys), " ")).FontSize(12).TextColor(p.muted).SingleLine()
+			})
+		}
 	})
 	if r.Clicked() {
 		fn()

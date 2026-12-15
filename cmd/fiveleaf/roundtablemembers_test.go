@@ -60,7 +60,7 @@ func TestMeetingRemoveMemberAndReinviteFromInspector(t *testing.T) {
 	h.tt.SetSize(1180, 800)
 	h.frames()
 	meeting := h.w.meeting
-	name, id := "质量·验收·保守", "roundtable:role_qa_verify_conservative_v1"
+	name, id := locales.AgentRoleTester(), "roundtable:role_qa_verify_conservative_v1"
 	click := func(label string) {
 		t.Helper()
 		if err := h.tt.Click(label); err != nil {

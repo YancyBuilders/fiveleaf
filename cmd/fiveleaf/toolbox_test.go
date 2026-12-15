@@ -42,7 +42,7 @@ func toolboxTestPlugins(hs *harness, enabled ...string) *pluginHost {
 	return host
 }
 
-func TestToolboxLauncherAndCategory(t *testing.T) {
+func TestToolboxCategoryWithoutLauncher(t *testing.T) {
 	ph := newPrefsHarness(t)
 	host := toolboxTestPlugins(ph.harness)
 	host.setPrefs = ph.w.set
@@ -82,45 +82,22 @@ func TestToolboxLauncherAndCategory(t *testing.T) {
 			ph.w.win.Hide()
 		}
 		ph.frames()
-		button, found := ph.tt.Find(locales.ToolboxTitle())
-		if found != on {
-			t.Fatalf("launcher visible = %t after setting enabled = %t", found, on)
+		if enabled := host.toolboxProvider("toolbox-base64") != nil; enabled != on {
+			t.Fatalf("Base64 enabled = %t, want %t", enabled, on)
 		}
-		if on {
-			sessions, ok := ph.tt.Find(locales.CmdViewSessions())
-			if !ok || button.X < sessions.X+sessions.W-1 || button.Y != sessions.Y {
-				t.Fatalf("launcher %v should follow Sessions %v", button, sessions)
-			}
-			before := ph.a.window.SidebarView
-			previousTab := ph.a.activeTab()
-			ph.tt.ClickAt(button.X+button.W/2, button.Y+button.H/2)
-			ph.settle()
-			if !ph.a.quick.open || !ph.a.quick.tools || ph.a.quick.query != "" || ph.a.window.SidebarView != before || ph.a.activeTab() != previousTab {
-				t.Fatalf("launcher left open=%v tools=%v query=%q view=%q", ph.a.quick.open, ph.a.quick.tools, ph.a.quick.query, ph.a.window.SidebarView)
-			}
-			ph.a.closeQuick()
-			ph.frames()
+		if _, found := ph.tt.Find(locales.ToolboxTitle()); found {
+			t.Errorf("sidebar shows a toolbox button with Base64 enabled = %t", on)
 		}
 	}
 }
 
-// Hiding the Toolbox button leaves the tools in the command palette.
-func TestToolboxButtonHides(t *testing.T) {
+func TestToolboxCommandsWithoutButton(t *testing.T) {
 	hs := newHarness(t, true)
-	host := toolboxTestPlugins(hs, "base64", "json")
-	if len(host.toolboxPlugins()) != 2 {
-		t.Fatalf("enabled tools: %v", host.toolboxPlugins())
-	}
-	if _, found := hs.tt.Find(locales.ToolboxTitle()); !found {
-		t.Fatal("the Toolbox button is missing")
-	}
-	hs.a.settings.HideToolboxButton = true
+	toolboxTestPlugins(hs, "base64", "json")
+	hs.a.openQuick("")
 	hs.settle()
-	if _, found := hs.tt.Find(locales.ToolboxTitle()); found {
-		t.Fatal("the Toolbox button stays after it is hidden")
-	}
-	if sessions, found := hs.tt.Find(locales.CmdViewSessions()); !found || sessions.X > 170 {
-		t.Fatalf("the hidden Toolbox button left a gap: %v", sessions)
+	if !hs.tt.HasText(locales.QuickCommands()) || hs.tt.HasText(locales.ToolboxTitle()) || hs.tt.HasText("$") {
+		t.Errorf("unexpected Quick Open hints: %q", hs.tt.Texts())
 	}
 	hs.a.openQuick(">")
 	hs.settle()
@@ -135,22 +112,16 @@ func TestToolboxButtonHides(t *testing.T) {
 	}
 }
 
-// The button's switch is in the settings' Layout card, beside the
-// sidebar's.
-func TestToolboxButtonSetting(t *testing.T) {
+func TestToolboxButtonSettingRemoved(t *testing.T) {
 	ph := newPrefsHarness(t)
-	ph.w.navigate(settings.CatAppearance, "hideToolboxButton", nil)
-	ph.frames()
-	label := prefTitle("hideToolboxButton")
-	if !ph.pt.HasText(label) {
-		t.Fatalf("Appearance omits %q", label)
+	const key = "hideToolboxButton"
+	if _, ok := settings.FieldOf(key); ok || prefCardOf(key) != "" {
+		t.Error("the obsolete toolbox button setting is still registered")
 	}
-	ph.w.set("hideToolboxButton", json.RawMessage(`true`))
-	ph.frames()
-	if !ph.a.settings.HideToolboxButton || !ph.m.s.HideToolboxButton {
-		t.Fatal("the switch did not hide the Toolbox button")
+	ph.w.query = key
+	if found := ph.w.shown(false); len(found) != 0 {
+		t.Errorf("settings search returned %v for %s", found, key)
 	}
-	ph.shot("prefs-toolbox-button")
 }
 
 // The tools list is the command palette's own, not the toolbox window's

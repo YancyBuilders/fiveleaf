@@ -1,8 +1,10 @@
-# Agent chat, roundtables and code review
+<a name="agent-chat-roundtables-and-code-review"></a>
+
+# Agent chat, Agent Rooms and code review
 
 FiveLeaf hosts external Agent Client Protocol (ACP) adapters and command-line
 agents in its native MyGo interface. Each agent manages its model, account and
-tools. FiveLeaf provides independent chats, project roundtables, editor context,
+tools. FiveLeaf provides independent chats, project rooms, editor context,
 ACP permission choices and change review.
 
 ## Start a chat
@@ -24,7 +26,7 @@ overrode and lets you enable or disable them. A badge on **Sessions** signals a 
 permission. Right-click **Sessions** and select the chat marked **Permission required**.
 
 **Sessions** is a separate sidebar activity for local history from Claude Code,
-Codex, Pi, Qoder, Grok, plugins and roundtables. Open it with `view.sessions` without replacing
+Codex, Pi, Qoder, Grok, plugins and rooms. Open it with `view.sessions` without replacing
 the chat in your workspace. Right-click **Sessions** in the sidebar to switch between open chat tabs.
 Double-click an agent chat or choose **Resume** to continue in an editor chat in its original project.
 Resuming a Codex conversation reopens its existing chat when the project and agent configuration match, including drafts and queued input.
@@ -59,23 +61,34 @@ While a reply is running, **Queue follow-up** holds one message for this chat. I
 current reply finishes normally. Stopping, an error or a disconnect pauses it. Use **Edit queued message** when
 the input is clear to bring back the text and attachments, or remove it from the queue.
 
+In **Settings → Agent**, choose what `Enter` and the send button do while an ACP reply is running.
+**Interrupt and send** waits for the current reply to stop before sending the next message.
+`Cmd/Ctrl+Enter` uses the other action. When an approval is pending, use the explicit button.
+New ACP chats can request `read-only` or `workspace-write` through matching modes or the plugin
+environment variable `FIVELEAF_AGENT_PERMISSION`. FiveLeaf also rejects editor writes in read-only
+chats. Programs that run their own tools enforce their own permissions.
+
 Replies render Markdown lists, tables, quotes and fenced code with syntax colors
 from the current theme. Code blocks show their language, scroll long lines within
 the block and offer **Copy code**. **Copy Message** preserves the original Markdown,
-including text beyond the displayed limit. Roundtable replies use the same renderer.
+including text beyond the displayed limit. Room replies use the same renderer.
 
 Tool calls appear where they occur in the conversation. Consecutive calls share a disclosure so you can scan a
-completed group or open each result. Each row names its command or file, shows elapsed time and keeps its last
-output lines visible while folded. Failed tool details start expanded. Tool rows copy their full output,
-including streamed command output and results sent separately by the adapter. Expanded calls show the input and
-output available for that call. A command opens while it runs and folds when it finishes or later output arrives.
+completed group or open each result. Read and Edit show the file and known line ranges. Bash shows the command.
+Expand a call to see extra arguments, long commands, output or changes. Hover over the header to see the full
+target and the last lines of output. Failed calls start expanded. Copy preserves the full output, including
+line endings. A command opens while it runs and folds when it finishes or later output arrives.
 Change-review buttons remain available when details are folded.
-Codex subagents appear as their own rows with a task, status and timer. A running subagent keeps its own
-transcript open; select a finished row to reopen it. Tool calls from a subagent name the subagent that ran them.
-FiveLeaf asks the adapter for ACP child sessions and keeps their updates in the parent chat instead of rejecting
-an unknown session.
-Thinking appears in a distinct color once it has content. It expands while it streams and folds when the reply continues.
-Use the arrow on the left to toggle its details, or choose **View reasoning** below a completed reply to return to them.
+For adapters that report ACP child sessions, **Conversation details** shows subagent counts between changes
+and sources. Select **Subagents** to open a panel beside the chat. It fills narrower chat panes. Active tasks
+show their latest activity and elapsed time. Finished tasks show when they ended. Failed and cancelled tasks
+keep their status. Select a task to read its own replies, with the model and effort when reported by the adapter.
+Select the elapsed time to review the assignment and activity behind a reply. Hover over a short model name
+to see the full name. Scroll up to pause following new output.
+Use the arrows to switch tasks in creation order and `Esc` to return to the list. `Esc` again closes the panel.
+By default, thinking expands while it streams and folds when the reply continues.
+Click anywhere on the thinking header, including the arrow, to hide the text or show it again.
+Choose the detail level and automatic folding time in **Settings → Agent**.
 Reasoning uses a smaller, muted style than the public reply.
 Codex labels progress updates separately and marks the final reply when the turn finishes.
 Your manual expansion choices remain in place when new output arrives or you switch tabs.
@@ -178,10 +191,15 @@ Pi session starts, including follow-up turns and reconnects.
 Codex handles automatic compaction on its active thread. **Context** details show compaction reported by Codex.
 Use `/compact` when the adapter advertises the command to compact the current thread on demand.
 
-ACP currently reports the total occupancy without a full category breakdown.
-The details estimate visible conversation content, show unavailable internal
-categories as **Not reported**, and retain the remainder as **Unclassified Context**.
-These estimates are separate from task progress and cumulative token billing.
+**Context** shows available categories, free space, compaction status and session cost.
+DSH supplies estimates for system prompts, tool definitions and messages. Their sum can differ
+from the reported occupancy. With only an occupancy report, FiveLeaf estimates visible content
+and groups the remainder under **Unclassified Context**. Unavailable rows stay hidden.
+
+**Chat usage** sums reported turns. Input includes cache reads and writes. Output includes
+identified reasoning tokens. The cache hit rate is weighted by input from turns with cache
+reports. Detailed view shows `Cache hit —` when no reads were reported. The DSH meter counts
+missing cache counters as zero.
 
 ## Other ACP agents
 
@@ -218,7 +236,7 @@ an empty temporary workspace and fails if an agent requests tools or permission.
 
 ## Configure and use roles
 
-In **Roundtable → Invite members**, choose a built-in or saved role. An unassigned built-in
+In **Agent Room → Invite members**, choose a built-in or saved role. An unassigned built-in
 uses an available Agent. Assign an Agent in settings to use a specific one.
 If a CLI's arguments contain `{model}`, assign that CLI and a model ID to the role.
 
@@ -234,9 +252,9 @@ If a CLI's arguments contain `{model}`, assign that CLI and a model ID to the ro
 | Requirements Analyst | Turn a request into observable acceptance criteria for a typical case and an edge case. |
 | Interaction Designer | Walk through a task with the keyboard and in a narrow window. Identify where users get stuck. |
 | Compatibility Maintainer | Check an upgrade and recovery on a copy of older settings and plugins. |
-| Roundtable Moderator | Summarize agreements and disputes, then hand off a question or propose the next check. |
+| Room Moderator | Summarize agreements and disputes, then hand off a question or propose the next check. |
 
-Each member receives its role prompt with the roundtable conversation.
+Each member receives its role prompt with the room conversation.
 
 Open **Settings → Agent → Role List**, or choose **Configure Roles…** beside **Invite members**. Use the pencil
 beside a role to edit its Agent, model or prompt, then choose **Save**. The Agent choices include
@@ -245,7 +263,7 @@ a model ID. An empty model uses the Agent's default.
 
 The list previews the first line of each role’s effective prompt. **Add Role…** starts a named role.
 **Copy Role** opens an editable copy of the selected role’s prompt, Agent and model, including the
-**Current agent** choice. Choose **Save** to add the copy to the list and roundtable invitations.
+**Current agent** choice. Choose **Save** to add the copy to the list and room invitations.
 
 **Restore defaults** on a preset restores the current Agent, its default model and its localized
 prompt. **Restore all preset role defaults** restores every preset in the list. Both actions offer **Undo**.
@@ -272,13 +290,15 @@ drafts. Missing or disabled Agents leave their roles visible and unavailable.
 Renaming a saved role in `settings.json` creates a new invitation target. Earlier messages
 retain their original speaker names.
 
-## Hold a roundtable
+<a name="hold-a-roundtable"></a>
 
-Choose **Sessions → Roundtable** in a local project to open a meeting tab beside your files. The Sessions sidebar shows the project’s meetings. Select a row to switch meetings, or choose **New roundtable** to enter a topic and invite members. The optional brief holds your question, constraints or expected result.
-**Create and start** assigns the first task immediately. **Create roundtable** opens the meeting with the brief in the composer for editing. Saved meetings appear alongside chats in **Sessions**.
+## Work in an Agent Room
+
+Choose **Sessions → Agent Room** in a local project to open a room beside your files. Select a topic in the sidebar to switch rooms, or choose **New room** to enter a topic and invite members. The optional brief holds your question, constraints or expected result.
+**Create and start** assigns the first task immediately. **Create room** opens the room with the brief in the composer for editing. You can still open your saved roundtables.
 Choose **Use a template…** to prefill members and a brief for design review, incident diagnosis or implementation verification. The form keeps your topic, chair and any brief you have edited. You can adjust the brief and invitations before creating the meeting. Each role uses its configured Agent and model.
-Choose **All Agents → Meeting records** to see only meetings. Search by topic or member,
-then double-click a meeting or press `Enter` to open its transcript.
+Choose **All Agents → Room history** to see only rooms. Search by topic or member,
+then double-click a room or press `Enter` to open its transcript.
 
 Invite built-in roles, custom roles or individual Agents. Two roles using the same
 Agent speak as separate members, each with its own instructions and model. The roster
@@ -286,7 +306,7 @@ shows the Agent behind each role. Members receive the topic, the roster and rece
 public messages from this group. ACP members retain editor permissions and tool
 diffs. CLI members return their captured output.
 
-Choose who chairs the meeting when creating it. Choosing the Roundtable Moderator invites it to read the topic, assign work to members and review their findings. Hover over the badge below the meeting name to see who is chairing.
+Choose who chairs the room when creating it. The Room Moderator reads the topic, assigns work and reviews findings. Hover over the badge below the topic to see who is chairing.
 
 To chair the meeting yourself, open **Collaboration** and select the human chair. Your messages become meeting remarks. Use `@` to give a member the floor for a single reply, or publish your own conclusion. Between turns, right-click the moderator and choose **Remove from group** to take the chair. Choosing the moderator in **Collaboration** invites it back if needed. Each meeting remembers its chair when reopened.
 
@@ -298,7 +318,9 @@ Open **Group memory** to see the recent public remarks and answers members can u
 
 The pinned strip above the conversation previews the first three notes. Select the strip to open **Group memory**.
 
-Choose **Execution Graph** to see the recorded tasks in chronological order across member lanes. The matrix counts transfers between consecutive speakers within a turn. Select a node, a transfer count or a reply’s author to read the assignment, timing, supplied memory, tool calls and Markdown output in the member panel.
+Open **Agent flow** to see the **Timeline**. Lines connect assignments to replies. A dashed line means the reply is pending. Filter by **Handoffs** or **Issues**. Select a handoff line to inspect the upstream task, select the text to inspect the receiving task, or choose **View original message** to jump back to its assignment. Asking a follow-up or forwarding a reply opens a draft for you to edit and send.
+
+The **Handoff matrix** appears beside the timeline in wide panes. In narrow panes, choose the grid button beside the filters. Select a count to open the receiving task and select it again to cycle through handoffs between those members. Parallel tasks have independent durations and do not count as handoffs to one another. **Tasks** groups assignments by member. **Changes** and **Files** list edits and file references.
 
 Pausing sharing keeps the notes available in the panel. Members then receive the current question, assignment and findings for the current turn. **Clear group memory** starts the next turn with fresh context. Earlier messages and task records remain available in the meeting transcript and Markdown export.
 
@@ -434,7 +456,7 @@ prompt on stdin and captures stdout, with bounded stderr available for failures.
 Set `promptArgument: true` for a CLI that expects the prompt as its last argument.
 The program must support a non-interactive request and exit after its answer.
 `timeoutSeconds` accepts 1–3600 seconds, or `0` for the default. Direct ACP chats have no default reply timeout.
-CLI jobs and roundtable turns default to 120 seconds. On Unix, stopping or timing out a CLI job terminates its
+CLI jobs and room turns default to 120 seconds. On Unix, stopping or timing out a CLI job terminates its
 process group, including child processes.
 
 An empty working directory uses the project; relative paths resolve from it.
@@ -494,6 +516,21 @@ advertise embedded resources. A draft is limited to 2 MiB. The transcript displa
 up to 32 KiB per message and clearly labels a truncated preview.
 
 ## Review changes
+
+When the agent in the active chat writes a file, FiveLeaf opens its source in a read-only tab group
+beside the chat. Each file gets one tab. Further writes update that tab, highlight the changed lines
+and move a caret to the end of the edit. FiveLeaf derives its position from the before and after text.
+The chat keeps keyboard focus.
+
+Select and copy code in the group or choose **Review Change** for a before and after comparison.
+Reading the source, switching files or closing a tab pauses automatic switching for the rest of the turn.
+Select the group name to collapse or expand it, or right-click it to close the group. A collapsed group
+collects new files without switching away from the current file. Ordinary file tabs
+stay editable and can be grouped from their context menu. Groups last for the current window.
+
+Automatic tabs require a successful editor write or a completed ACP edit whose new text matches the
+file on disk. In a narrow window, or when the adjacent pane is locked or has unsaved edits, use the
+tool card to review changes. Agents that only return command output do not open automatic groups.
 
 Tool activity shows progress and files reported by the agent. Clicking one opens
 an immutable before/after diff in the editor, including in projects without Git.

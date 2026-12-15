@@ -63,6 +63,20 @@ func checkChairRoster(t *testing.T, meeting *agentMeeting, human bool, want ...r
 	}
 }
 
+func TestChairCreationCoordinatorBot(t *testing.T) {
+	view := chairCreationForm(t)
+	chairCreationClick(t, view, "Observer")
+	chairCreationClick(t, view, locales.RoundtableChairBot()+" · "+locales.AgentRoleRoundtableModerator())
+	chairCreationClick(t, view, "Observer · Local")
+	view.w.topic = "Coordinator selection"
+	view.frames()
+	chairCreationClick(t, view, locales.RoundtableCreate())
+	checkChairRoster(t, view.w.meeting, false, roundtable.Participant{ID: roundtable.ModeratorID, Name: "Observer", Provider: "local"})
+	if speaker, ok := view.w.planChairSpeaker(); !ok || speaker.Name != "Observer" || speaker.role.Prompt == "" {
+		t.Fatal("selected bot did not take the planning seat")
+	}
+}
+
 func TestChairCreationToggleKeepsInvitations(t *testing.T) {
 	view := chairCreationForm(t)
 	check := func(count int, autoJoined bool) {

@@ -34,6 +34,7 @@ func TestTitleBarProjects(t *testing.T) {
 	hs.key(0, ui.KeyEscape)
 	run := hs.gitRepo()
 	run("branch", "-m", "master")
+	a.window.SidebarClosed = true
 	hs.settleGit()
 	if a.repository().worktreeLabel() != "main" || a.repository().branch() != "master" {
 		t.Fatalf("main worktree and actual branch were conflated: %s / %s", a.repository().worktreeLabel(), a.repository().branch())
@@ -72,6 +73,7 @@ func TestTitleBarProjectsFit(t *testing.T) {
 			run := hs.gitRepo()
 			branch := "feature/" + strings.Repeat("long-project-navigation-", 4)
 			run("branch", "-m", branch)
+			hs.a.window.SidebarClosed = true
 			hs.settleGit()
 			hs.tt.SetTitleBar(platform.bar)
 			for _, width := range []int{640, 1200} {
@@ -96,5 +98,66 @@ func TestTitleBarProjectsFit(t *testing.T) {
 				hs.shot(fmt.Sprintf("titlebar-projects-%s-%d", platform.os, width))
 			}
 		})
+	}
+}
+
+func TestSidebarRepositoryControls(test *testing.T) {
+	harness := newHarness(test, true)
+	run := harness.gitRepo()
+	branch := "feature/" + strings.Repeat("long-name-", 6)
+	run("branch", "-m", branch)
+	app := harness.a
+	app.settings.SidebarRight = false
+	app.openFile(harness.path("internal/a/a.go"), true)
+	harness.settleGit()
+	worktreeLabel, branchLabel := locales.WorktreeStatusTip("main"), locales.BranchLabel(branch)
+	for _, width := range []float32{160, 248, 360} {
+		app.window.SidebarWidth = width
+		harness.settle()
+		fitsSidebar(test, harness.tt, width, []control{{worktreeLabel, iconLeast}, {branchLabel, iconLeast}})
+		buttons := harness.layoutOf(worktreeLabel, branchLabel)
+		worktree, current := buttons[worktreeLabel], buttons[branchLabel]
+		if worktree.X > 28 || worktree.Y < 690 || worktree.Y != current.Y || worktree.X+worktree.W > current.X {
+			test.Fatalf("repository controls at width %v: %v", width, buttons)
+		}
+	}
+	if !harness.tt.HasText("internal / a") {
+		test.Error("the sidebar did not show the active file's folder")
+	}
+	app.toggleSidebar()
+	harness.settle()
+	for label, bounds := range harness.layoutOf(worktreeLabel, branchLabel) {
+		if bounds.Y+bounds.H > titleBarH {
+			test.Errorf("%q did not return to the title bar: %v", label, bounds)
+		}
+	}
+}
+
+func TestTitleBarProjectsHideWithTabs(t *testing.T) {
+	hs := newHarness(t, true)
+	a, tt := hs.a, hs.tt
+	project := locales.ProjectPickerTitle()
+	before := a.titleBarProjectWidth()
+	if _, ok := tt.Find(project); !ok {
+		t.Fatal("the project name is missing with project tabs off")
+	}
+	a.settings.ProjectTabs = true
+	hs.settle()
+	if got := a.titleBarProjectWidth(); got != before-titleBarControlMinWidth {
+		t.Errorf("project width with tabs: %v, want %v", got, before-titleBarControlMinWidth)
+	}
+	if _, ok := tt.Find(project); ok {
+		t.Error("the project name is still in the title bar with project tabs on")
+	}
+	if r, ok := tt.Find(locales.PrefsTitle()); !ok || r.W < 20 {
+		t.Errorf("the preferences button lost its room: %v %v", r, ok)
+	}
+	a.settings.ProjectTabs = false
+	hs.settle()
+	if got := a.titleBarProjectWidth(); got != before {
+		t.Errorf("project width restored: %v, want %v", got, before)
+	}
+	if _, ok := tt.Find(project); !ok {
+		t.Error("the project name did not come back")
 	}
 }

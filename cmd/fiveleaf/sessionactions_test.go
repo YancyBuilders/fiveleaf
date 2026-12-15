@@ -62,13 +62,17 @@ func TestSessionsActionsFitSidebar(t *testing.T) {
 					start, _ := hs.tt.Find(locales.SessionsStartChat())
 					more, _ := hs.tt.Find(locales.AgentRoster())
 					meeting, _ := hs.tt.Find(locales.RoundtableOpen())
-					for _, control := range []ui.Rect{start, more, meeting} {
+					insights, _ := hs.tt.Find(locales.InsightTitle())
+					for _, control := range []ui.Rect{start, more, meeting, insights} {
 						if control.W < 20 || control.H < 20 || control.X < query.X-10 || control.X+control.W > query.X+query.W+10 || control.Y+control.H > query.Y {
 							t.Fatalf("control outside header at width %g, right=%t: %+v, search %+v", width, right, control, query)
 						}
 					}
 					wrapped := meeting.Y >= start.Y+start.H
-					if start.Y != more.Y || start.X+start.W > more.X+1 || (!wrapped && meeting.X < more.X+more.W-1) || (width == 160 && !wrapped) || (width == 420 && wrapped) {
+					if insights.Y < meeting.Y+meeting.H && insights.X < meeting.X+meeting.W-1 {
+						t.Fatalf("insights overlaps meeting at width %g: %+v %+v", width, insights, meeting)
+					}
+					if start.Y != more.Y || start.X+start.W > more.X+1 || (!wrapped && meeting.X < more.X+more.W-1) || (width == 160 && !wrapped) || (width >= 248 && wrapped) {
 						t.Fatalf("actions did not share or wrap their row at width %g: %+v %+v %+v", width, start, more, meeting)
 					}
 					if right && language == "zh-Hans" && (width == 160 || width == 248) {

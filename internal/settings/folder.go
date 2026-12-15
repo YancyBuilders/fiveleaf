@@ -191,7 +191,9 @@ func (f *Folder) Apply(p Prefs) Prefs {
 	for _, k := range keys {
 		if raw, ok := values[k]; ok {
 			// A value of the wrong type leaves the preference as it was.
-			p.Set(k, raw)
+			if p.Set(k, raw) == nil && k == "editorMode" {
+				p.Vim = false
+			}
 		}
 	}
 	return p
@@ -214,6 +216,9 @@ func (f *Folder) Set(key string, raw json.RawMessage) error {
 		delete(values, key)
 	} else {
 		values[key] = raw
+	}
+	if key == "editorMode" {
+		delete(values, "vim")
 	}
 	data, err := json.MarshalIndent(values, "", "  ")
 	if err != nil {

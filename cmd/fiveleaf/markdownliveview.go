@@ -629,10 +629,11 @@ func (a *app) liveArea(c *ui.Context, d *editor, area ui.Element, f liveFrame) {
 			} else if &lv.v.markdown.blocks[0] != &b.blocks[0] {
 				// Drawn again, as in another theme's colors: the view shows
 				// the new drawing, at the height it had.
-				m := &markdownPreview{blocks: b.blocks, lines: lv.v.markdown.lines}
+				m := &markdownPreview{blocks: b.blocks, lines: lv.v.markdown.lines, tablePans: lv.v.markdown.tablePans}
 				lv.v = &viewer{doc: d.document, markdown: m, loaded: true}
 			}
 			lv.frame = a.frame
+			lv.v.markdown.liveKey, lv.v.markdown.liveStart = key, b.start
 			lv.v.markdown.stale = b.stale
 			inset := a.liveInset(l, snap, b, size, textFont)
 			lv.v.markdown.measure = max(1, f.width-inset)
@@ -1057,9 +1058,16 @@ func (a *app) liveArea(c *ui.Context, d *editor, area ui.Element, f liveFrame) {
 				if f.focused {
 					box.KeepFocus()
 				}
+				if !s.b.stale && len(s.b.cellRanges) == 0 && box.Clicked() {
+					a.editLiveBlock(d, snap, s.b.start)
+				}
 				input := func(ev ui.InputEvent) bool {
 					switch ev.Kind {
 					case ui.InputScroll:
+						if pan := lv.v.markdown.tablePans[0]; pan != nil && pan.scroll(ev) {
+							a.invalidate()
+							return true
+						}
 						// The text scrolls under the block as over its text.
 						d.caretPaint.snap = true
 						if !d.liveViewport.scroll(d, ev.DY) {
@@ -1067,12 +1075,6 @@ func (a *app) liveArea(c *ui.Context, d *editor, area ui.Element, f liveFrame) {
 						}
 						a.invalidate()
 						return true
-					case ui.InputPointerDown:
-						if !s.b.stale && ev.Button == 0 && ev.Clicks == 1 && len(s.b.cellRanges) == 0 {
-							// A click edits its source.
-							a.editLiveBlock(d, snap, s.b.start)
-							return true
-						}
 					}
 					return false
 				}
@@ -1090,6 +1092,12 @@ func (a *app) liveArea(c *ui.Context, d *editor, area ui.Element, f liveFrame) {
 				}
 				box.Children(func() {
 					font := ui.Font{Family: c.Theme().Font, Size: size}
+					if edit := d.tableCell; edit != nil && edit.focus && edit.block.key == key && len(s.b.cellRanges) > 0 {
+						preview := lv.v.markdown
+						pan := preview.tablePan(0)
+						pan.fit(a.markdownTableColumns(preview, 0, font), size, max(1, f.width-s.inset))
+						pan.reveal(edit.column)
+					}
 					if len(s.b.cellRanges) >= liveTableWindowRows && len(s.b.cellRanges) == len(lv.v.markdown.blocks) {
 						a.liveTableRows(c, d, lv, s.b, y, max(1, f.width-s.inset), font, setupCell)
 						return

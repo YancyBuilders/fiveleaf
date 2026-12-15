@@ -2,6 +2,7 @@ package main
 
 import (
 	"cmp"
+	"hash/fnv"
 	"slices"
 	"strings"
 	"time"
@@ -26,7 +27,13 @@ func meetingInk(p *palette, speaker meetingSpeaker) ui.Color {
 	case "preset:requirements", "preset:diagnose":
 		return p.modified
 	}
-	return p.fill
+	if speaker.ID == roundtable.ModeratorID {
+		return p.fill
+	}
+	colors := [...]ui.Color{p.changed, p.fill, p.added, p.modified, p.accent, p.dangerFg}
+	hash := fnv.New32a()
+	hash.Write([]byte(speaker.ID))
+	return colors[hash.Sum32()%uint32(len(colors))]
 }
 
 func meetingDot(c *ui.Context, p *palette, speaker meetingSpeaker) {
@@ -50,11 +57,14 @@ func meetingDay(c *ui.Context, p *palette, when time.Time) {
 	ui.Text(c.Key("date:"+label), label).AlignSelf(ui.Center).FontSize(11).FontFeatures("tnum").TextColor(p.muted).Padding(2, 0)
 }
 
-func (w *roundtableWindow) messageBubble(c *ui.Context, message roundtable.Message, human bool) {
+func (w *roundtableWindow) messageBubble(c *ui.Context, message roundtable.Message, human, card bool) {
 	p := w.pal
 	question := human && !roundtableHasMedia(message.Text) && !strings.Contains(message.Text, "```") && !strings.Contains(message.Text, "~~~")
 	material := materialOf(c)
-	bubble := ui.Column(c.Key("bubble")).FillWidth().MinWidth(0).Padding(9, 12).Radius(8).Border(1, p.border).Background(material.insetColor(p.editor))
+	bubble := ui.Column(c.Key("bubble")).FillWidth().MinWidth(0)
+	if !card {
+		bubble.Padding(9, 12).Radius(8).Border(1, p.border).Background(material.insetColor(p.editor))
+	}
 	if human && material.mica() {
 		bubble.BorderColor(p.accent.Alpha(0.26)).Background(material.insetColor(p.editor.Mix(p.accent, 0.20)))
 	} else if question {

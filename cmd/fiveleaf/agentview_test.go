@@ -22,7 +22,7 @@ func TestAgentViewKeepsDraftWithoutLaunching(t *testing.T) {
 	a := hs.a
 	a.showAgent()
 	hs.settle()
-	if !hs.tt.HasText(locales.AgentSetupTitle()) {
+	if !hs.tt.HasText(locales.AgentProjectHint()) || !hs.tt.HasText(locales.AgentChoose()) {
 		t.Fatal("the unconfigured view does not explain what is missing")
 	}
 	if err := hs.tt.Click(locales.AgentDraft()); err != nil {
@@ -33,7 +33,15 @@ func TestAgentViewKeepsDraftWithoutLaunching(t *testing.T) {
 	if a.agent.draft != "Explain this project" || a.agent.client != nil || a.agent.connecting {
 		t.Fatal("opening and typing in the agent view started a process or lost the draft")
 	}
-	for _, label := range []string{locales.AgentConfigure(), locales.CmdPluginsManage()} {
+	if err := hs.tt.Click(locales.AgentTaskTests()); err != nil {
+		t.Fatal(err)
+	}
+	hs.settle()
+	expected := "Explain this project\n" + locales.AgentTaskTests()
+	if a.agent.draft != expected || a.agent.client != nil || a.agent.connecting {
+		t.Fatal("task shortcut should append to the draft without connecting")
+	}
+	for _, label := range []string{locales.AgentChoose(), locales.AgentConfigure(), locales.CmdPluginsManage()} {
 		if err := hs.tt.Click(label); err != nil {
 			t.Fatal(err)
 		}
@@ -46,18 +54,18 @@ func TestAgentViewKeepsDraftWithoutLaunching(t *testing.T) {
 	hs.settle()
 	a.showAgent()
 	hs.settle()
-	if a.agent.draft != "Explain this project" {
+	if a.agent.draft != expected {
 		t.Fatal("switching sidebar views lost the draft")
 	}
 	agentViewFixture(hs)
 	hs.settle()
-	if hs.tt.HasText(locales.AgentSetupTitle()) || a.agent.draft != "Explain this project" {
+	if hs.tt.HasText(locales.AgentProjectHint()) || a.agent.draft != expected {
 		t.Fatal("configuring an agent should retire the setup and keep the draft")
 	}
 	a.agent.messages = []*agentMessage{{role: "assistant", text: "Existing reply"}}
 	a.settings.AgentServers = nil
 	hs.settle()
-	if hs.tt.HasText(locales.AgentSetupTitle()) || !hs.tt.HasText("Existing reply") || !hs.tt.HasText(locales.AgentNoProviders()) {
+	if hs.tt.HasText(locales.AgentProjectHint()) || !hs.tt.HasText("Existing reply") || !hs.tt.HasText(locales.AgentNoProviders()) {
 		t.Fatal("removing the last agent should leave the transcript visible with inline setup actions")
 	}
 }
@@ -92,12 +100,24 @@ func TestAgentSetupWelcomeLayout(t *testing.T) {
 				}
 				hs.settle()
 			}
-			boxes := hs.layoutOf(locales.AgentConfigure(), locales.CmdPluginsManage(), locales.AgentDraft(), locales.AgentSetupTitle())
+			hs.shot("new-chat-" + view.name)
+			initial := hs.layoutOf(locales.AgentProjectQuestion(), locales.AgentChoose(), locales.AgentDraft(), locales.AgentTaskReview())
+			if initial[locales.AgentChoose()].Y >= initial[locales.AgentDraft()].Y || initial[locales.AgentTaskReview()].Y <= initial[locales.AgentDraft()].Y {
+				t.Fatal(initial)
+			}
+			if err := hs.tt.Click(locales.AgentChoose()); err != nil {
+				t.Fatal(err)
+			}
+			hs.settle()
+			hs.shot("new-chat-expanded-" + view.name)
+			boxes := hs.layoutOf(locales.AgentConfigure(), locales.CmdPluginsManage(), locales.AgentDraft(), locales.AgentProjectQuestion(), locales.AgentChoose())
+			if choose := boxes[locales.AgentChoose()]; boxes[locales.AgentConfigure()].Y < choose.Y+choose.H {
+				t.Fatal(boxes)
+			}
 			primary, secondary := boxes[locales.AgentConfigure()], boxes[locales.CmdPluginsManage()]
-			draft, title := boxes[locales.AgentDraft()], boxes[locales.AgentSetupTitle()]
-			centerDelta := (title.X + title.W/2) - (draft.X + draft.W/2)
-			if centerDelta < -2 || centerDelta > 2 || title.Y < draft.Y/4 || title.Y > draft.Y*0.8 {
-				t.Fatalf("setup is not centered in the chat transcript: title=%v draft=%v", title, draft)
+			draft, title := boxes[locales.AgentDraft()], boxes[locales.AgentProjectQuestion()]
+			if title.Y >= primary.Y || title.X < draft.X-2 || title.X > draft.X+2 {
+				t.Fatalf("setup is not aligned with the draft: title=%v draft=%v", title, draft)
 			}
 			for _, control := range []ui.Rect{primary, secondary} {
 				if control.W <= 0 || control.W > 200 || control.H < 44 || control.X < draft.X-1 ||
@@ -108,7 +128,6 @@ func TestAgentSetupWelcomeLayout(t *testing.T) {
 			if view.wrapped && secondary.Y < primary.Y+primary.H || !view.wrapped && (secondary.Y != primary.Y || secondary.X <= primary.X+primary.W) {
 				t.Fatalf("incorrect action alignment: primary=%v secondary=%v want wrapped=%v", primary, secondary, view.wrapped)
 			}
-			hs.shot("new-chat-" + view.name)
 			if view.name == "compact" {
 				hs.shotRect("agent-setup-actions", image.Rect(0, int(title.Y)-78, view.width, int(secondary.Y+secondary.H)+18), 1)
 			}

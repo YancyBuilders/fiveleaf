@@ -23,7 +23,7 @@ func (w *prefsWindow) openNamedRole(name string, role settings.AgentRole, existi
 	if existing {
 		named.originalName, named.original = name, role
 	}
-	w.roleDraft = &prefRoleDraft{named: named, agent: role.Agent, model: role.Model, prompt: role.Prompt, focus: true}
+	w.roleDraft = &prefRoleDraft{fromGroup: w.section == settings.CatBotGroup, named: named, description: role.Description, agent: role.Agent, model: role.Model, prompt: role.Prompt, focus: true, thinking: role.Thinking, readOnly: role.ReadOnly}
 }
 
 func (w *prefsWindow) copyRole(name string, role settings.AgentRole) {
@@ -46,7 +46,7 @@ func (w *prefsWindow) copyRole(name string, role settings.AgentRole) {
 
 func (w *prefsWindow) saveNamedRole(draft *prefRoleDraft) bool {
 	named := draft.named
-	role := settings.AgentRole{Agent: draft.agent, Model: draft.model, Prompt: draft.prompt, FollowCurrentAgent: draft.agent == ""}
+	role := settings.AgentRole{Description: strings.TrimSpace(draft.description), Agent: draft.agent, Model: draft.model, Prompt: draft.prompt, FollowCurrentAgent: draft.agent == "", Thinking: draft.thinking, ReadOnly: draft.readOnly}
 	if strings.TrimSpace(named.name) == "" {
 		draft.err = locales.PrefsRoleNameRequired()
 		return false

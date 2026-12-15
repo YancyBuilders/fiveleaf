@@ -38,12 +38,17 @@ type document struct {
 	id     int
 	path   string // absolute; "" for an untitled document
 	title  string // an untitled document's name
+
+	languageOverride string
+	languageVersion  uint64
 	// number is the number of an untitled document's name, and kept the
 	// file that keeps its text as the app quits, of version keptVersion.
 	number      int
 	kept        string
 	keptVersion uint64
 	buf         *ui.TextBuffer
+	symbols     symbolCache
+	symbolsLSP  *symbolSource
 	// live is the document's Live Preview, nil until an editor shows it
 	// so.
 	live *liveState
@@ -150,7 +155,8 @@ type editor struct {
 	helix helixState
 	// lines is where the text area lays out the lines, while it wraps
 	// them.
-	lines ui.TextLines
+	lines   ui.TextLines
+	outline *fileOutline
 	// wrap is the tab's own choice to wrap its lines or not, made while
 	// the settings' WordWrap was of generation wrapGen; nil to follow it.
 	wrap    *bool

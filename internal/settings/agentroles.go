@@ -25,6 +25,9 @@ const (
 // AgentRole reuses an agent with a model and prompt. An empty model leaves
 // the agent's default in place; the prompt may also be empty.
 type AgentRole struct {
+	Thinking           string `json:"thinking,omitempty"`
+	ReadOnly           bool   `json:"readOnly,omitempty"`
+	Description        string `json:"description,omitempty"`
 	Agent              string `json:"agent"`
 	Model              string `json:"model,omitempty"`
 	Prompt             string `json:"prompt,omitempty"`
@@ -44,6 +47,8 @@ func (config CopilotConfig) Validate() error {
 }
 
 type AgentRoleOverride struct {
+	Thinking   string              `json:"thinking,omitempty"`
+	ReadOnly   bool                `json:"readOnly,omitempty"`
 	Agent      string              `json:"agent,omitempty"`
 	Model      string              `json:"model,omitempty"`
 	Prompt     *string             `json:"prompt,omitempty"`
@@ -126,7 +131,7 @@ func (override AgentRoleOverride) Resolve(agent, prompt string) AgentRole {
 	if override.Prompt != nil {
 		prompt = *override.Prompt
 	}
-	return AgentRole{Agent: cmp.Or(override.Agent, agent), Model: override.Model, Prompt: prompt}
+	return AgentRole{Agent: cmp.Or(override.Agent, agent), Model: override.Model, Prompt: prompt, Thinking: override.Thinking, ReadOnly: override.ReadOnly}
 }
 
 func (override AgentRoleOverride) Validate() error {
@@ -152,7 +157,7 @@ func (override AgentRoleOverride) Validate() error {
 // EmptyAgentRoleOverride reports whether an override carries no binding or
 // prompt of its own. Version snapshots alone still count as a real override.
 func EmptyAgentRoleOverride(override AgentRoleOverride) bool {
-	return override.Agent == "" && override.Model == "" && override.Prompt == nil && override.Version == 0 &&
+	return override.Thinking == "" && !override.ReadOnly && override.Agent == "" && override.Model == "" && override.Prompt == nil && override.Version == 0 &&
 		len(override.VersionLog) == 0 && override.CanaryPercent == 0
 }
 
@@ -173,6 +178,14 @@ func (r AgentRole) ForAgent(id string) AgentRole {
 }
 
 func (r AgentRole) validate(followAgent bool) error {
+	switch r.Thinking {
+	case "", "auto", "off", "minimal", "low", "medium", "high", "xhigh", "max":
+	default:
+		return fmt.Errorf("invalid Bot thinking intensity %q", r.Thinking)
+	}
+	if len(r.Description) > 1024 || strings.ContainsAny(r.Description, "\r\n\x00") {
+		return fmt.Errorf("role description must fit on one line within 1024 bytes")
+	}
 	if followAgent && r.Agent == "" && r.Model != "" {
 		return fmt.Errorf("assign an agent before selecting a role model")
 	}
@@ -226,6 +239,8 @@ func ValidateAgentRolePresets(presets map[string]AgentRoleOverride) error {
 			switch id {
 			case "explore", "plan", "implement", "test", "review", "diagnose", "document",
 				"requirements", "interaction", "compatibility", "moderate", "risk", "close":
+			case "deploy":
+				// Legacy settings may still name the retired deployment preset.
 			default:
 				return fmt.Errorf("unknown built-in role %q", id)
 			}

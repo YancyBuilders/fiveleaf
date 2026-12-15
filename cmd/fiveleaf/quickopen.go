@@ -8,7 +8,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
 
@@ -21,7 +20,6 @@ import (
 // quickOpen is the state of the quick open box: files by fuzzy name or
 // by path, ":n" for a line of the document shown, or "@" for its symbols.
 type quickOpen struct {
-	syms     symbolCache
 	open     bool
 	query    string
 	results  []workspace.Match
@@ -409,6 +407,9 @@ func (a *app) quickSymbols(c *ui.Context, query string) {
 	q := &a.quick
 	syms, names := a.documentSymbols()
 	key := "@" + query
+	if doc := a.activeEditor(); doc != nil {
+		key += fmt.Sprintf("\x00%d:%d", doc.id, doc.symbols.revision)
+	}
 	if q.stale || q.shown != key {
 		q.results = workspace.Fuzzy(names, query, 200)
 		q.resetResults(key)
@@ -420,13 +421,7 @@ func (a *app) quickSymbols(c *ui.Context, query string) {
 		}
 		q.open = false
 		if d := a.activeEditor(); d != nil {
-			sym := syms[q.results[i].Index]
-			a.editActive(func(d *editor) {
-				// To the line, with the name selected.
-				a.jumpToScope(d, sym.Line)
-				s, _ := d.buf.Snapshot().LineRange(sym.Line)
-				d.selectRange(s+sym.Col, s+sym.Col+utf8.RuneCountInString(sym.Name), false)
-			})()
+			a.navigateSymbol(d, syms[q.results[i].Index])
 		}
 	}
 	mode := quickMode{label: locales.SymbolLabel(), prompt: locales.SymbolPlaceholder(), prefix: "@",
@@ -437,7 +432,11 @@ func (a *app) quickSymbols(c *ui.Context, query string) {
 			return
 		}
 		if len(q.results) == 0 {
-			quickMessage(c, iconHash, locales.SymbolNoMatches())
+			label := locales.SymbolNoMatches()
+			if len(syms) == 0 {
+				label = outlineEmpty(a.activeEditor())
+			}
+			quickMessage(c, iconHash, label)
 			return
 		}
 		items := make([]string, len(q.results))
@@ -450,6 +449,12 @@ func (a *app) quickSymbols(c *ui.Context, query string) {
 		a.quickList(c, items, float32(len(items))*rowHeight, func(c *ui.Context, index int) {
 			match := q.results[index]
 			sym := syms[match.Index]
+			if label := a.activeEditor().symbols.labels[match.Index]; label != sym.Name {
+				owner := strings.TrimSuffix(label, " › "+sym.Name)
+				if !strings.HasSuffix(sym.Detail, " · "+owner) {
+					sym.Detail = strings.TrimSpace(owner + " " + sym.Detail)
+				}
+			}
 			a.quickResultRow(c, index, sym.Name, rowHeight, mark, choose, func() {
 				a.symbolRow(c, sym, match.Positions, query == "", mark, muted)
 			})

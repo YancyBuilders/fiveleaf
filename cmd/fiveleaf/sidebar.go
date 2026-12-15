@@ -19,18 +19,34 @@ import (
 	"fiveleaf/locales"
 )
 
+func (a *app) railBesideSidebar() bool {
+	return a.railPinned() && !a.window.SidebarClosed && (!a.window.PanelOpen || a.panelSide() != a.pinnedRailSide())
+}
+
+func (a *app) railBottomInset() float32 {
+	if a.railBesideSidebar() && !a.settings.MicaEnabled {
+		return a.pal.metricsOr().pad
+	}
+	return 0
+}
+
 // sidebar is the explorer, the workspace's files in a tree, or the
 // changes to commit, as the switch at its top chooses.
-func (a *app) sidebar(c *ui.Context) {
+func (a *app) sidebar(c *ui.Context, sidebarWidth float32) {
 	p := a.pal
 	m := p.metricsOr()
 	inset := m.pad + m.gap
 	sideInset := inset
-	if a.window.SidebarWidth < 4*m.control+4*m.gap+2*inset {
+	if sidebarWidth < 4*m.control+4*m.gap+2*inset {
 		sideInset = m.pad
 	}
-	left, right, bottom := sideInset, sideInset, m.pad
-	if materialOf(c).mica() {
+	besideRail := a.railBesideSidebar()
+	left, right, bottom := sideInset, sideInset, sideInset
+	if besideRail {
+		bottom = m.pad
+	}
+	material := materialOf(c)
+	if material.mica() {
 		bottom = 0
 		if a.settings.SidebarRight {
 			left = 0
@@ -38,6 +54,19 @@ func (a *app) sidebar(c *ui.Context) {
 			right = 0
 		}
 	}
+	mirror := besideRail && a.settings.SidebarRight
+	shoulder := float32(0)
+	if besideRail {
+		if mirror {
+			right = sidebarRailGap
+		} else {
+			left = sidebarRailGap
+		}
+		shoulder = sidebarRailDepth
+	}
+	width := sidebarWidth - left - right
+	inline := a.root != "" && width+shoulder >= 5*m.control+124 && len(pluginSlots()) == 0
+	changes := a.changeCount()
 	sb := ui.Column(c).Fill().Padding(0, right, bottom, left)
 	hovered := sb.Hovered()
 	view := a.window.SidebarView
@@ -54,22 +83,69 @@ func (a *app) sidebar(c *ui.Context) {
 		// The sidebar is a card of its own: it keeps its rounded corners
 		// and its gap around the window, and it does not take the window's
 		// transparency, so no desktop shows through the menu.
-		card := ui.Column(c.Key("sidebar-surface")).Fill().MinWidth(0).Radius(m.radiusCard).Clip().Background(p.sidebarSurface())
-		if material := materialOf(c); material.mica() {
-			material.glassCard(card, p, m.radiusCard+m.pad)
+		card := ui.Column(c.Key("sidebar-surface")).Fill().MinWidth(0).Radius(m.radiusCard).Background(p.sidebarSurface())
+		if !besideRail {
+			card.Clip()
+		}
+		if !material.mica() && !besideRail {
+			sb.Clip()
+			card.Background(p.editor.Mix(p.text, 0.025)).Shadow(0, 3, 10, 0, black.Alpha(0.09))
+		} else if material.mica() {
+			material.glassCardWithRail(card, p, m.radiusCard+m.pad, besideRail, mirror)
+		} else if besideRail {
+			card.Background(ui.Transparent).Draw(func(painter *ui.Painter, bounds ui.Rect) {
+				drawSidebarRecess(painter, bounds, m.radiusCard, p.sidebarSurface(), ui.Transparent, nil, mirror)
+			})
+		}
+		if a.settings.ProjectTabs && (!a.settings.SidebarRight || mirror) {
+			radius := m.radiusCard
+			if material.mica() {
+				radius += m.pad
+			}
+			reduced := c.Preferences().ReduceMotion
+			card.DrawOver(func(painter *ui.Painter, bounds ui.Rect) {
+				paintSidebarSide(painter, bounds, mirror, func() {
+					drawSidebarEdge(painter, bounds, radius, shoulder, p, reduced)
+				})
+			})
 		}
 		card.Children(func() {
-			// Center the group while it fits; shrink the scroller before the buttons.
-			ui.Row(c).Height(tabStripH).Shrink(0).Justify(ui.Center).Children(func() {
-				ui.ScrollHorizontal(c.Key("sidebar-activities")).Height(tabStripH).Shrink(1).MinWidth(0).ScrollbarInsets(0, m.gap).Children(func() {
-					ui.Row(c).Height(tabStripH).Padding(0, m.gap).Gap(m.gap / 2).AlignItems(ui.Center).Shrink(0).Children(func() {
+			if !material.mica() && !besideRail {
+				ui.Box(c.Key("sidebar-outline")).Absolute().Top(0).Left(0).Right(0).Bottom(0).
+					Radius(m.radiusCard).Border(1, p.text.Alpha(0.08)).PassThrough()
+			}
+			const badgeInset = 7
+			headerHeight := float32(tabStripH + 2*badgeInset)
+			header := ui.Row(c).Height(headerHeight).Shrink(0).AlignItems(ui.Center).Justify(ui.Center)
+			gap := m.gap / 2
+			if inline {
+				header.Padding(0, m.pad, 0, 2*m.gap).Gap(m.gap)
+				if mirror {
+					header.Margin(0, -shoulder, 0, 0)
+				} else {
+					header.Margin(0, 0, 0, -shoulder)
+				}
+				if width+shoulder < 5*m.control+156 {
+					gap = 0
+				}
+			} else if width < 5*m.control+4*m.gap && len(pluginSlots()) == 0 {
+				gap = 0
+			}
+			header.Children(func() {
+				if inline {
+					a.sidebarProject(c)
+				}
+				ui.ScrollHorizontal(c.Key("sidebar-activities")).Height(headerHeight).Shrink(1).MinWidth(0).ScrollbarInsets(0, m.gap).Children(func() {
+					ui.Row(c).Height(tabStripH).Margin(badgeInset, 0).Padding(0, m.gap).Gap(gap).AlignItems(ui.Center).Shrink(0).
+						Radius(m.radiusCard + 2).Background(p.text.Alpha(0.035)).Children(func() {
+						var gitButton, sessionsButton ui.Element
 						if a.root != "" {
-							a.sidebarSwitch(c, iconFiles, a.withKey(locales.SidebarExplorer(), "view.explorer"), "", !scm && !search && !sessions && !debug && !pluginView, 0, a.showExplorer)
-							a.sidebarSwitch(c, iconSearch, a.withKey(locales.SidebarSearch(), "edit.findInFiles"), "", search, 0, func() { a.showSearch(false) })
-							a.sidebarSwitch(c, iconBranch, a.withKey(locales.SidebarScm(), "view.scm"), "", scm, a.changeCount(), a.showSourceControl)
+							a.sidebarSwitch(c, iconFiles, a.withKey(locales.SidebarExplorer(), "view.explorer"), "", !scm && !search && !sessions && !debug && !pluginView, a.showExplorer)
+							a.sidebarSwitch(c, iconSearch, a.withKey(locales.SidebarSearch(), "edit.findInFiles"), "", search, func() { a.showSearch(false) })
+							gitButton = a.sidebarSwitch(c, iconBranch, a.withKey(locales.SidebarScm(), "view.scm"), "", scm, a.showSourceControl)
 						}
 						if canShowDebug {
-							a.sidebarSwitch(c, iconBug, a.withKey(locales.DebugShow(), "view.debug"), "", debug, 0, a.showDebug)
+							a.sidebarSwitch(c, iconBug, a.withKey(locales.DebugShow(), "view.debug"), "", debug, a.showDebug)
 						}
 						if a.root != "" {
 							a.pluginSwitches(c)
@@ -80,21 +156,24 @@ func (a *app) sidebar(c *ui.Context) {
 							detail = locales.AgentPermission()
 						}
 						if agentCapabilityEnabled {
-							a.sidebarSwitch(c, iconAgent, locales.CmdViewSessions(), detail, sessions, pending, a.showSessions).ContextMenu(a.openChatsMenu)
+							sessionsButton = a.sidebarSwitch(c, iconSparkles, locales.CmdViewSessions(), detail, sessions, a.showSessions).ContextMenu(a.openChatsMenu)
 						}
-						if len(plugins.toolboxPlugins()) > 0 && !a.settings.HideToolboxButton {
-							a.sidebarSwitch(c, iconToolbox, locales.ToolboxTitle(), "", false, 0, a.quickToolsPicker).Role(ui.RoleButton)
-						}
+						a.activityCount(c.Key("git-count"), gitButton, changes)
+						a.activityCount(c.Key("sessions-count"), sessionsButton, pending)
 					})
 				})
 			})
-			ui.Column(c.Key("view:" + view)).Grow(1).MinHeight(0).Children(func() {
+			body := ui.Column(c.Key("view:" + view)).Grow(1).MinHeight(0)
+			if besideRail {
+				body.Clip()
+			}
+			body.Children(func() {
 				if sessions {
 					a.sessionsView(c)
 					return
 				}
 				if debug {
-					a.debugView(c)
+					a.debugView(c, body.Bounds().H)
 					return
 				}
 				if a.root == "" {
@@ -113,45 +192,78 @@ func (a *app) sidebar(c *ui.Context) {
 					a.pluginSidebar(c)
 					return
 				}
+				if doc := a.outlineEditor(); doc != nil && doc.outline != nil && doc.outline.maximized {
+					if !a.focusFiles && !a.window.OutlineClosed {
+						a.fileOutline(c, doc, body.Bounds().H, width)
+						return
+					}
+					doc.outline.maximized = false
+				}
 				// Keep file actions beside the folder they affect.
-				ui.Row(c).Height(m.row+m.gap/2).Padding(0, m.pad, 0, m.inset+m.pad).Gap(m.gap / 2).AlignItems(ui.Center).ContextMenu(func(m *ui.Menu) {
+				empty := a.tree.Loaded(a.root) && len(a.tree.Children(a.root)) == 0
+				if a.focusFiles {
+					a.filesCollapsed = false
+				}
+				ui.Row(c).Height(m.row+2*m.gap).Shrink(0).Padding(0, m.inset).Gap(m.gap / 2).AlignItems(ui.Center).ContextMenu(func(m *ui.Menu) {
 					if m.Item(locales.CmdViewCompactFolders()).Checked(a.settings.ExplorerCompactFolders).Chosen() {
 						a.toggleCompactFolders()
 					}
 				}).Children(func() {
-					// The folder's own name in sentence case, not recased.
-					name, size, spacing := strings.ToUpper(filepath.Base(a.root)), m.textSmall, float32(0.4)
-					if p.sentence {
-						name, size, spacing = filepath.Base(a.root), m.textBody, 0
+					name := filepath.Base(a.root)
+					if inline {
+						name = locales.SidebarFiles()
 					}
-					ui.Text(c, name).FontSize(size).FontWeight(m.weightBold).LetterSpacing(spacing).
-						TextColor(p.text).SingleLine().Grow(1).MinWidth(0)
-					if !hovered && !a.files.List.FocusWithin(c) {
+					heading := ui.ButtonBase(c.Key("files-heading")).Row().Grow(1).MinWidth(0).Height(28).Gap(6).AlignItems(ui.Center).Justify(ui.Start).Label(locales.SidebarFiles() + " · " + filepath.Base(a.root)).Tooltip(a.root)
+					heading.Children(func() {
+						chevron(c, !a.filesCollapsed).FontSize(11).TextColor(p.muted).Shrink(0)
+						ui.Text(c, name).FontSize(13).FontWeight(600).TextColor(p.text).SingleLine().Shrink(1).MinWidth(0)
+					})
+					if heading.Clicked() {
+						a.filesCollapsed = !a.filesCollapsed
+					}
+					if !empty || a.creating != nil || a.filesCollapsed {
+						if a.iconButton(c, iconFilePlus, locales.NewFileEllipsis(), false).Clicked() {
+							a.startExplorerDraft(a.targetDir(), false)
+						}
+						if a.iconButton(c, iconFolderPlus, locales.NewFolderEllipsis(), false).Clicked() {
+							a.startExplorerDraft(a.targetDir(), true)
+						}
+					}
+					a.iconButton(c, iconMore, locales.MenuOpenRecentMore(), false).Menu(func(menu *ui.Menu) {
+						if menu.Item(locales.CmdGoQuickOpen()).Chosen() {
+							a.openQuick("")
+						}
+						if menu.Item(locales.RefreshExplorer()).Chosen() {
+							a.tree.Refresh()
+							a.indexRead.Invalidate()
+						}
+						if menu.Item(locales.CollapseFolders()).Chosen() {
+							a.files.Open.Clear()
+						}
+						if menu.Item(locales.CmdViewCompactFolders()).Checked(a.settings.ExplorerCompactFolders).Chosen() {
+							a.toggleCompactFolders()
+						}
+					})
+				})
+				if a.filesCollapsed {
+					ui.Spacer(c)
+				} else {
+					if a.creating != nil {
+						a.explorerDraftView(c)
+					} else if empty {
+						a.emptyFolder(c)
+					}
+					if a.conn != nil && !a.tree.Loaded(a.root) {
+						a.remoteTreeWaits(c)
 						return
 					}
-					if a.iconButton(c, iconFilePlus, locales.NewFileEllipsis(), false).Clicked() {
-						a.askNewEntry(a.targetDir(), false)
-					}
-					if a.iconButton(c, iconFolderPlus, locales.NewFolderEllipsis(), false).Clicked() {
-						a.askNewEntry(a.targetDir(), true)
-					}
-					if a.iconButton(c, iconRefresh, locales.RefreshExplorer(), false).Clicked() {
-						a.tree.Refresh()
-						a.indexRead.Invalidate()
-					}
-					if a.iconButton(c, iconCollapse, locales.CollapseFolders(), false).Clicked() {
-						a.files.Open.Clear()
-					}
-				})
-				if t := a.tree; t.Loaded(a.root) && len(t.Children(a.root)) == 0 {
-					a.emptyFolder(c)
+					a.fileTree(c)
 				}
-				if a.conn != nil && !a.tree.Loaded(a.root) {
-					a.remoteTreeWaits(c)
-					return
+				if doc := a.outlineEditor(); doc != nil {
+					a.fileOutline(c, doc, body.Bounds().H, width)
 				}
-				a.fileTree(c)
 			})
+			a.sidebarStatus(c, width, shoulder, changes)
 		})
 	})
 }
@@ -170,12 +282,16 @@ func (a *app) sidebarFileLayout(c *ui.Context, tree *bool) {
 			if index == 1 {
 				label = locales.SidebarFolderTree()
 			}
-			button := parts.Segment(index).Size(22, 20).Radius(4).Label(label).Tooltip(label)
+			button := parts.Segment(index).Size(24, 22).Radius(5).Label(label).Tooltip(label)
 			tint := palette.muted
 			switch {
 			case index == selected:
-				button.Background(palette.active)
-				tint = palette.text
+				face := palette.editor
+				if palette.dark {
+					face = face.Mix(palette.text, 0.12)
+				}
+				button.Background(face)
+				tint = palette.accent
 			case button.Hovered():
 				button.Background(palette.hover)
 			}
@@ -192,38 +308,50 @@ func (a *app) sidebarFileLayout(c *ui.Context, tree *bool) {
 // with buttons that make the first, as noFolder is for no folder.
 func (a *app) emptyFolder(c *ui.Context) {
 	p := a.pal
-	m := p.metricsOr()
-	ui.Column(c.Key("empty-folder")).Padding(28, 20, 8, 20).Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
-		popUp(ui.Box(c.Key("badge")).Size(44, 44).Radius(22).Background(p.text.Alpha(0.06)).Justify(ui.Center).AlignItems(ui.Center)).Children(func() {
-			ui.Icon(c, iconFolderOpen).FontSize(20).TextColor(p.muted)
-		})
-		ui.Text(c, locales.FolderEmpty()).FontSize(m.textBody).FontWeight(m.weightBold).TextColor(p.text).Margin(4, 0, 0, 0)
-		ui.Text(c, locales.FolderEmptyDetail()).
-			FontSize(m.textBody).TextColor(p.muted).TextAlign(ui.Center).LineHeight(1.45)
-		compactActionRow(c, ui.Center).Margin(m.gap, 0, 0, 0).Children(func() {
-			if compactActionButton(c, locales.NewFileEllipsis(), iconFilePlus, button.Primary).Clicked() {
-				a.askNewEntry(a.root, false)
+	ui.Column(c.Key("empty-folder")).Padding(10, 14, 8, 14).Gap(8).Shrink(0).Children(func() {
+		ui.Text(c, locales.FolderEmpty()).FontSize(12).TextColor(p.muted).Margin(0, 0, 5, 0)
+		action := func(label string, icon *ui.SVG, folder bool) {
+			control := ui.ButtonBase(c.Key(label)).Row().FillWidth().Height(35).Radius(8).Padding(0, 10).Gap(9).Justify(ui.Start).AlignItems(ui.Center).Label(label).Tooltip(label).Transition(hoverFade)
+			ink, face := p.text, p.text.Alpha(0.06)
+			if !folder {
+				face = p.accent.Alpha(0.16)
+				ink = legible(p.accent, p.dark, face.Over(p.sidebarSurface()), p.chrome)
+				control.Border(1, p.accent.Alpha(0.35))
 			}
-			if compactActionButton(c, locales.NewFolderEllipsis(), iconFolderPlus, button.Secondary).Clicked() {
-				a.askNewEntry(a.root, true)
+			if control.Hovered() || control.FocusVisible() {
+				face = p.hover.Over(face)
 			}
-		})
+			control.Background(face).Children(func() {
+				ui.Icon(c, icon).FontSize(17).TextColor(ink).Shrink(0)
+				ui.Text(c, label).FontSize(13).FontWeight(500).TextColor(ink).SingleLine().Shrink(1).MinWidth(0)
+			})
+			if control.Clicked() {
+				a.startExplorerDraft(a.root, folder)
+			}
+		}
+		action(locales.NewFileTitle(), iconFilePlus, false)
+		action(locales.NewFolderTitle(), iconFolderPlus, true)
 	})
 }
 
-// treeStep is how far each level of a tree indents, the Explorer's and
-// Source Control's, as tight as VS Code's.
 const (
-	explorerRowH = 21
-	treeStep     = 8
+	explorerRowH   = 21
+	explorerIndent = 18
+	treeStep       = 8
 )
 
-// sidebarSwitch is a button at the top of the sidebar that shows a view
-// of it, with a count of what it has when count is more than 0.
-func (a *app) sidebarSwitch(c *ui.Context, icon *ui.SVG, label, detail string, on bool, count int, show func()) ui.Element {
+func (p *palette) sidebarSelection() (ui.Color, ui.Color) {
+	face := white
+	if p.dark {
+		face = p.chrome.Mix(white, 0.10)
+	}
+	return face, legible(p.accent.Mix(p.text, 0.22), p.dark, face, p.chrome)
+}
+
+func (a *app) sidebarSwitch(c *ui.Context, icon *ui.SVG, label, detail string, on bool, show func()) ui.Element {
 	p := a.pal
 	m := p.metricsOr()
-	b := ui.ButtonBase(c.Key(label)).Size(m.control, 24).Radius(m.radius).Justify(ui.Center).AlignItems(ui.Center).
+	b := ui.ButtonBase(c.Key(label)).Size(m.control, 28).Radius(7).Justify(ui.Center).AlignItems(ui.Center).
 		Label(label).Description(cmp.Or(detail, label)).Role(ui.RoleRadio).Selected(on)
 	ui.TooltipBase(c, b, func(tip ui.Element) {
 		theme := c.Theme()
@@ -242,28 +370,22 @@ func (a *app) sidebarSwitch(c *ui.Context, icon *ui.SVG, label, detail string, o
 	}
 	col := p.muted
 	if on {
-		b.Background(p.active)
-		col = p.text
-	} else if b.Hovered() {
+		face, ink := p.sidebarSelection()
+		b.Background(face).Shadow(0, 1, 3, 0, black.Alpha(0.08))
+		col = ink
+	} else if b.Hovered() || b.FocusVisible() {
 		b.Background(p.hover)
 		col = p.text
 	}
 	b.Transition(hoverFade)
 	pressPose(b)
 	b.Children(func() {
-		ui.Icon(c, icon).FontSize(14).TextColor(col)
+		ui.Icon(c, icon).FontSize(16).TextColor(col)
 		if on {
-			back := p.active.Over(p.chrome)
-			mark := p.accent.Over(back)
-			if contrast(mark, back) < 3 {
-				mark = legible(mark, p.dark, back)
-			}
-			width := min(float32(14), m.control-4)
-			// Keep the selection marker below the icon so it cannot cover its strokes.
+			width := min(float32(8), m.control-4)
 			ui.Box(c.Key("selected-indicator")).Absolute().Left((m.control-width)/2).Bottom(1).
-				Size(width, 2).Radius(1).Background(mark)
+				Size(width, 2).Radius(1).Background(col)
 		}
-		a.activityCount(c, count)
 	})
 	if b.Clicked() {
 		show()
@@ -271,8 +393,8 @@ func (a *app) sidebarSwitch(c *ui.Context, icon *ui.SVG, label, detail string, o
 	return b
 }
 
-func (a *app) activityCount(c *ui.Context, count int) {
-	if count <= 0 {
+func (a *app) activityCount(c *ui.Context, button ui.Element, count int) {
+	if count <= 0 || !button.Valid() {
 		return
 	}
 	p, m := a.pal, a.pal.metricsOr()
@@ -280,8 +402,9 @@ func (a *app) activityCount(c *ui.Context, count int) {
 	if count > 99 {
 		label = "99+"
 	}
-	ui.Text(c.Key("count"), label).Absolute().Top(-2).Right(-3).FontSize(m.textMicro).FontWeight(m.weightBold).Padding(0, 3).Radius(m.radiusFull).
-		MinWidth(13).TextAlign(ui.Center).Background(p.fill).TextColor(p.fillText).
+	ui.Text(c, label).AttachTo(button, ui.AnchorTopRight, ui.AnchorTopRight).Top(-7).Left(4).PassThrough().
+		FontSize(m.textMicro).FontWeight(m.weightBold).FontFeatures("tnum").Padding(0, 2).Radius(m.radiusFull).
+		MinWidth(15).TextAlign(ui.Center).Background(legible(sidebarAmber(p), false, white)).Border(1, p.chrome).TextColor(white).
 		ContentTransition(ui.ContentTransition{Numeric: true}).Transition(dotPop)
 }
 
@@ -334,13 +457,15 @@ func (a *app) fileTree(c *ui.Context) {
 	children := view.children
 	now := c.Now()
 	a.treeOpening.note(&a.files.Open, now)
-	// Rows show chosen in a tint of the accent, not in the accent itself,
-	// which would hide the icons: the list takes the colors from the theme
-	// as it builds.
 	base := c.Theme()
 	quiet := *base
-	quiet.Accent, quiet.AccentText, quiet.SurfaceHover = p.active, p.text, p.hover
+	quiet.Accent, quiet.AccentText, quiet.SurfaceHover = ui.Transparent, p.text, p.hover
+	quiet.TextMuted = p.muted
+	quiet.Radius = m.radiusCard
 	c.SetTheme(&quiet)
+	accent := p.accent
+	selectionFill := accent.Alpha(0.11)
+	selectedInk := legible(accent, p.dark, selectionFill.Over(p.sidebarSurface()), selectionFill.Over(p.editor.Mix(p.text, 0.025)))
 	var clicked, kept string
 	var action func()
 	// end is where the last row ends, while it shows: a click below it is
@@ -356,7 +481,8 @@ func (a *app) fileTree(c *ui.Context) {
 		isDir := t.IsDir(path)
 		entry := view.rows[path]
 		name := entry.name
-		row := ui.Row(c).Grow(1).Gap(6).AlignItems(ui.Center).Height(explorerRowH)
+		selected := a.explorerChoice() == path
+		row := ui.Row(c).Grow(1).MinWidth(0).Gap(7).Padding(0, m.inset, 0, 0).AlignItems(ui.Center).Height(explorerRowH + 1)
 		if entry.first != path {
 			// A long chain is cut off at the sidebar's edge.
 			row.Tooltip(t.Rel(path))
@@ -371,8 +497,17 @@ func (a *app) fileTree(c *ui.Context) {
 				top = r.Y
 			}
 		}
-		if depth := entry.depth; depth > 0 {
-			row.Draw(func(pt *ui.Painter, r ui.Rect) { a.treeGuides(pt, r, path, depth, activeDir) })
+		if entry.depth > 0 || selected {
+			row.Draw(func(painter *ui.Painter, bounds ui.Rect) {
+				if entry.depth > 0 {
+					a.treeGuides(painter, bounds, path, entry.depth, activeDir)
+				}
+				if selected {
+					drawExplorerSelection(painter, bounds, selectionFill, selectedInk, 7, isDir)
+				}
+			})
+		}
+		if entry.depth > 0 {
 			// The rows of a folder just opened fade in.
 			if k := a.treeOpening.shown(entry.parent, now); k < 1 {
 				row.Opacity(k)
@@ -421,10 +556,10 @@ func (a *app) fileTree(c *ui.Context) {
 				dir = filepath.Dir(path)
 			}
 			if m.Item(locales.NewFileEllipsis()).Chosen() {
-				action = func() { a.askNewEntry(dir, false) }
+				action = func() { a.startExplorerDraft(dir, false) }
 			}
 			if m.Item(locales.NewFolderEllipsis()).Chosen() {
-				action = func() { a.askNewEntry(dir, true) }
+				action = func() { a.startExplorerDraft(dir, true) }
 			}
 			m.Separator()
 			if a.conn == nil && m.Item(revealLabel()).Chosen() {
@@ -491,11 +626,20 @@ func (a *app) fileTree(c *ui.Context) {
 			if !isDir {
 				icon, col = a.fileIcon(name)
 			}
-			if ignored {
+			if selected && (icon == iconFolder || icon == iconFolderOpen || icon == iconFile) {
+				col = selectedInk
+			} else if ignored {
 				col = col.Alpha(0.5)
+			} else if icon == iconFolder || icon == iconFolderOpen {
+				col = langColor(p, "#9caeff", "#667fdf")
+			} else if icon == iconFile {
+				col = p.muted.Mix(accent, 0.18)
 			}
-			iconThemeView(c, p, icon, col, 14)
-			label := ui.Text(c, name).FontSize(m.textBody).SingleLine().Shrink(1).TextColor(p.text)
+			iconThemeView(c, p, icon, col, 15)
+			label := ui.Text(c, name).FontSize(m.textBody + 0.5).SingleLine().Shrink(1).MinWidth(0).TextColor(p.text.Mix(accent, 0.16))
+			if isDir || selected {
+				label.FontWeight(m.weightMedium)
+			}
 			// What Git has of the file: its letter, or a dot by a folder
 			// that has changes.
 			var letter byte
@@ -507,12 +651,14 @@ func (a *app) fileTree(c *ui.Context) {
 			switch i := a.docIndex(path); {
 			case i >= 0 && a.docs[i].dirty():
 				label.TextColor(p.modifiedFg)
+			case selected:
+				label.TextColor(selectedInk)
 			case ignored:
 				label.TextColor(p.faint)
-			case letter != 0:
+			case letter == 'C' || letter == 'D':
 				label.TextColor(gitColor(p, letter))
 			case path != activePath && !isDir:
-				label.TextColor(mix(p.text, p.muted, 0.35))
+				label.TextColor(mix(p.text, p.muted, 0.28))
 			}
 			if path == a.explorerCompareBase {
 				ui.Icon(c, iconDiff).FontSize(12).TextColor(p.accent).Shrink(0).
@@ -522,14 +668,21 @@ func (a *app) fileTree(c *ui.Context) {
 				return
 			}
 			ui.Spacer(c)
+			ink := gitColor(p, letter)
 			if isDir {
-				ui.Box(c).Size(6, 6).Radius(3).Margin(0, 6, 0, 0).Background(gitColor(p, letter).Alpha(0.8))
+				if letter != 'C' && letter != 'D' {
+					ink = sidebarAmber(p)
+				}
+				sidebarDot(c, ink)
 				return
 			}
-			ui.Text(c, string(letter)).FontSize(m.textSmall).FontWeight(m.weightBold).Font(a.font.family).Padding(0, 4, 0, 0).
-				TextColor(gitColor(p, letter)).Shrink(0)
+			if letter == 'U' || letter == 'A' {
+				ink = selectedInk
+			}
+			ui.Text(c, string(letter)).FontSize(m.textMicro+0.5).FontWeight(m.weightBold).Font(a.font.family).
+				MinWidth(15).TextAlign(ui.Center).Radius(5).Border(1, ink.Alpha(0.18)).Background(ink.Alpha(0.065)).TextColor(ink).Shrink(0)
 		})
-	}).Grow(1).Padding(0, m.pad, m.gap*2, m.pad).Gap(0)
+	}).Grow(1).MinHeight(0).Padding(0, 1, m.gap*2, m.pad).Gap(0)
 	// A newly read chain may replace the chosen folder's row with its
 	// last folder. Keep the choice on that row, not a neighbor's index.
 	selection := ""
@@ -714,6 +867,17 @@ func (o *treeOpening) shown(dir string, now time.Time) float32 {
 	return ui.EaseOut(min(float32(now.Sub(at))/float32(motionShow), 1))
 }
 
+func drawExplorerSelection(painter *ui.Painter, bounds ui.Rect, fill, ink ui.Color, radius float32, directory bool) {
+	indent := painter.Theme().Space(2.5)
+	if directory {
+		indent = painter.Theme().Space(5)
+	}
+	area := ui.Rect{X: bounds.X - indent, Y: bounds.Y - 2, W: bounds.W + indent - 4, H: bounds.H + 4}
+	painter.Fill(area, fill, radius)
+	height := area.H * 0.6
+	painter.Fill(ui.Rect{X: area.X + 2, Y: area.Y + (area.H-height)/2, W: 2, H: height}, ink, 1)
+}
+
 // treeGuides paints the indent guides of a row of the tree, depth deep,
 // whose content is in r: a line down from the arrow of each folder above
 // it, as VS Code draws them, brighter for the folder of the document shown.
@@ -725,9 +889,9 @@ func (a *app) treeGuides(pt *ui.Painter, r ui.Rect, path string, depth int, acti
 	dir := a.explorer.rows[path].parent
 	for k := depth - 1; k >= 0; k-- {
 		x := x0[k]
-		col := p.guide
+		col := p.guide.Alpha(0.55)
 		if dir == a.explorer.members[activeDir] {
-			col = p.guideNow
+			col = p.guideNow.Alpha(0.5)
 		}
 		pt.Fill(ui.Rect{X: x, Y: y, W: 1, H: h}, col, 0)
 		dir = a.explorer.rows[dir].parent
@@ -741,13 +905,13 @@ func (a *app) treeGuides(pt *ui.Painter, r ui.Rect, path string, depth int, acti
 func treeGuideX(x float32, depth int, arrow, gap float32) []float32 {
 	start := x - arrow - gap
 	if depth > 0 {
-		start -= float32(depth)*treeStep + gap
+		start -= float32(depth)*explorerIndent + gap
 	}
 	xs := make([]float32, depth)
 	for k := range xs {
 		xs[k] = start + arrow/2
 		if k > 0 {
-			xs[k] += float32(k)*treeStep + gap
+			xs[k] += float32(k)*explorerIndent + gap
 		}
 	}
 	return xs
@@ -780,11 +944,68 @@ func (a *app) revealInTree(path string) {
 }
 
 func (a *app) askNewEntry(dir string, folder bool) {
+	a.prompt = a.entryPrompt(dir, folder)
+}
+
+type explorerDraft struct {
+	*prompt
+	dir    string
+	folder bool
+}
+
+func (a *app) startExplorerDraft(dir string, folder bool) {
+	a.filesCollapsed, a.focusFiles = false, false
+	a.creating = &explorerDraft{prompt: a.entryPrompt(dir, folder), dir: dir, folder: folder}
+	a.invalidate()
+}
+
+func (a *app) explorerDraftView(c *ui.Context) {
+	draft, palette := a.creating, a.pal
+	ui.Column(c.Key("create-entry")).Padding(4, 12, 8, 12).Gap(5).Shrink(0).Children(func() {
+		if draft.dir != a.root {
+			ui.Text(c, draft.hint).FontSize(11).TextColor(palette.muted).SingleLine().Tooltip(draft.dir)
+		}
+		ui.Row(c).AlignItems(ui.Center).Gap(7).Children(func() {
+			icon := iconFile
+			if draft.folder {
+				icon = iconFolder
+			}
+			ui.Icon(c, icon).FontSize(16).TextColor(palette.accent).Shrink(0)
+			input := a.textKeys(ui.TextInputBase(c.Key(draft.title), &draft.value)).Grow(1).MinWidth(0).Height(30).Padding(0, 8).FontSize(13).Label(draft.title).Placeholder(draft.title).Radius(6).Background(palette.editor).Border(1, palette.border)
+			if !draft.selected {
+				draft.selected = true
+				input.Focus()
+			}
+			if input.Focused() {
+				input.BorderColor(palette.accent)
+			}
+			if input.Changed() {
+				draft.err = ""
+			}
+			if input.Shortcut(0, ui.KeyEscape) {
+				a.creating = nil
+				a.focusFiles = true
+			} else if input.Submitted() {
+				draft.err = draft.done(draft.value)
+				if draft.err == "" {
+					a.creating = nil
+				}
+			}
+		})
+		message, ink := locales.CreateEntryHint(), palette.muted
+		if draft.err != "" {
+			message, ink = draft.err, palette.dangerFg
+		}
+		ui.Text(c, message).FontSize(11).TextColor(ink).Margin(0, 0, 0, 23)
+	})
+}
+
+func (a *app) entryPrompt(dir string, folder bool) *prompt {
 	title := locales.NewFileTitle()
 	if folder {
 		title = locales.NewFolderTitle()
 	}
-	a.prompt = &prompt{title: title, hint: locales.InDir(a.relOrPath(dir)), done: func(name string) string {
+	return &prompt{title: title, hint: locales.InDir(a.relOrPath(dir)), done: func(name string) string {
 		name = strings.TrimSpace(name)
 		if name == "" {
 			return locales.EnterName()

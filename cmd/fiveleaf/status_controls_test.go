@@ -18,8 +18,8 @@ func checkStatusControls(test *testing.T, fixture *harness, width, height float3
 		if !found {
 			test.Fatalf("status control %q is not shown", label)
 		}
-		if bounds.X < 0 || bounds.X+bounds.W > width || bounds.Y < height-statusBarH || bounds.Y+bounds.H > height {
-			test.Errorf("status control %q is outside the bottom of %v × %v: %v", label, width, height, bounds)
+		if bounds.X < 0 || bounds.X+bounds.W > width || bounds.W <= 0 || bounds.H <= 0 {
+			test.Errorf("control %q is outside the window: %v", label, bounds)
 		}
 		return bounds
 	}
@@ -34,16 +34,27 @@ func checkStatusControls(test *testing.T, fixture *harness, width, height float3
 		{"terminal", terminal, fixture.a.settings.TerminalButtonRight},
 	}
 	for _, control := range controls {
-		if control.right && control.bounds.X < width/2 || !control.right && control.bounds.X+control.bounds.W > width/2 {
+		left, right := float32(0), width
+		if control.name == "terminal" && !fixture.a.window.SidebarClosed {
+			reserved := min(fixture.a.window.SidebarWidth, max(width-320, 160))
+			if fixture.a.settings.SidebarRight {
+				right -= reserved
+			} else {
+				left += reserved
+			}
+		}
+		middle := (left + right) / 2
+		if control.right {
+			left = middle
+		} else {
+			right = middle
+		}
+		if control.bounds.X < left || control.bounds.X+control.bounds.W > right {
 			test.Errorf("%s status control is not on right=%v: %v", control.name, control.right, control.bounds)
 		}
 	}
-	if fixture.a.settings.SidebarRight == fixture.a.settings.TerminalButtonRight {
-		if fixture.a.settings.SidebarRight && terminal.X+terminal.W > sidebar.X {
-			test.Errorf("right status controls are not terminal then sidebar: %v, %v", terminal, sidebar)
-		} else if !fixture.a.settings.SidebarRight && sidebar.X+sidebar.W > terminal.X {
-			test.Errorf("left status controls are not sidebar then terminal: %v, %v", sidebar, terminal)
-		}
+	if sidebar.Y < 0 || sidebar.Y+sidebar.H > titleBarH || terminal.Y < height-statusBarH || terminal.Y+terminal.H > height {
+		test.Errorf("expected sidebar in title bar and terminal in status bar: %v, %v", sidebar, terminal)
 	}
 	if fixture.a.activeEditor() != nil {
 		position, found := fixture.tt.Find(locales.StatusPos(1, 1))
@@ -51,10 +62,30 @@ func checkStatusControls(test *testing.T, fixture *harness, width, height float3
 			test.Fatalf("the editor position does not fit beside the status controls: %v (shown %v)", position, found)
 		}
 		for _, control := range controls {
-			if control.right && position.X+position.W > control.bounds.X || !control.right && position.X < control.bounds.X+control.bounds.W {
+			if position.Y < control.bounds.Y+control.bounds.H && (control.right && position.X+position.W > control.bounds.X || !control.right && position.X < control.bounds.X+control.bounds.W) {
 				test.Errorf("the editor position overlaps the %s status control: %v, %v", control.name, position, control.bounds)
 			}
 		}
+	}
+}
+
+func TestStatusFileProperties(t *testing.T) {
+	hs := newHarness(t, true)
+	hs.a.openFile(hs.path("main.go"), true)
+	hs.settle()
+	if !hs.tt.HasText("1:1") || hs.tt.HasText("LF") || hs.tt.HasText("UTF-8") {
+		t.Fatal("expected compact editor status")
+	}
+	hs.shot("compact-status")
+	if err := hs.tt.Click(locales.FileProperties()); err != nil {
+		t.Fatal(err)
+	}
+	if err := hs.tt.ChooseMenuItem(locales.LineEndings()+" · LF", "CRLF"); err != nil {
+		t.Fatal(err)
+	}
+	hs.settle()
+	if !hs.a.activeEditor().crlf || !hs.tt.HasText("CRLF") {
+		t.Fatal("line ending change missing from status bar")
 	}
 }
 

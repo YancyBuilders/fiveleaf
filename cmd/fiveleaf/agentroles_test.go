@@ -105,9 +105,11 @@ func TestAgentRoleRuntimeProcess(t *testing.T) {
 	selectedGenericModes := map[string]string{}
 	thinking := strings.HasPrefix(scenario, "thinking")
 	thinkingUpdate := func(session string) {
-		encoder.Encode(map[string]any{"jsonrpc": "2.0", "method": "session/update", "params": map[string]any{
-			"sessionId": session, "update": map[string]any{"sessionUpdate": "current_mode_update", "currentModeId": selectedModes[session]},
-		}})
+		if scenario != "thinking-readonly" {
+			encoder.Encode(map[string]any{"jsonrpc": "2.0", "method": "session/update", "params": map[string]any{
+				"sessionId": session, "update": map[string]any{"sessionUpdate": "current_mode_update", "currentModeId": selectedModes[session]},
+			}})
+		}
 		encoder.Encode(map[string]any{"jsonrpc": "2.0", "method": "session/update", "params": map[string]any{
 			"sessionId": session, "update": map[string]any{"sessionUpdate": "config_option_update", "configOptions": thinkingOptions(selected[session], selectedModes[session])},
 		}})
@@ -184,6 +186,9 @@ func TestAgentRoleRuntimeProcess(t *testing.T) {
 						modes = append(modes, map[string]string{"id": level, "name": "Thinking: " + level})
 					}
 					result["modes"] = map[string]any{"currentModeId": "medium", "availableModes": modes}
+					if scenario == "thinking-readonly" {
+						result["modes"] = map[string]any{"currentModeId": "ask", "availableModes": []any{map[string]string{"id": "ask", "name": "Ask"}, map[string]string{"id": "read-only", "name": "Read only"}}}
+					}
 					if scenario == "thinking-mixed" || scenario == "thinking-empty" {
 						result["modes"] = map[string]any{"currentModeId": "ask", "availableModes": []any{
 							map[string]string{"id": "ask", "name": "Ask"}, map[string]string{"id": "plan", "name": "Plan"},
@@ -270,7 +275,7 @@ func TestAgentRoleRuntimeProcess(t *testing.T) {
 			respond(request.ID, map[string]any{"configOptions": options(request.Params.Value)})
 		case "session/set_mode":
 			selected[request.Params.SessionID] = "default"
-			if scenario == "thinking-mixed" || scenario == "thinking-empty" {
+			if scenario == "thinking-mixed" || scenario == "thinking-empty" || scenario == "thinking-readonly" {
 				selectedGenericModes[request.Params.SessionID] = request.Params.ModeID
 				selectedModes[request.Params.SessionID] = "medium"
 				logEvent(roleRuntimeEvent{Kind: "generic-mode", Session: request.Params.SessionID, Model: "default", Mode: "medium", GenericMode: request.Params.ModeID})
@@ -413,6 +418,45 @@ func agentRoleEvents(t *testing.T, path string) []roleRuntimeEvent {
 		events = append(events, event)
 	}
 	return events
+}
+
+func TestAgentRoleRuntimeLimits(t *testing.T) {
+	for _, scenario := range []string{"thinking-readonly", "thinking-clamp", "acp", "cli"} {
+		t.Run(scenario, func(t *testing.T) {
+			hs, logPath := agentRoleHarness(t, scenario)
+			role := hs.a.settings.AgentRoles["审阅 角色"]
+			role.ReadOnly = scenario != "thinking-clamp"
+			role.Thinking = "high"
+			if scenario == "thinking-clamp" {
+				role.Thinking = "max"
+			}
+			hs.a.settings.AgentRoles["审阅 角色"] = role
+			want := 0
+			for _, text := range []string{"first", "second"} {
+				lifecycleSend(t, hs, text)
+				if scenario == "thinking-readonly" {
+					if hs.a.agent.err != "" {
+						t.Fatal(hs.a.agent.err)
+					}
+					want++
+				} else if hs.a.agent.err == "" || hs.a.agent.draft != text {
+					t.Fatalf("error=%q draft=%q", hs.a.agent.err, hs.a.agent.draft)
+				}
+			}
+			for _, event := range agentRoleEvents(t, logPath) {
+				if event.Kind != "prompt" {
+					continue
+				}
+				if event.Mode != "high" || event.GenericMode != "read-only" || event.Model != "model-a" {
+					t.Fatalf("unexpected prompt %+v", event)
+				}
+				want--
+			}
+			if want != 0 {
+				t.Fatalf("missing prompts: %d", want)
+			}
+		})
+	}
 }
 
 func TestAgentRoleModelAppliedBeforeEveryPrompt(t *testing.T) {

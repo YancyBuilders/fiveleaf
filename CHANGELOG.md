@@ -5,11 +5,322 @@ needs a `## <version>` section here, or its build fails.
 
 ## Unreleased
 
+- Agent workspace tabs now read **Chat**, **Collaboration log**, **Activity** and **Usage details**.
+- Built-in Bots keep one shared prompt across chat and collaboration, with clearer goals, evidence and handoff rules.
+- Collaborating Bots can agree, extend or challenge one another with evidence, and report gaps instead of guessing.
+- Built-in Bots show distinct colored portraits for planning, research, development, review, testing, risk and moderation.
+- Remove **Deployment engineer** from new Bot choices and team templates while keeping saved conversations and plans usable.
+- New projects use a two-option switch for **New window** or **Project tabs**, and settings stay open when switching layouts.
+- Expand **Replace** beside the search field to replace one match or all matches.
+- Press `Enter` in the replacement field to replace the selected match or the first visible match.
+- Clear include and exclude filters separately above the search results.
+- Search results show line numbers before code and group refresh, collapse and clear actions.
+
+- Search and Source Control now use the same list and tree view buttons.
+
+- Source Control combines **Fetch** and **Push** or **Pull** in one split button.
+- **Sync changes** asks before merging and pushing when both branches have new commits.
+- The sidebar card uses matching bottom and outer margins.
+
+- Sidebar badges stay above their icons without clipping at the top edge.
+
+- Source Control shows the changed file count beside the view switch and commit history.
+
+- Search starter roles without losing your filters or page in **My Bots**.
+- Select a starter role anywhere on its card and see the active group resource tab more clearly.
+- Edit Bot profiles, switch role templates, and see member settings in narrow windows.
+- Bot prompts open at the beginning, and chat resources keep the ends of long project names visible.
+- Bot setup pages share a back arrow and title, and role templates align with their details.
+- Open pull and push actions from the sync status next to **Fetch** in Source Control.
+- Hover over **Fetch** to see the last successful fetch time or why a fetch failed.
+- Edit and resend your text messages in Agent and group chats while keeping the original.
+- Keep unfinished Bot edits on their original tab when switching to group settings.
+- Turn history replay on or off per chat and keep its token budget when clearing messages.
+- Preview a starter role before creating a Bot and manage templates on a separate page.
+- Review chat resources and adjust the current group's context budget in **Bot** settings.
+- Choose a default coordinating Bot for new group chats in **Bot → Group settings**.
+
+- The Debug sidebar shows the current file and compact controls above collapsible cards.
+- The Debug Console stays at the bottom and remembers its resized height.
+- Clear, collapse or maximize the Debug Console and check the session duration in its footer.
+
+- Debug sections show quieter empty hints and highlight counts only when items are present.
+
+- Choose a coordinator Bot when creating a group chat to delegate work and summarize replies.
+
+- Search file filters open below the sliders button, above the results toolbar.
+
+- Set a thinking level and a read-only limit for each Bot in direct and group chats.
+
+- Group settings show a five-part input budget and let you stop oversized requests.
+
+- **Settings → Bot** shows role cards and lets you create a Bot from a template or from scratch.
+- Custom Bot descriptions appear on cards without adding text to model instructions.
+- Chats and groups can limit the history FiveLeaf includes in a request.
+- **Group settings** links to shared memory and shows the group's history budget.
+
+- Create files and folders directly in the file sidebar with `Enter`, or cancel with `Esc`.
+- Collapse the file list from its heading and find **Quick Open** under **More**.
+
+- Sidebar icons are larger, search fields show focus, and selected files stand out.
+- The chat sidebar gives **New Chat** and project filters more room.
+
+- Keyboard Shortcuts detects conflicts between equivalent conditions with up to eight context names.
+
+- File actions stay visible, with refresh and collapse under **More**.
+- Search shows **Replace** below the query and highlights matches in the theme accent.
+- The Git sidebar shows a full-width commit button below the message.
+- Start debugging from the sidebar and see compact groups while idle.
+- Chat rows have more space between titles and session details.
+
+- Settings tab labels now sit centered over their selection underline.
+
+- Sidebar search fields show clearer focus, and chat shortcuts use lighter buttons.
+- The file outline distinguishes an empty file outline from a filter with no matches.
+- Long Git filenames truncate to keep status letters visible in the sidebar.
+- Debug groups use lighter dividers and highlight the selected stack frame.
+
+- Keyboard Shortcuts now searches conditional bindings and shows their conditions on hover.
+- Settings search includes menu choices, and project overrides show a visible restore action.
+- Expand Agent connection errors in Settings to read and copy the full message.
+
+- Settings previews now show Mica effects and terminal fonts while you adjust them.
+- Diff previews reflect word, character, whitespace and context settings.
+
+- Expand file changes beneath each Agent reply and open diffs directly from the conversation.
+
+- New chats show Agent configuration and plugin shortcuts inside the connection card.
+
+- **Settings → Agent** can list models from an ACP provider on request.
+- **Settings → Bot** carries the selected Agent and model into new group members.
+- **Settings → Plugins** separates installed plugins, the marketplace and available updates.
+
+- New chats let you draft a project task and choose an Agent before sending.
+
+- `scripts/dev.sh` now includes Agent by default. Set `FIVELEAF_AGENTS=0` for the standard build.
+- **Welcome** lists recent project conversations beside quick actions with keyboard shortcuts.
+
+- **Settings → General** now controls workspace restore, recent projects and last-tab behavior.
+- **Settings → General** can ask before closing modified tabs even when auto-save is on.
+- Editor, formatting, terminal and diff settings now group related controls under clearer headings.
+
+- Settings now uses consistent switches, fields, cards and buttons with clearer keyboard focus.
+
+- **Welcome** shows the current branch, recent work and actions to chat or clone a repository.
+- Group creation shows the project below a searchable list of roles and the invitation count.
+- **Commit Graph** searches loaded history and previews changed files with line counts.
+- **Agent Usage** filters by agent and date using two menus and ranks sessions by consumption.
+- The command palette groups search and results together and shows icons by command type.
+- The model picker aligns descriptions beside names and restores the reasoning progress bar.
+- Notification history shows the unread count and links to chats, approvals and traces.
+- Roomy terminal panels give shell tabs and the current folder a dedicated row.
+
+- Settings use consistent switches, input sizes and keyboard focus indicators.
+
+- **General** links to zoom, sidebar placement and terminal layout settings.
+
+- **Editor** groups editing and display options, with a shortcut from formatter warnings.
+
+- Settings show the selected page immediately and preview window tint and opacity.
+
+- The sessions sidebar highlights the selected chat and project scope and adds a search icon.
+- Preview diff layout, highlighting and whitespace preferences in **Version Control**.
+- Plugin rows show versions separately on wide windows and keep descriptions to one line.
+
+- **Agent** shows session status and model, with actions in the row menu.
+- Start a group member template from an existing Bot's name and instructions.
+
+- Search open tabs across panes and tell chats with the same title apart by number.
+- Compact tabs hide idle marks and clear completion dots with Dynamic Island notifications.
+- **Editor → Formatting** separates default behavior from language-specific formatters.
+
+- **Keyboard Shortcuts** distinguishes Markdown and breakpoint defaults from global shortcuts.
+- Filter settings by modified values and see which preferences a project overrides.
+
+- Choose an agent directly in a new chat and keep your draft when switching to an empty chat.
+
+- Settings share a floating sidebar and tab navigation across sections.
+- Choose appearance and terminal placement with previews and filter unassigned shortcuts.
+- Search installed agents and open local logs from **General**.
+
+- Choose formatters by language in **Editor** or plugin details and see unavailable choices.
+
+- On macOS, the agent island previews replies and app alerts and shares unread items with the bell.
+- **Editor** now groups formatting options and uses one mode selector for Vim and Helix.
+- **Terminal** now includes the panel and terminal button positions.
+- **General** hides crash reporting when no reporting service is configured.
+
+- On macOS, track agent tasks in a floating island and click a session to return to its chat.
+- The agent island follows the focused FiveLeaf window’s display and theme on macOS.
+- **Bot** settings now show compact role summaries and expandable group member controls.
+
+- Search Bots by name or instructions and filter built-in and custom Bots in Settings.
+- Expand a group member to configure its agent and model, or open the role template manager.
+
+- Agent usage includes available local history and distinguishes empty activity categories.
+- The context dialog no longer shows a shortcut to Agent usage.
+
+- The right sidebar now wraps around the pinned project bar just like the left sidebar.
+
+- The pinned project bar follows the sidebar and stays on the same side when unpinned.
+
+- Untitled documents detect common languages as you type or paste.
+- Choose syntax highlighting from **File Properties > Language** or return to automatic detection.
+- Follow confirmed agent edits in a read-only preview with a moving cursor.
+
+- The sidebar extends closer to the window bottom, with status items under the editor.
+
+- The title and status bars blend into the editor without a line above the status bar.
+
+- Sidebar icons and selected files use the theme accent, with a slim marker beside the file.
+
+- Toggle the sidebar from the title bar on the same side as the sidebar.
+- The status bar matches the editor and groups file properties beside the compact cursor position.
+
+- Turn agent team collaboration on or off from the model picker.
+
+- Open team members from chat details in the Team tab, with no extra composer button or team pane.
+
+- Notifications appear at the top right, with the history bell beside Settings.
+
+- Opening the team panel keeps the chat input and its toolbar in place.
+
+- All sidebar views now share the Agent panel’s floating background and navigation button colors.
+
+- Read provider and model names in the picker instead of encoded ID pairs.
+
+- See assigned team members beside queued tasks and open all events from the queue.
+
+- Read longer conversation titles in the tab bar when a chat is the only open tab.
+
+- Check the requested launch permission and open **Session defaults** from **Workspace**.
+- Expand related reads and searches together on the execution timeline.
+- Recognize team members by their role icons in the timeline and conversation details.
+
+- Inspect expanded commands on the timeline without changing folded cards in chat.
+
+- Expand successful pytest and verbose Go test summaries to read the command output.
+- See elapsed time on folded thinking steps without a text excerpt.
+
+- Read the latest update and status for each member in conversation details.
+
+- Click **Workspace** in the composer to view and select the full working directory.
+
+- See the selected model beside each new ACP reply in a conversation.
+
+- Switch work modes or open Agent settings from the model picker.
+
+- Filter the execution timeline by tool and see how many files changed.
+- Browse personal and built-in bots separately and see how many match a search.
+- See elapsed team time alongside task progress and tool calls.
+
+- See input and output totals without cache statistics beneath the composer.
+- Expand a summary of consecutive reads and searches to inspect individual calls.
+- See the agent name beside the model in wide conversations.
+
+- Dock conversation details on wide screens even when tools have not changed a file.
+
+- See total lines added and removed beside the current turn’s file list.
+
+- Review edits from the card footer and see when FiveLeaf has written a file.
+- Open the team from conversation details and track individual tasks in a segmented bar.
+- Find bots in the wide toolbar and scan a lighter model selector, timeline and task list.
+
+- See conversation details beside active work on wide screens and line numbers in edit previews.
+- Scan team counts and bot profiles in larger cards with more space between actions.
+
+- Switch between chat, changes, team, tool trace and context in each conversation.
+- Search bot cards and start chats from **My Bots**.
+- Review tool activity and choose models in the refreshed chat interface.
+
+- Access bots, group chats and usage beside **New chat** in the sessions sidebar.
+
+- The Agent sessions sidebar floats above a background matched to the editor.
+
+- The thinking intensity slider highlights the selected level and animates more smoothly.
+
+- Manage bot profiles and group chat settings in the new **Settings → Bot** section.
+
+- Compare member timelines and filter replies and tools in **Team**.
+
+- Open **My Bots** and **Bot Group Chat** from the sessions sidebar.
+- Open **Team** in chat to follow members, shared tasks and replies.
+
+- Choose a collaboration team and invite specialists from a grouped role list.
+- Assign an xbuild deployment engineer for environments or individual test pods.
+- Keep chat and room actions on one row, switching to icons in narrow sidebars.
+- Open **Agent usage** in Agent sessions to compare token use, cache hits and activity.
+- Click the gauge or token count below the chat input for timing and token details.
+- Filter sessions by day, tool, skill or command and jump back to an available chat.
+- See context composition, usage and costs with icons when your Agent reports them.
+- Distinguish a zero cache hit rate from missing data in detailed chat usage.
+- Click anywhere on a thinking header to fold or reopen its text, even during a reply.
+- Close context details with `Esc` after reopening them in a narrow chat.
+- Choose built-in and plugin presets with descriptions in the Agent mode picker.
+- Set default permissions for new ACP chats in **Settings → Agent**.
+- Choose how much tool output to show and when work steps fold.
+- Turn on follow-up suggestions that fill the draft for you to review.
+- Show turn navigation and review this turn’s file changes in conversation details.
+- See turns, steps and reported token totals centered below the chat input.
+- Choose **Agent → Performance and usage → Detailed** to see speed and cache hits.
+- Turn off automatic file previews while keeping manual diff review.
+- Queue or interrupt a reply with `Enter` and use `Cmd/Ctrl+Enter` for the other action.
+- Click a Mermaid diagram to enlarge it, then click again or press `Esc` to return.
+- Open **…** on a Mermaid diagram to view its source, copy code or an image, or export PNG or SVG.
+- Live Preview numbers exported Mermaid diagrams in document order.
+- Crowded tab strips scroll without a scrollbar covering tab names or close buttons.
+- Wide Markdown tables scroll sideways, and `Tab` brings the next cell into view.
+- Apply bold, italic or strikethrough across paragraphs and lists, then undo in one step.
+- Browse headings and code symbols in **Explorer → Outline**, with filtering and a resizable tree.
+- The outline follows the active split and highlights the current section as you read or edit.
+- The file menu and **Go to Symbol** distinguish names shared by several sections or types.
+- Markdown navigation recognizes underlined headings and skips comments inside fenced code.
+- Typing after a heading jump keeps its Markdown marks. Reading view stays open on jumps.
+- Code outlines use language servers when available and find more TypeScript methods locally.
+- Agent edits open in a read-only tab group beside chat, with a caret that follows each write.
+- Select **Review Change** to compare a file before and after an Agent edit.
+- Agent tool headers show file lines and commands without repeating them above the output.
+- Colored tool badges and highlighted code make Agent edits easier to scan in chat.
+- Pi’s Bash cards show command output even when the adapter sends the exit code separately.
+- **Conversation details** shows the repository, branch and subagent counts above sources.
+- **Sources** shows project-relative file paths and skips `/dev/null` entries.
+- Select **Subagents** to follow active tasks and revisit finished replies in a side panel.
+- Open a subagent’s elapsed time to inspect its work and press `Esc` to return to the list.
+- Subagent replies fold their assignment with each turn and show shorter model names in the sidebar.
+- Right-click a tab to group related files. Select the group name to collapse or expand it.
+- A colored line connects grouped tabs and outlines the selected file.
+- **Agent Room** replaces Roundtable and keeps your saved conversations and roles.
+- Chat cards keep an even background over the FiveLeaf logo in dark Mica windows.
+- Task cards show who is working on what and reveal the reply below the assignment.
+- In **Agent flow**, handoffs show both members and the results sent back to the chair.
+- **Agent flow** opens on a timeline with handoff lines, replies and a handoff matrix.
+- Select a timeline link to inspect its source or jump from a reply to the original message.
+- See each member’s tasks, review changes and open referenced files in **Agent flow**.
+- Ask a member or forward a reply to a teammate in an editable draft before sending it.
+- Copy a notification’s text from its popup or **Notification History** without dismissing it.
+- Notifications leave room for tooltips above the status bar.
+- Project tooltips and the extra projects menu stay inside the window on all four dock edges.
+- Git, search and session headings keep the sidebar’s Mica background as you scroll.
+- Debug cards and the commit message field follow the window’s glass effect.
+- Hiding the sidebar hides the project bar too, and reopening it restores the same dock position.
+- Project badges use soft colors, a violet gradient for the active project and a teal marker.
+- The project bar’s border fades from teal to the theme’s accent color.
+- The pinned project bar sits between the sidebar’s angled edges and fits more projects.
+- The sidebar groups its tools beside the project name and shows the active folder.
+- The branch and worktree pickers sit at the bottom of the sidebar or in the title bar when hidden.
+- With project tabs on, a slow color gradient follows the full left edge of the sidebar.
+- The Git count stays clear of the selected debug button.
+- The file tree highlights the selected row and shows Git badges and a summary of changes.
+- The project bar follows your window opacity and Mica settings, even when docked outside.
+- Unpin the project bar and drag its handle to dock it on any edge of the window.
+- Project tabs show letter badges and hide the repeated project name in the title bar.
+- More projects appear when you hover over the ellipsis on the project bar.
+- The project bar stays outside the window in full screen, with the desktop wallpaper behind its edge.
 - Agent chats, **Settings → Agent** and Agent commands are available in every build.
-- The **Roundtable** meeting view, its saved records and its settings are back.
+- The **Agent Room** view, its saved records and its settings are back.
 - **Settings → Agent → Role List** and its built-in and named roles are back.
 - The `ff roles` command and role import and export are back.
-- The Toolbox button is back in the sidebar.
+- The Toolbox button, its setting and the Quick Open hint are gone.
 - The update button sits beside Settings on the right, and only appears when an update is available.
 - **Run and Debug** now uses cards for the call stack, variables, breakpoints and console, with state and counts.
 - **Run and Debug** keeps the controls and cards in place when you continue or step.
@@ -709,7 +1020,7 @@ The first FiveLeaf release, based on Mayoi.
 - Nested lists and lines that continue a list item stand under the item's text in Live Preview.
 - Quotes in Live Preview have one unbroken bar, and the largest headings a hairline below, as in Reading.
 - A click on a task's box in Live Preview checks it, filling the box and striking its text through.
-- A click on a task's box in the Reading view checks it in the file.
+- A click on a task's box in the Reading view checks it in the fAgentile.
 - A picture from the web in Live Preview shows a card in its place while it loads, then fades in.
 - Symbols such as `⌘` and wide characters keep a table's columns lined up in its Live Preview source.
 - Headings in Live Preview have room above them, and their lines stay put as the caret reaches them.

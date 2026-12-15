@@ -193,7 +193,7 @@ func TestAgentWorkspaceHistoryWithoutFolderOrProvider(t *testing.T) {
 	}
 	a.root, a.window.Folder = hs.root, hs.root
 	hs.settle()
-	if !hs.tt.HasText(locales.AgentSetupTitle()) {
+	if !hs.tt.HasText(locales.AgentProjectHint()) || !hs.tt.HasText(locales.AgentChoose()) {
 		t.Fatal("chat did not show its missing-provider state")
 	}
 	if err := hs.tt.Click(locales.CmdViewSessions()); err != nil {

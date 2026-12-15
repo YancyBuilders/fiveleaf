@@ -38,6 +38,8 @@ type Participant struct {
 // creation. It lives beside Members so existing records and positional
 // literals stay valid while history stops depending on the live settings.
 type BindingSnapshot struct {
+	Thinking  string `json:"thinking,omitempty"`
+	ReadOnly  bool   `json:"readOnly,omitempty"`
 	MemberID  string `json:"memberId"`
 	RoleID    string `json:"roleId,omitempty"`
 	RoleName  string `json:"roleName,omitempty"`

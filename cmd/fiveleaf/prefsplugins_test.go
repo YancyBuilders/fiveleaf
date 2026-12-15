@@ -65,6 +65,56 @@ func withPluginsPage(t *testing.T) (*prefsHarness, *pluginHost) {
 	return ph, h
 }
 
+func TestFormatterPreferencesLinked(t *testing.T) {
+	ph, host := withPluginsPage(t)
+	ph.pt.SetSize(1120, 2200)
+	ph.w.navigate(settings.CatEditor, "formatters", nil)
+	ph.frames()
+	choose := func(value string) {
+		t.Helper()
+		if err := ph.pt.Click(prefTitle("formatters") + ": typescript"); err != nil {
+			t.Fatal(err)
+		}
+		if err := ph.pt.ChooseMenuItem(value); err != nil {
+			t.Fatal(err)
+		}
+		ph.frames()
+	}
+	choose("Prettier · prettier.code")
+	if ph.m.s.Formatters["typescript"] != "prettier.code" {
+		t.Fatalf("editor selection: %v", ph.m.s.Formatters)
+	}
+	prefsAgentClick(t, ph, locales.FormatterManage())
+	if ph.w.section != settings.CatPlugins || pluginCategories[ph.w.plugins.filters.kind].id != "formatters" {
+		t.Fatal("wrong catalog")
+	}
+	ph.w.openDetail("prettier")
+	ph.frames()
+	choose(locales.FormatterAuto())
+	if ph.m.s.Formatters["typescript"] != "" {
+		t.Fatal("detail did not clear selection")
+	}
+	choose("Prettier · prettier.code")
+	ph.w.folder = ph.root
+	ph.w.section = settings.CatEditor
+	ph.w.settingsTab = "formatting"
+	ph.frames()
+	choose(locales.FormatterAuto())
+	if ph.m.s.Formatters["typescript"] != "prettier.code" || ph.a.prefs().Formatters["typescript"] != "" {
+		t.Fatal("project selection changed user binding or failed to override it")
+	}
+	ph.w.reset("formatters", ph.w.scope())
+	ph.w.folder = ""
+	ph.w.section = settings.CatPlugins
+	ph.w.openDetail("prettier")
+	ph.frames()
+	host.setEnabled("prettier", false)
+	ph.frames()
+	if !ph.pt.HasText(locales.FormatterMissing() + " · prettier.code") {
+		t.Fatal("missing disabled formatter warning")
+	}
+}
+
 func installTestAgent(t *testing.T, name string) string {
 	t.Helper()
 	bin := t.TempDir()
@@ -250,32 +300,51 @@ func TestPluginCatalogFilters(t *testing.T) {
 		ph.frames()
 	}
 	click(locales.PluginsInstalledMark())
-	click(locales.PluginsAgents())
-	if len(pg.catalogRows()) == 0 || !ph.pt.HasText("Codex Agent") || ph.pt.HasText("Go Language Server") {
-		t.Fatal("installed Agent results did not match the manifest contributions")
+	chooseCategory := func(label string) {
+		t.Helper()
+		if err := ph.pt.Click(locales.PluginsAllCategories()); err != nil {
+			t.Fatal(err)
+		}
+		if err := ph.pt.ChooseMenuItem(label); err != nil {
+			t.Fatal(err)
+		}
+		ph.frames()
 	}
-	ph.w.finding = true
-	ph.frames()
-	ph.pt.Type("CoDeX")
-	ph.frames()
-	if rows := pg.catalogRows(); len(rows) != 1 || rows[0].name != "agent-codex" || !rows[0].installed.Stats().Disabled {
-		t.Fatalf("search for a disabled bundled agent: %+v", rows)
+	if agentCapabilityEnabled {
+		chooseCategory(locales.PluginsAgents())
+		if len(pg.catalogRows()) == 0 || !ph.pt.HasText("Codex Agent") || ph.pt.HasText("Go Language Server") {
+			t.Fatal("installed Agent results did not match the manifest contributions")
+		}
+		ph.w.finding = true
+		ph.frames()
+		ph.pt.Type("CoDeX")
+		ph.frames()
+		if rows := pg.catalogRows(); len(rows) != 1 || rows[0].name != "agent-codex" || !rows[0].installed.Stats().Disabled {
+			t.Fatalf("search for a disabled bundled agent: %+v", rows)
+		}
+		click("Codex Agent")
+		if pg.detail != "agent-codex" || !ph.pt.HasText("agent-codex.acp") {
+			t.Fatal("the Agent result did not open its contributed server")
+		}
+		ph.pt.Key(0, ui.KeyEscape)
+		ph.frames()
+		if pg.filters.query != "CoDeX" || pg.filters.status != pluginsInstalled || len(pg.catalogRows()) != 1 {
+			t.Fatal("returning from details lost the search or filters")
+		}
+		click(locales.LogClearFilters())
+	} else {
+		for _, index := range pg.categories {
+			if pluginCategories[index].id == "agents" {
+				t.Fatal("Agent category visible without Agent support")
+			}
+		}
 	}
-	click("Codex Agent")
-	if pg.detail != "agent-codex" || !ph.pt.HasText("agent-codex.acp") {
-		t.Fatal("the Agent result did not open its contributed server")
-	}
-	ph.pt.Key(0, ui.KeyEscape)
-	ph.frames()
-	if pg.filters.query != "CoDeX" || pg.filters.status != pluginsInstalled || len(pg.catalogRows()) != 1 {
-		t.Fatal("returning from details lost the search or filters")
-	}
-	click(locales.LogClearFilters())
+	click(locales.PluginsMarket())
 	click(locales.PluginsNotInstalled())
 	if len(pg.catalogRows()) != 2 || ph.pt.HasText("Prettier") || !ph.pt.HasText("ESLint") {
 		t.Fatal("not-installed results included a local plugin or omitted an index entry")
 	}
-	click(locales.PluginsIconThemes())
+	chooseCategory(locales.PluginsIconThemes())
 	if !ph.pt.HasText(locales.PluginsCategoryEmpty()) {
 		t.Fatal("no empty state for a category without matches")
 	}
@@ -305,7 +374,7 @@ func TestPluginCatalogFilters(t *testing.T) {
 	if !ph.pt.HasText(locales.PluginsUnlinkAsk("Paper Icons")) {
 		t.Fatal("removing a development link did not describe what happens to the source")
 	}
-	click(locales.KeysFilterAll())
+	click(locales.PluginsMarket())
 	if !ph.pt.HasText(pg.indexErr) || !ph.pt.HasText(locales.PluginsIndexRetry()) || !ph.pt.HasText("Paper Icons") || pg.confirm != "" {
 		t.Fatal("changing filters kept a removal confirmation or hid offline plugins and retry")
 	}
@@ -363,19 +432,23 @@ func TestPluginCatalogIndexCategories(t *testing.T) {
 	})
 	pg.index, pg.shown = entries, nil
 	pg.shownFor = pluginFilters{}
+	pg.filters.status = pluginsAll
 	pg.setIndex(entries)
 	ph.frames()
 	for _, choice := range []struct{ category, plugin string }{{locales.PluginsMCPServers(), "mcp-remote"}, {locales.PluginsDebugAdapters(), "go-debug"}} {
-		if err := ph.pt.Click(choice.category); err != nil {
+		if err := ph.pt.Click(locales.PluginsAllCategories()); err != nil {
+			t.Fatal(err)
+		}
+		if err := ph.pt.ChooseMenuItem(choice.category); err != nil {
 			t.Fatal(err)
 		}
 		ph.frames()
 		kind := slices.IndexFunc(pluginCategories, func(category pluginCategory) bool {
 			return category.id == map[string]string{locales.PluginsMCPServers(): "mcp-servers", locales.PluginsDebugAdapters(): "debug-adapters"}[choice.category]
 		})
-		pg.filters.kind = kind
-		pg.shown = nil
-		pg.shown, pg.shownFor = nil, pluginFilters{}
+		if pg.filters.kind != kind {
+			t.Fatalf("category selection %d, want %d", pg.filters.kind, kind)
+		}
 		ph.frames()
 		if rows := pg.catalogRows(); len(rows) != 1 || rows[0].name != choice.plugin {
 			t.Fatalf("%s lists %v", choice.category, rows)
@@ -403,6 +476,7 @@ func TestPluginCatalogIndexCategories(t *testing.T) {
 func TestPluginCatalogLanguageFilterMergesServers(t *testing.T) {
 	ph, _ := withPluginsPage(t)
 	pg := &ph.w.plugins
+	pg.filters.status = pluginsAll
 	pg.setIndex(indexItems([]plugin.IndexEntry{
 		{Name: "syntax-only", DisplayName: "Syntax Only", Tags: []string{"language"}},
 		{Name: "server-only", DisplayName: "Server Only", Tags: []string{"lsp"}},
@@ -412,7 +486,10 @@ func TestPluginCatalogLanguageFilterMergesServers(t *testing.T) {
 	if ph.pt.HasText(locales.PluginsLanguageServers()) {
 		t.Fatal("the separate language server filter still shows")
 	}
-	if err := ph.pt.Click(locales.PluginsLanguages()); err != nil {
+	if err := ph.pt.Click(locales.PluginsAllCategories()); err != nil {
+		t.Fatal(err)
+	}
+	if err := ph.pt.ChooseMenuItem(locales.PluginsLanguages()); err != nil {
 		t.Fatal(err)
 	}
 	ph.frames()
@@ -662,7 +739,7 @@ func TestShotPluginCatalog(t *testing.T) {
 			ph.pt.SetDark(width == 640)
 			ph.pt.SetSize(width, 680)
 			ph.frames()
-			for _, label := range []string{locales.PluginsInstallDev(), locales.PluginsIndexFilter(), locales.PluginsNotInstalled(), locales.PrefTitleKeymap()} {
+			for _, label := range []string{locales.PluginsInstallDev(), locales.PluginsIndexFilter(), locales.PluginsMarket(), locales.PrefTitleKeymap()} {
 				bounds, found := ph.pt.Find(label)
 				if !found || bounds.X < prefsSidebarW || bounds.X+bounds.W > float32(width) || bounds.Y+bounds.H > 250 {
 					t.Errorf("clipped catalog control %q at %v", label, bounds)

@@ -189,7 +189,15 @@ func (c *Client) subagent(parent string, raw json.RawMessage) error {
 	if parent == "" || p.SessionID == "" || p.SessionID == parent {
 		return nil
 	}
+	directParent := parent
 	c.mu.Lock()
+	if root := c.parentSessionLocked(parent); root != "" {
+		parent = root
+	}
+	if owner := c.parentSessionLocked(p.SessionID); c.sessions[p.SessionID] != nil || owner != "" && owner != parent {
+		c.mu.Unlock()
+		return nil
+	}
 	state := c.sessions[parent]
 	if state != nil {
 		if state.children == nil {
@@ -201,12 +209,13 @@ func (c *Client) subagent(parent string, raw json.RawMessage) error {
 			state.children[p.SessionID] = child
 		}
 	}
+	if state == nil {
+		c.mu.Unlock()
+		return nil
+	}
 	pendingChild := c.pendingChildren[p.SessionID]
 	delete(c.pendingChildren, p.SessionID)
 	c.mu.Unlock()
-	if state == nil {
-		return nil
-	}
 	var update Update
 	update.SessionId = sdk.SessionId(parent)
 	var decoded struct {
@@ -219,6 +228,9 @@ func (c *Client) subagent(parent string, raw json.RawMessage) error {
 		update.Meta = map[string]any{"update": decoded.Update}
 	} else {
 		update.Meta = map[string]any{"update": raw}
+	}
+	if directParent != parent {
+		update.Meta["fiveleaf_subagent_parent"] = directParent
 	}
 	c.handler.Update(update)
 	for _, childUpdate := range pendingChild {
@@ -315,7 +327,8 @@ func (c *Client) cacheSessionUpdate(p Update) bool {
 			if usage.Used < 0 || usage.Size <= 0 {
 				return false
 			}
-			s.usage = &UsageState{Used: usage.Used, Size: usage.Size}
+			state := ReportedUsage(usage)
+			s.usage = &state
 			s.usageRevision++
 		}
 		update := p.Update

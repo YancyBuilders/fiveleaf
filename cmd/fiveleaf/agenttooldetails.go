@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"maps"
+	"math"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -19,80 +21,159 @@ var agentToolInputFields = []struct {
 	{keys: []string{"url", "uri", "service", "serviceName", "service_name", "environment", "project", "namespace"}},
 }
 
+func agentToolInputScopes(raw json.RawMessage) []map[string]json.RawMessage {
+	if len(raw) == 0 || len(raw) > 8*1024 {
+		return nil
+	}
+	var input map[string]json.RawMessage
+	if json.Unmarshal(raw, &input) != nil {
+		return nil
+	}
+	scopes := []map[string]json.RawMessage{input}
+	for _, key := range []string{"arguments", "action"} {
+		var fields map[string]json.RawMessage
+		if json.Unmarshal(input[key], &fields) == nil && fields != nil {
+			scopes = append(scopes, fields)
+		}
+	}
+	return scopes
+}
+
 // agentToolTarget picks the one fact worth reading at a glance. Tool titles
 // often repeat the verb ("Run command"), while the command or file is what
 // tells two calls apart.
 func agentToolTarget(raw json.RawMessage) (string, string) {
-	if len(raw) == 0 || len(raw) > 8*1024 {
-		return "", ""
-	}
-	var fields map[string]json.RawMessage
-	if json.Unmarshal(raw, &fields) != nil {
-		return "", ""
-	}
-	for _, key := range []string{"command", "cmd"} {
-		if value := agentToolInputValues(fields[key]); len(value) > 0 {
-			return strings.Join(value, " "), "command"
-		}
-	}
-	for _, key := range []string{"path", "file", "filepath", "file_path", "filePath", "filename", "fileName"} {
-		if value := agentToolInputValues(fields[key]); len(value) > 0 && strings.TrimSpace(value[0]) != "" {
-			return value[0], "path"
-		}
-	}
-	for _, key := range []string{"pattern", "query", "searchQuery", "search_query", "regex"} {
-		if value := agentToolInputValues(fields[key]); len(value) > 0 && strings.TrimSpace(value[0]) != "" {
-			return value[0], "query"
+	scopes := agentToolInputScopes(raw)
+	for _, group := range []struct {
+		kind string
+		keys []string
+	}{
+		{"command", []string{"command", "cmd", "argv"}},
+		{"query", []string{"pattern", "query", "searchQuery", "search_query", "regex", "keyword", "glob"}},
+		{"path", []string{"path", "file", "filepath", "file_path", "filePath", "filename", "fileName"}},
+		{"url", []string{"url", "uri"}},
+	} {
+		for _, fields := range scopes {
+			for _, key := range group.keys {
+				values := agentToolInputValues(fields[key])
+				if len(values) == 0 || strings.TrimSpace(values[0]) == "" {
+					continue
+				}
+				if group.kind == "command" {
+					return strings.Join(values, " "), group.kind
+				}
+				return values[0], group.kind
+			}
 		}
 	}
 	return "", ""
 }
 
-func agentToolPathTarget(locations []agentLocation) (string, string) {
-	if len(locations) == 0 || locations[0].Path == "" {
-		return "", ""
+func agentToolReadRange(raw json.RawMessage, line int) string {
+	for _, fields := range agentToolInputScopes(raw) {
+		positive := func(keys ...string) int {
+			for _, key := range keys {
+				value, err := strconv.Atoi(string(fields[key]))
+				if err == nil && value > 0 {
+					return value
+				}
+			}
+			return 0
+		}
+		first := positive("start_line", "startLine", "line")
+		last, limit := positive("end_line", "endLine"), positive("limit")
+		if first == 0 && last == 0 && limit == 0 && len(fields["offset"]) == 0 {
+			continue
+		}
+		if first == 0 {
+			first = line
+		}
+		if first == 0 {
+			first = positive("offset")
+		}
+		if first > 0 {
+			if last == 0 && limit > 0 && limit-1 <= math.MaxInt-first {
+				last = first + (limit - 1)
+			}
+			return agentLineRange(first, last)
+		}
 	}
-	location := locations[0]
-	if location.Line == nil {
-		return location.Path, "path"
+	if line > 0 {
+		return strconv.Itoa(line)
 	}
-	return location.Path + ":" + strconv.Itoa(*location.Line), "path"
+	return ""
 }
 
-func agentToolInputValue(raw json.RawMessage, key string) (string, bool) {
-	if len(raw) == 0 || len(raw) > 8*1024 {
-		return "", false
+type agentToolHeading struct {
+	summary, target, kind string
+}
+
+func (a *app) toolHeading(tool *agentTool, label, title string) agentToolHeading {
+	heading := agentToolHeading{target: tool.target, kind: tool.targetKind}
+	if heading.target == "" {
+		heading.target, heading.kind = agentToolTarget(tool.rawInput)
 	}
-	var fields map[string]json.RawMessage
-	if json.Unmarshal(raw, &fields) != nil {
-		return "", false
-	}
-	var text string
-	if json.Unmarshal(fields[key], &text) == nil && strings.TrimSpace(text) != "" {
-		return text, true
-	}
-	var values []string
-	if json.Unmarshal(fields[key], &values) == nil && len(values) > 0 {
-		return strings.Join(values, " "), true
-	}
-	var nested struct {
-		Arguments map[string]json.RawMessage `json:"arguments"`
-	}
-	if json.Unmarshal(raw, &nested) == nil {
-		if json.Unmarshal(nested.Arguments[key], &text) == nil && strings.TrimSpace(text) != "" {
-			return text, true
+	if len(tool.changes) > 0 && label == "Edit" {
+		heading.target, heading.kind = tool.changes[0].path, "path"
+		heading.summary = tool.summarizeChanges().target
+		if tool.target == "" && len(tool.changes) == 1 && strings.HasSuffix(title, " "+filepath.Base(heading.target)) && !strings.HasPrefix(title, label+" ") {
+			heading.summary = strings.TrimSuffix(title, filepath.Base(heading.target)) + heading.summary
 		}
-		var nestedValues []string
-		if json.Unmarshal(nested.Arguments[key], &nestedValues) == nil && len(nestedValues) > 0 {
-			return strings.Join(nestedValues, " "), true
+		return heading
+	}
+	if heading.target == "" && len(tool.locations) > 0 {
+		heading.target, heading.kind = tool.locations[0].Path, "path"
+	}
+	if heading.target == "" {
+		heading.summary = strings.TrimSpace(title)
+		if strings.EqualFold(heading.summary, label) {
+			heading.summary = ""
+		} else if strings.HasPrefix(strings.ToLower(heading.summary), strings.ToLower(label)+" ") {
+			heading.summary = strings.TrimSpace(heading.summary[len(label):])
+		}
+		return heading
+	}
+	heading.summary = agentToolTargetLabel(heading.target, heading.kind)
+	if heading.kind == "path" {
+		line := 0
+		for _, location := range tool.locations {
+			if location.Line != nil && a.relPath(location.Path) == a.relPath(heading.target) {
+				line = *location.Line
+				break
+			}
+		}
+		if label == "Read" {
+			if span := agentToolReadRange(tool.rawInput, line); span != "" {
+				heading.summary += ":" + span
+			}
+		} else if line > 0 {
+			heading.summary += ":" + strconv.Itoa(line)
 		}
 	}
-	return "", false
+	return heading
 }
 
 func (a *app) agentToolInputSummary(tool *agentTool) string {
+	return a.toolInputs(tool, agentToolHeading{})
+}
+
+func (a *app) toolInputs(tool *agentTool, heading agentToolHeading) string {
 	const maxLines = 12
 	var lines []string
+	shownPath := func(path string) bool {
+		if heading.kind != "path" {
+			return false
+		}
+		if a.relPath(path) == a.relPath(heading.target) {
+			return true
+		}
+		for _, change := range tool.changes {
+			if a.relPath(path) == a.relPath(change.path) {
+				return true
+			}
+		}
+		return false
+	}
 	add := func(text string) {
 		if text = strings.TrimSpace(text); text == "" || len(lines) == maxLines {
 			return
@@ -105,32 +186,29 @@ func (a *app) agentToolInputSummary(tool *agentTool) string {
 			lines = append(lines, line)
 		}
 	}
-	if len(tool.rawInput) <= 8*1024 {
-		var input map[string]json.RawMessage
-		if json.Unmarshal(tool.rawInput, &input) == nil {
-			scopes := []map[string]json.RawMessage{input}
-			for _, key := range []string{"arguments", "action"} {
-				var fields map[string]json.RawMessage
-				if json.Unmarshal(input[key], &fields) == nil && fields != nil {
-					scopes = append(scopes, fields)
+	for _, fields := range agentToolInputScopes(tool.rawInput) {
+		for _, group := range agentToolInputFields {
+			for _, key := range group.keys {
+				values := agentToolInputValues(fields[key])
+				if heading.kind == "command" && (key == "command" || key == "cmd" || key == "argv") && len(values) > 1 {
+					values = []string{strings.Join(values, " ")}
 				}
-			}
-			for _, fields := range scopes {
-				for _, group := range agentToolInputFields {
-					for _, key := range group.keys {
-						for _, value := range agentToolInputValues(fields[key]) {
-							if group.paths && value != "" {
-								value = a.relPath(value)
-							}
-							add(value)
+				for _, value := range values {
+					if group.paths && value != "" {
+						if shownPath(value) {
+							continue
 						}
+						value = a.relPath(value)
+					} else if value == heading.summary && len(value) <= 64 && !strings.ContainsAny(value, "\r\n") {
+						continue
 					}
+					add(value)
 				}
 			}
 		}
 	}
 	for _, location := range tool.locations[:min(len(tool.locations), maxLines)] {
-		if location.Path == "" {
+		if location.Path == "" || shownPath(location.Path) {
 			continue
 		}
 		label := a.relPath(location.Path)
@@ -139,7 +217,7 @@ func (a *app) agentToolInputSummary(tool *agentTool) string {
 		}
 		add(label)
 	}
-	if len(lines) == 0 {
+	if len(lines) == 0 && heading.kind != "path" {
 		for _, change := range tool.changes[:min(len(tool.changes), maxLines)] {
 			if change.path != "" {
 				add(a.relPath(change.path))

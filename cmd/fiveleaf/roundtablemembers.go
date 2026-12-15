@@ -47,6 +47,9 @@ func meetingMemberTasks(snapshot roundtable.Snapshot) map[string]meetingMemberWo
 		record(message)
 	}
 	record(snapshot.ActiveTask)
+	for _, message := range snapshot.ParallelTasks {
+		record(message)
+	}
 	return byMember
 }
 
@@ -65,7 +68,7 @@ func (w *roundtableWindow) membersContent(c *ui.Context, snapshot roundtable.Sna
 		heading(locales.RoundtableMemberStatus())
 		tasks := meetingMemberTasks(snapshot)
 		for _, speaker := range w.meeting.speakers {
-			w.memberCard(c, speaker, tasks[speaker.ID], snapshot)
+			w.memberCard(c, speaker, tasks[speaker.ID], snapshot, graph)
 		}
 		heading(locales.RoundtableGroupStats())
 		if snapshot.HasEarlier {
@@ -85,19 +88,24 @@ func (w *roundtableWindow) membersContent(c *ui.Context, snapshot roundtable.Sna
 	})
 }
 
-func (w *roundtableWindow) memberCard(c *ui.Context, speaker meetingSpeaker, work meetingMemberWork, snapshot roundtable.Snapshot) {
+func (w *roundtableWindow) memberCard(c *ui.Context, speaker meetingSpeaker, work meetingMemberWork, snapshot roundtable.Snapshot, graph roundtable.Graph) {
 	p := w.pal
 	active := snapshot.Busy && snapshot.ActiveAgent == speaker.ID
 	task := work.latest.Task
+	if len(snapshot.ParallelTasks) > 0 {
+		active = task != nil && task.Status == roundtable.Running
+	}
 	status, ink := locales.RoundtableStandby(), p.muted
 	switch {
 	case active:
 		status, ink = locales.RoundtableRunning(), p.accent
-		if chat := w.meeting.chat; chat != nil && len(chat.permissions) > 0 {
+		if chat := w.meeting.chat; chat != nil && len(chat.permissions) > 0 && (len(snapshot.ParallelTasks) == 0 || w.meeting.chatTask == work.latest.ID) {
 			status, ink = locales.AgentTaskApproval(), p.modifiedFg
 		}
 	case task != nil && task.Status == roundtable.Completed:
 		status, ink = locales.RoundtableComplete(), p.addedFg
+	case task != nil && (task.Status == roundtable.Failed || task.Status == roundtable.Stopped):
+		status, ink = taskStatusLabel(task.Status), nodeDrawerStatusInk(p, task.Status)
 	}
 	assignment := locales.RoundtableGraphStandby()
 	if active {
@@ -105,6 +113,9 @@ func (w *roundtableWindow) memberCard(c *ui.Context, speaker meetingSpeaker, wor
 	}
 	if task != nil {
 		assignment = cmp.Or(strings.TrimSpace(task.Assignment), locales.RoundtableMemberReply())
+		if active && speaker.ID == roundtable.ModeratorID && (task.Stage == roundtable.Coordinate || task.Stage == roundtable.Conclusion) {
+			assignment = meetingChairAction(task.Stage, taskSource(graph, work.latest.ID))
+		}
 		lastInRoom := len(snapshot.Messages) > 0 && snapshot.Messages[len(snapshot.Messages)-1].ID == work.latest.ID
 		if lastInRoom && !snapshot.Busy && speaker.ID == roundtable.ModeratorID && task.Stage == roundtable.Conclusion && task.Status == roundtable.Completed && !task.NoAnswer {
 			assignment = locales.RoundtableNoMoreHandoffs()

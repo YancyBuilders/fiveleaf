@@ -739,6 +739,9 @@ func (a *app) shutdown() {
 	a.closeAllAgents()
 	for _, col := range a.cols {
 		for _, tab := range col.tabs {
+			if tab.tool != nil && tab.tool.source != nil {
+				tab.tool.source.hl.Close()
+			}
 			if tab.tool != nil && tab.tool.toolbox != nil {
 				tab.tool.toolbox.release()
 			}

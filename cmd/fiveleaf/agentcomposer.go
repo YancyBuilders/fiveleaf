@@ -1,27 +1,46 @@
 package main
 
 import (
+	"path/filepath"
 	"slices"
 
+	"fiveleaf/internal/settings"
 	"fiveleaf/locales"
 	"github.com/egoist/mygo/ui"
 	uiicons "github.com/smallnest/uix/components/lucide"
 )
 
+func agentContentInset(width float32) float32 {
+	return min(42, max(agentTranscriptInset, (width-600)/4))
+}
+
 func (a *app) agentComposer(c *ui.Context, r *agentChat) {
+	a.renderAgentComposer(c, r, false)
+}
+
+func (a *app) renderAgentComposer(c *ui.Context, r *agentChat, setup bool) {
 	p := a.pal
 	m := p.metricsOr()
 	available := a.agentTargetAvailable(r)
+	choices := a.newChatChoices(r)
+	choosing := len(choices) > 0
+	if choosing && r.provider == "" {
+		available = false
+	}
 	material := materialOf(c)
 	bottom := m.pad
 	if material.mica() {
 		bottom = 0
 	}
-	ui.Column(c.Key("agent-composer")).FillWidth().MaxWidth(agentConversationWidth).AlignSelf(ui.Center).
-		Padding(m.gap, m.inset, bottom, m.inset).Gap(m.gap / 2).Shrink(0).Children(func() {
+	composer := ui.Column(c.Key("agent-composer")).FillWidth().MaxWidth(agentConversationWidth).AlignSelf(ui.Center)
+	inset := agentContentInset(composer.Bounds().W)
+	composer.Padding(m.gap, inset, bottom, inset).Gap(m.gap / 2).Shrink(0).Children(func() {
 		a.agentReconnectBanner(c, r)
 		a.agentActivityLine(c, r)
 		a.agentQueueView(c.Key("queued-follow-up"), r)
+		if choosing {
+			a.agentChoiceCards(c, r, choices, composer.Bounds().W-2*inset)
+		}
 		box := a.chatComposeBox(c.Key("agent-compose-box")).Bind(&r.composeBox).Margin(m.row, 0, 0, 0)
 		if item, over := a.dragOver(box); box.FileDragOver() || over && (item.file != nil || carriable(item.tab)) {
 			box.BorderColor(p.accent)
@@ -44,10 +63,23 @@ func (a *app) agentComposer(c *ui.Context, r *agentChat) {
 			width = 300
 		}
 		narrow, wide := width < 280, width >= 620
+		if setup {
+			box.Margin(0).Radius(18).Border(1, p.accent.Alpha(.28))
+			narrow = false
+		}
 		box.Children(func() {
 			a.agentDraftFiles(c, r)
 			a.agentPasteView(c, r)
-			input := a.chatDraftInput(c.Key("agent-input"), &r.draft, &r.input, locales.AgentPlaceholder())
+			placeholder := locales.AgentPlaceholder()
+			if width >= 460 || setup {
+				placeholder = locales.WorkspaceDraftHint()
+			}
+			input := a.chatDraftInput(c.Key("agent-input"), &r.draft, &r.input, placeholder)
+			if setup {
+				input.FontSize(16).MinHeight(100)
+			} else if wide {
+				input.FontSize(15).Margin(0, 0, 32, 0)
+			}
 			input.OnPaste(func(text string) bool { return a.pasteChatDraft(r, text) })
 			previous := r.draftState
 			if previous.text == r.draft && (previous.selectionPending || previous.id != 0 && (previous.id != input.ID() || previous.build+1 < a.builds)) {
@@ -64,6 +96,7 @@ func (a *app) agentComposer(c *ui.Context, r *agentChat) {
 			}
 			suggestionKey := a.chatSuggestions(c, r, input)
 			canConnect := available && !r.requestInFlight() && r.continuationReady()
+			interrupt := a.settings.AgentBusySend == "interrupt"
 			ready := canConnect && r.contextLoading == 0 && r.hasDraft()
 			root, tree, composing := a.root, a.tree, input.Composing()
 			input.OnTextKey(func(key ui.TextKey) bool {
@@ -73,23 +106,33 @@ func (a *app) agentComposer(c *ui.Context, r *agentChat) {
 				if !chatSubmitKey(key) {
 					return false
 				}
-				if composing || !canConnect || a.loadsClosed || a.root != root || a.tree != tree || !a.chatShown(r) {
+				if composing || a.loadsClosed || a.root != root || a.tree != tree || !a.chatShown(r) {
+					return true
+				}
+				if !available || len(r.permissions) > 0 || !canConnect && !r.busy {
 					return true
 				}
 				text := key.Text()
 				r.draft = text
-				a.sendChat(r)
+				if r.busy {
+					a.submitBusyDraft(r, interrupt != (key.Mods == ui.Cmd))
+				} else {
+					a.sendChat(r)
+				}
 				if r.draft != text {
 					key.SetText(r.draft)
 				}
 				return true
 			})
 			var modelButton ui.Element
+			var modePopover func(ui.Element)
 			ui.Column(c.Key("agent-compose-footer")).FillWidth().MinWidth(0).Padding(0, m.inset, m.pad, m.inset).Gap(m.gap).Children(func() {
 				if narrow {
 					ui.Row(c.Key("model-line")).FillWidth().MinWidth(0).Gap(m.gap).AlignItems(ui.Center).Children(func() {
 						a.agentAttachButton(c, r)
-						modelButton = a.agentModelButton(c, r)
+						if !choosing || available {
+							modelButton = a.agentModelButton(c, r)
+						}
 					})
 				}
 				toolbar := ui.Row(c.Key("agent-send-toolbar")).FillWidth().MinWidth(0).Gap(m.gap).AlignItems(ui.Center)
@@ -97,34 +140,54 @@ func (a *app) agentComposer(c *ui.Context, r *agentChat) {
 					toolbar.Justify(ui.End).Gap(m.gap / 2)
 				}
 				toolbar.Children(func() {
+					if setup {
+						ui.Icon(c, uiicons.Folder()).FontSize(18).TextColor(p.text)
+						ui.Text(c, filepath.Base(a.root)).Grow(1).MinWidth(0).FontSize(14).SingleLine().Ellipsis("…").TextColor(p.text)
+						a.agentSendButton(c, iconArrowUp, locales.AgentSend(), false).Disabled(true).Background(p.accent.Alpha(.4)).Tooltip(locales.AgentProjectHint())
+						return
+					}
 					if !narrow {
 						a.agentAttachButton(c, r)
-						modelButton = a.agentModelButton(c, r)
+						if !wide && (!choosing || available) {
+							modelButton = a.agentModelButton(c, r)
+						}
 					}
 					if wide {
-						ui.Row(c.Key("workspace-directory")).Grow(1).Shrink(1).MinWidth(0).Gap(m.gap).
-							AlignItems(ui.Center).Label(locales.AgentWorkspaceDirectory()).Tooltip(a.root).Children(func() {
-							ui.Icon(c, iconFolder).FontSize(13).TextColor(p.muted).Shrink(0)
-							ui.Text(c, shortenHome(a.root)).Font(a.settings.FontFamily).FontSize(m.textSmall).
-								TextColor(p.muted).SingleLine().Grow(1).MinWidth(0)
-						})
+						a.workspaceDirectoryButton(c, r)
+						ui.Spacer(c).MinWidth(0)
 					} else if !narrow {
 						ui.Spacer(c).MinWidth(0)
 					}
-					a.agentTargetPicker(c, r, width >= 740)
-					if len(agentGenericModes(r)) > 0 {
-						a.agentModePicker(c, r, wide)
+					if !choosing {
+						a.agentTargetPicker(c, r, wide)
+					}
+					if wide && (!choosing || available) {
+						if !choosing {
+							ui.Box(c.Key("model-divider")).Width(1).Height(16).Background(p.border).Shrink(0)
+						}
+						modelButton = a.agentModelButton(c, r)
+					}
+					if modes := agentGenericModes(r); len(modes) > 0 {
+						modePopover = a.agentModePicker(c, r, modes, width >= 420)
 					}
 					if r.stopping || canConnect && r.err != "" {
 						a.agentReconnectButton(c.Key("reconnect"), r, wide)
 					}
 					if r.busy || r.connecting {
 						if r.canQueueDraft() {
-							if a.agentSendButton(c, uiicons.ListPlus(), locales.AgentQueueFollowUp(), true).Clicked() {
+							icon, label, alternate := uiicons.ListPlus(), locales.AgentQueueFollowUp(), locales.AgentInterruptSend()
+							if interrupt {
+								icon, label, alternate = iconArrowUp, alternate, label
+							}
+							send := a.agentSendButton(c, icon, label, !composing).Disabled(composing)
+							if len(r.permissions) == 0 {
+								send.Tooltip(label + " (" + keyText("Enter") + ")\n" + alternate + " (" + keyText("CmdOrCtrl+Enter") + ")")
+							}
+							if send.Clicked() {
 								turn, generation := r.turn, r.generation
 								a.postChatAction(r, func() {
 									if r.turn == turn && r.generation == generation {
-										a.queueChatDraft(r)
+										a.submitBusyDraft(r, interrupt)
 									}
 								})
 							}
@@ -144,12 +207,22 @@ func (a *app) agentComposer(c *ui.Context, r *agentChat) {
 			})
 			// Absolute children paint above the box; the track's two pixels
 			// start on its top border without moving the keyed draft input.
+			if setup {
+				return
+			}
 			usage := a.agentContextUsage(c, r).Absolute().Top(1 - m.row).Left(0)
 			if r.modelPicker.open {
 				a.agentModelPopover(c, r, modelButton, usage)
 			}
+			if modePopover != nil {
+				modePopover(usage)
+			}
 		})
+		a.agentUsageFooter(c, r, width)
 	})
+	if choosing && !a.settings.MicaEnabled {
+		ui.Spacer(c.Key("new-chat-bottom")).MinHeight(0)
+	}
 }
 
 func (a *app) agentStopButton(c *ui.Context, stopping bool) ui.Element {
@@ -190,10 +263,58 @@ func (a *app) agentReconnectButton(c *ui.Context, chat *agentChat, showLabel boo
 	}
 }
 
+func (a *app) workspaceDirectoryButton(c *ui.Context, chat *agentChat) {
+	pal := a.pal
+	button := ui.ButtonBase(c.Key("workspace-directory")).Height(30).Gap(6).Padding(0, 6).Radius(8).AlignItems(ui.Center).
+		Label(locales.AgentWorkspaceDirectory()).Tooltip(a.root).Cursor(ui.CursorPointer).KeepFocus()
+	open := ui.Local(button, "open", func() bool { return false })
+	if button.Clicked() {
+		*open = !*open
+	}
+	if *open || button.Hovered() || button.FocusVisible() {
+		button.Background(pal.hover)
+	}
+	button.Expanded(*open).Children(func() {
+		ui.Icon(c, uiicons.Shield()).FontSize(14).TextColor(pal.muted)
+		ui.Text(c, locales.SideWorkingTree()).FontSize(13).TextColor(pal.text).SingleLine()
+		ui.Icon(c, iconChevronDown).FontSize(10).TextColor(pal.muted)
+	})
+	if *open {
+		ui.PopoverBase(c.Key("workspace-path"), button, open, func(panel ui.Element) {
+			a.floating(c, panel.Width(340).Radius(12).Padding(14).Gap(8), false).AttachTo(button, ui.AnchorTopStart, ui.AnchorBottomStart).Children(func() {
+				ui.Text(c, locales.AgentWorkspaceDirectory()).FontSize(13).FontWeight(600).TextColor(pal.text)
+				ui.Text(c, shortenHome(a.root)).FontSize(13).TextColor(pal.muted).FillWidth().Selectable()
+				permission := chat.defaultPermission
+				if !chat.permissionInitialized && chat.continuation == nil && chat.codexRecovery == nil {
+					permission = a.settings.AgentDefaultPermission
+				}
+				label := locales.AgentSlashDefault()
+				switch permission {
+				case "read-only":
+					label = locales.PrefOptAgentDefaultPermissionReadonly()
+				case "workspace-write":
+					label = locales.PrefOptAgentDefaultPermissionWorkspacewrite()
+				}
+				ui.Text(c, label).FontSize(13).TextColor(pal.text)
+				if actionButton(c.Key("permissions"), locales.PrefTitleAgentDefaultPermission(), iconSettings).Clicked() {
+					*open = false
+					a.post(func() { a.host.showSettings(settings.CatAgent, "agentDefaultPermission") })
+				}
+			})
+			if panel.OverlayShortcut(0, ui.KeyEscape) {
+				*open = false
+			}
+		})
+	}
+}
+
 func (a *app) agentAttachButton(c *ui.Context, chat *agentChat) {
 	label := locales.AgentAttachFiles()
-	button := a.iconButton(c.Key("attach"), uiicons.Paperclip(), label, false).Size(28, 28).Radius(a.pal.metricsOr().radiusFull).
+	button := a.iconButton(c.Key("attach"), iconPlus, label, false).Size(28, 28).Radius(a.pal.metricsOr().radiusFull).
 		Shrink(0).KeepFocus().Cursor(ui.CursorPointer)
+	if !button.Hovered() && !button.FocusVisible() {
+		button.Background(a.pal.text.Alpha(0.045))
+	}
 	if button.Clicked() {
 		a.postChatAction(chat, func() { a.chooseChatDetailFiles(chat) })
 	}
@@ -264,48 +385,6 @@ func (a *app) agentSendButton(c *ui.Context, icon *ui.SVG, label string, ready b
 		ui.Icon(c, icon).FontSize(16).TextColor(foreground)
 	})
 	return button
-}
-
-func (a *app) agentModePicker(c *ui.Context, r *agentChat, showName bool) {
-	p, m := a.pal, a.pal.metricsOr()
-	modes := agentGenericModes(r)
-	current := agentGenericMode(r)
-	name := locales.AgentMode()
-	for _, choice := range modes {
-		if choice.id == current {
-			name = choice.name
-		}
-	}
-	pick := ui.ButtonBase(c.Key("agent-mode")).Label(locales.AgentMode()).Tooltip(name).
-		Height(28).Gap(m.gap).Radius(m.radius).AlignItems(ui.Center).Justify(ui.Center).
-		Disabled(r.busy || r.connecting).Shrink(0)
-	if showName {
-		pick.MaxWidth(120).Padding(0, m.pad).Shrink(1).MinWidth(24)
-	} else {
-		pick.Width(24)
-	}
-	if pick.Hovered() {
-		pick.Background(p.hover)
-	}
-	pick.Children(func() {
-		ui.Icon(c, iconSparkles).FontSize(14).TextColor(p.muted).Shrink(0)
-		if showName {
-			ui.Text(c, name).FontSize(m.textSmall).TextColor(p.muted).SingleLine().Shrink(1).MinWidth(0)
-		}
-	})
-	pick.Menu(func(menu *ui.Menu) {
-		for _, choice := range modes {
-			if menu.Item(choice.name).Checked(choice.id == current).Chosen() {
-				id := choice.id
-				client, session, generation, root := r.client, r.sessionID, r.generation, a.root
-				a.post(func() {
-					if a.chatShown(r) && a.root == root && r.client == client && r.sessionID == session && r.generation == generation {
-						a.setChatGenericMode(r, id)
-					}
-				})
-			}
-		}
-	})
 }
 
 func (a *app) agentTargetPicker(c *ui.Context, r *agentChat, showName bool) {

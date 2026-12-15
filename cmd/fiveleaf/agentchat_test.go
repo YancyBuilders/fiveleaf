@@ -157,6 +157,10 @@ func TestACPChatEndToEnd(t *testing.T) {
 		}
 	}
 	checkPlan("1/3", "completed", "in_progress", "pending")
+	chatTab := a.activeTab()
+	if len(a.cols) != 1 {
+		t.Fatal("a pending permission opened a preview before the write")
+	}
 	a.agent.permissions[0].choose("allow")
 	hs.until("agent prompt completion", func() bool { return !a.agent.busy })
 	if a.agent.taskState() != agentTaskCompleted {
@@ -172,7 +176,7 @@ func TestACPChatEndToEnd(t *testing.T) {
 	if d := a.agentDocument(path); d == nil || d.buf.String() != "package demo\n// agent change\n" || d.dirty() {
 		t.Fatal("the background editor's buffer was not refreshed after the approved write")
 	}
-	if a.agent.tools[0].title != "Update greeting" || a.agent.tools[0].status != "completed" {
+	if len(a.agent.tools) != 1 || a.agent.tools[0].title != "Update greeting" || a.agent.tools[0].status != "completed" {
 		t.Fatal("partial tool update lost title or status")
 	}
 	var change agentChange
@@ -183,6 +187,13 @@ func TestACPChatEndToEnd(t *testing.T) {
 	}
 	if change.oldText != before {
 		t.Fatalf("agent baseline attributed earlier edits: %q", change.oldText)
+	}
+	if len(a.cols) != 2 || a.activeTab() != chatTab || !hs.tt.Focused(locales.AgentDraft()) {
+		t.Fatal("the approved write did not open beside the focused chat")
+	}
+	preview := a.cols[1].tab()
+	if preview == nil || preview.group == nil || !preview.group.agent || preview.tool == nil || preview.tool.source == nil || preview.tool.source.change != change {
+		t.Fatal("automatic review lost the verified source or its group")
 	}
 	a.reviewAgentChange(change)
 	hs.settle()

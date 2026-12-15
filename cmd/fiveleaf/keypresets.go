@@ -192,9 +192,7 @@ func (w *prefsWindow) keymapControl(c *ui.Context, apply func(any)) {
 }
 
 func (k *keysPane) presetControl(c *ui.Context) {
-	ui.Row(c.Key("keys-preset-row")).Padding(10, 24).Gap(12).AlignItems(ui.Center).Shrink(0).
-		BorderWidth(0, 0, 1, 0).BorderColor(k.w.pal.border).Children(func() {
-		ui.Text(c, prefTitle("keymap")).FontSize(12).TextColor(k.w.pal.text)
+	ui.Row(c.Key("keys-preset-row")).Gap(12).AlignItems(ui.Center).Shrink(0).Children(func() {
 		k.w.keymapControl(c, func(v any) {
 			raw, _ := json.Marshal(v)
 			k.w.set("keymap", raw)

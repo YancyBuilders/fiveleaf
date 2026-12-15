@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"math"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -29,15 +30,22 @@ const (
 	toolCommitGraph
 	toolRoundtable
 	toolToolbox
+	toolAgentSource
+	toolAgentInsights
+	toolBotGallery
 )
 
 // toolView is a workspace tool tab.
 type toolView struct {
 	kind              toolKind
 	chat              *agentChat
+	source            *agentSource
 	meeting           *roundtableWindow
 	graph             *commitGraph
 	toolbox           *toolboxTab
+	insights          *insightView
+	botQuery          string
+	botScope          int
 	pane, chatActions ui.Handle
 	run               runningView
 	log               logView
@@ -46,7 +54,11 @@ type toolView struct {
 // newToolView makes the tab of a tool.
 func newToolView(kind toolKind) *toolView {
 	v := &toolView{kind: kind}
-	if kind == toolAgent {
+	if kind == toolAgentInsights {
+		v.insights = &insightView{filter: insightFilter{order: 1}}
+		return v
+	}
+	if kind == toolAgent || kind == toolBotGallery {
 		return v
 	}
 	v.run.hist = map[string]*memHistory{}
@@ -59,6 +71,15 @@ func newToolView(kind toolKind) *toolView {
 }
 
 func (v *toolView) name() string {
+	if v.kind == toolBotGallery {
+		return locales.PrefTitleAgentRolePresets()
+	}
+	if v.kind == toolAgentInsights {
+		return locales.InsightTitle()
+	}
+	if v.source != nil {
+		return filepath.Base(v.source.change.path)
+	}
 	if v.toolbox != nil {
 		return toolboxTitle(v.toolbox.provider)
 	}
@@ -81,6 +102,15 @@ func (v *toolView) name() string {
 }
 
 func (v *toolView) icon() *ui.SVG {
+	if v.kind == toolBotGallery {
+		return iconAgent
+	}
+	if v.kind == toolAgentInsights {
+		return iconActivity
+	}
+	if v.source != nil {
+		return iconFileCode
+	}
 	if v.kind == toolToolbox {
 		return iconToolbox
 	}
@@ -105,13 +135,16 @@ func (v *toolView) clone() *toolView {
 		return &toolView{kind: toolCommitGraph, graph: &commitGraph{root: graph.root, ref: graph.ref, limit: graph.limit}}
 	}
 	n := newToolView(v.kind)
+	if v.insights != nil {
+		n.insights.filter = v.insights.filter
+	}
 	n.run.sort, n.run.desc = v.run.sort, v.run.desc
 	n.log.plugin, n.log.levels, n.log.query = v.log.plugin, v.log.levels, v.log.query
 	return n
 }
 
 func (v *toolView) sameTab(other *toolView) bool {
-	if other == nil || v.kind != other.kind || v.chat != other.chat {
+	if other == nil || v.kind != other.kind || v.chat != other.chat || v.source != other.source {
 		return false
 	}
 	if v.toolbox != nil {
@@ -174,6 +207,18 @@ func (a *app) toolViewUI(c *ui.Context, v *toolView) {
 	p := a.pal
 	pane := ui.Column(c.Key("tool")).Bind(&v.pane).Fill().Background(windowBackground(c, a.settings.WindowOpacity, p.editor)).Focusable().FocusRing(false)
 	pane.Children(func() {
+		if v.kind == toolBotGallery {
+			a.botGallery(c, v, pane.LayoutBounds().W)
+			return
+		}
+		if v.insights != nil {
+			a.insightDashboard(c, v.insights, pane.LayoutBounds().W)
+			return
+		}
+		if v.source != nil {
+			a.agentSourceView(c, v.source)
+			return
+		}
 		if v.toolbox != nil {
 			v.toolbox.draw(c, a)
 			return

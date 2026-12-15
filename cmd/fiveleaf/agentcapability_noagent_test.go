@@ -31,20 +31,19 @@ func TestNoAgentBuildDisablesAgentCapabilities(t *testing.T) {
 		}
 	}
 	for _, category := range settingsCategories() {
-		if category == settings.CatAgent {
+		if category == settings.CatAgent || category == settings.CatBots || category == settings.CatBotGroup {
 			t.Fatal("Agent settings category remains visible")
 		}
 	}
-	for _, group := range availablePrefsGroups() {
-		if slices.Contains(group.categories, settings.CatAgent) {
-			t.Fatalf("Agent settings group remains visible: %+v", group)
+	visible := availablePrefsGroups()
+	for _, group := range prefsGroups {
+		want := group.id != settings.CatAgent && group.id != settings.CatBots
+		if slices.ContainsFunc(visible, func(item prefGroup) bool { return item.id == group.id }) != want {
+			t.Fatalf("incorrect visibility for %s", group.id)
 		}
 	}
-	if len(availablePrefsGroups()) != len(prefsGroups)-1 {
-		t.Fatalf("filtering Agent settings removed unrelated groups: %+v", availablePrefsGroups())
-	}
-	for _, field := range (&prefsWindow{}).shown(false) {
-		if field.Category == settings.CatAgent {
+	for _, field := range settings.Schema {
+		if agentCategory(field.Category) && settingsFieldAvailable(field) {
 			t.Fatalf("Agent settings field remains visible: %s", field.Key)
 		}
 	}

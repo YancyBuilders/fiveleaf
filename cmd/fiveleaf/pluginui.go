@@ -491,6 +491,10 @@ func (a *app) formatterFor(d *document) (*plugin.Plugin, *plugin.FormatterContri
 	if want == "" && alias != "" {
 		want = choices[alias]
 	}
+	preferred := want
+	if preferred == "" {
+		preferred = choices["*"]
+	}
 	var first *plugin.Plugin
 	var firstFormatter *plugin.FormatterContrib
 	for _, p := range plugins.enabled() {
@@ -499,7 +503,7 @@ func (a *app) formatterFor(d *document) (*plugin.Plugin, *plugin.FormatterContri
 			if !slices.Contains(f.Languages, lang) && !slices.Contains(f.Languages, "*") && (alias == "" || !slices.Contains(f.Languages, alias)) {
 				continue
 			}
-			if want != "" && (f.ID == want || p.Name == want) {
+			if preferred != "" && (f.ID == preferred || p.Name == preferred) {
 				return p, f
 			}
 			if first == nil {

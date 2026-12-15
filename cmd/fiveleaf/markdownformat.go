@@ -154,6 +154,9 @@ func mdDelimiterMatches(marker string, run int) bool {
 func toggleMdDelimiter(d *editor, marker string) {
 	snap, start, end, ok := mdFormatRange(d)
 	if !ok {
+		if start != end && snap.LineAt(start) != snap.LineAt(end) && d.owner != nil {
+			d.owner.tell(note{message: locales.MarkdownFormatBlocks()})
+		}
 		return
 	}
 	text := snap.Slice(start, end)
@@ -168,6 +171,9 @@ func toggleMdDelimiter(d *editor, marker string) {
 		}
 	}
 	if strings.ContainsAny(text, "\r\n") {
+		if !formatMdLines(d, snap, start, end, marker) && d.owner != nil {
+			d.owner.tell(note{message: locales.MarkdownFormatBlocks()})
+		}
 		return
 	}
 	n, mark := len(marker), marker[:1]
@@ -193,6 +199,63 @@ func toggleMdDelimiter(d *editor, marker string) {
 		return
 	}
 	d.edit(mdFormatSelection(d, start+n, end+n), textEdit{start, start, marker}, textEdit{end, end, marker})
+}
+
+func formatMdLines(doc *editor, snap ui.TextSnapshot, start, end int, marker string) bool {
+	type span struct {
+		from, to int
+		marked   bool
+	}
+	var spans []span
+	remove := true
+	for line := snap.LineAt(start); line <= snap.LineAt(end); line++ {
+		left, right := snap.LineRange(line)
+		parsed := parseMdLine(snap.Slice(left, right))
+		body := strings.TrimSpace(parsed.body)
+		if body == "" {
+			continue
+		}
+		if strings.Contains(body, "|") || strings.Trim(body, "-=*_ \t") == "" || strings.HasPrefix(body, "<") {
+			return false
+		}
+		from, to := max(start, left+parsed.n), min(end, right)
+		if from >= to {
+			continue
+		}
+		value := snap.Slice(from, to)
+		trimmed := strings.TrimLeftFunc(value, unicode.IsSpace)
+		from += utf8.RuneCountInString(value[:len(value)-len(trimmed)])
+		trimmed = strings.TrimRightFunc(trimmed, unicode.IsSpace)
+		if trimmed == "" {
+			continue
+		}
+		to = from + utf8.RuneCountInString(trimmed)
+		marked := strings.HasPrefix(trimmed, marker) && strings.HasSuffix(trimmed, marker) && mdSingleFormat(trimmed, marker)
+		if !mdUnescaped(snap, from) {
+			return false
+		}
+		if !marked && strings.ContainsAny(trimmed, "*~`\\") && !mdSingleFormat(marker+trimmed+marker, marker) {
+			return false
+		}
+		spans = append(spans, span{from, to, marked})
+		remove = remove && marked
+	}
+	if len(spans) == 0 {
+		return false
+	}
+	var edits []textEdit
+	size := len(marker)
+	for _, part := range spans {
+		if remove {
+			edits = append(edits, textEdit{part.from, part.from + size, ""}, textEdit{part.to - size, part.to, ""})
+			end -= 2 * size
+		} else if !part.marked {
+			edits = append(edits, textEdit{part.from, part.from, marker}, textEdit{part.to, part.to, marker})
+			end += 2 * size
+		}
+	}
+	doc.edit(mdFormatSelection(doc, start, end), edits...)
+	return true
 }
 
 func mdBacktickRun(text string) int {

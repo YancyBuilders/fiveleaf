@@ -641,7 +641,7 @@ func TestSourceControlRowFitsNarrowSidebar(t *testing.T) {
 	// Draw the sidebar alone so polling cannot replace the test's status,
 	// and labels cannot resolve to the title bar's matching buttons.
 	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Width(a.window.SidebarWidth).Height(760).Children(func() { a.sidebar(c) })
+		ui.Column(c).Width(a.window.SidebarWidth).Height(760).Children(func() { a.sidebar(c, a.window.SidebarWidth) })
 	}, 600, 760)
 	draw := func() {
 		for range 3 {
@@ -656,11 +656,13 @@ func TestSourceControlRowFitsNarrowSidebar(t *testing.T) {
 		}
 		fitsSidebar(t, tt, w, controls)
 	}
-	checkFetchCounts(t, tt, "↓0", "↑0")
+	if !tt.HasText(locales.ScmSynced()) || tt.HasText("↓0") || tt.HasText("↑0") {
+		t.Fatalf("expected a single in-sync indicator, upstream=%q, labels=%v", a.git.status.Upstream, tt.Texts())
+	}
 	a.window.SidebarWidth = 160
 	a.git.status.Behind = 69
 	draw()
-	checkFetchCounts(t, tt, "↓69", "↑0")
+	checkFetchCounts(t, tt, "↓69", "")
 	fitsSidebar(t, tt, 160, []control{
 		{locales.CmdGitFetch(), iconLeast}, {locales.ScmMoreActions(), iconLeast},
 	})
@@ -693,7 +695,7 @@ func TestSourceControlRowFitsNarrowSidebar(t *testing.T) {
 	for _, w := range []float32{160, 240, wide} {
 		a.window.SidebarWidth = w
 		draw()
-		if tt.HasText("↓0") || tt.HasText("↑0") {
+		if tt.HasText("↓0") || tt.HasText("↑0") || tt.HasText(locales.ScmSynced()) {
 			t.Fatalf("sidebar %v: branch without an upstream shows sync counts", w)
 		}
 		controls := []control{
@@ -1006,7 +1008,7 @@ func TestPullRequestKeepsSourceControlRowClear(t *testing.T) {
 	// Draw the sidebar alone so polling cannot replace the test's status,
 	// and labels cannot resolve to the status bar's matching buttons.
 	tt := ui.NewTester(func(c *ui.Context) {
-		ui.Column(c).Width(a.window.SidebarWidth).Height(760).Children(func() { a.sidebar(c) })
+		ui.Column(c).Width(a.window.SidebarWidth).Height(760).Children(func() { a.sidebar(c, a.window.SidebarWidth) })
 	}, 600, 760)
 	draw := func() {
 		for range 3 {

@@ -85,7 +85,6 @@ takes its default.
 | `micaIntensity`         | `0.8`         | 0 to 1, as the background light's strength                  | **Settings → Appearance → Material → Mica Intensity** |
 | `micaSpeed`             | `1`           | 0.25 to 3, as a speed multiplier                            | **Settings → Appearance → Material → Mica Speed** |
 | `sidebarRight`          | `false`       | `true`, `false`                                             | **View → Sidebar on Right**, **Settings → Appearance → Layout → Sidebar on Right**, sidebar button's context menu |
-| `hideToolboxButton`     | `false`       | `true`, `false`                                             | **Settings → Appearance → Layout → Hide Toolbox Button** |
 | `terminalButtonRight`   | `true`        | `true`, `false`                                             | **Settings → Appearance → Layout → Terminal Button on Right**, terminal button's context menu |
 | `panelPosition`         | `""`          | `""` (bottom), `"left"`, `"right"`                          | **View → Panel Position**                      |
 | `terminalLocation`      | `""`          | `""` (the panel), `"editor"`                                | **View → New Terminals in Editor Area**        |
@@ -121,6 +120,14 @@ takes its default.
 | `scmTree`               | `false`       | `true`, `false`                                             | **Flat List / Folder Tree** in Source Control  |
 | `crashReports`          | `""`          | `""` (ask), `"always"`, `"never"`                           | **Don't ask again** when FiveLeaf asks           |
 | `plugins`               | none          | Each plugin's own settings, and `"enabled": false` to turn it off | The **Plugins** page of the settings window |
+| `agentDefaultPermission` | `""` | Agent default, `read-only` or `workspace-write` for new ACP chats | **Settings → Agent → Default chat permission** |
+| `agentSteps` | `""` | Standard, `compact`, `detailed` or `verbose` | **Settings → Agent → Work steps** |
+| `agentStepCollapse` | `""` | After each reply, `nextInput` or `never` | **Settings → Agent → Collapse work steps** |
+| `agentRecommendations` | `false` | Suggest a local follow-up that fills the draft | **Settings → Agent → Personalized suggestions** |
+| `agentCodeView` | `true` | Show turn navigation, Git changes and this turn’s diffs | **Settings → Agent → Show coding view** |
+| `agentUsage` | `""` | Turns, steps and reported totals. `detailed` adds speed and cache hit rate. | **Settings → Agent → Performance and usage** |
+| `agentFilePreview` | `true` | Follow file changes in a read-only tab group | **Settings → Agent → Preview file edits** |
+| `agentBusySend` | `""` | Queue the next message or `interrupt` before sending it | **Settings → Agent → Send while busy** |
 | `agentServers`          | `{}`          | ACP/CLI agents by ID, with commands, environment, tags and timeouts | **Settings → Agent → Registered Agents** |
 | `copilot`               | `{}`          | Registered Agent ID and optional model ID for suggestions and commit drafts; empty is off | **Settings → Agent → Copilot** |
 | `copilotInlineSuggestions` | `false` | Offer an inline completion after typing pauses | **Settings → Agent → Inline Copilot Suggestions** |
@@ -210,8 +217,6 @@ differ in width lines them up only roughly.
   default). Right-click the sidebar button and choose **Bottom Left** or **Bottom Right** to change it. **View →
   Sidebar on Right** and **Settings → Appearance → Layout → Sidebar on Right** change the same setting; it applies to every
   window and is saved between launches.
-- **`hideToolboxButton`** takes the Toolbox button out of the sidebar when `true`. The tools are still in the
-  command palette, and `$` lists only them.
 - **`terminalButtonRight`** puts the terminal button at the bottom right when `true` (the default), or the bottom
   left when `false`. Right-click the terminal button and choose **Bottom Left** or **Bottom Right**, or use
   **Settings → Appearance → Layout → Terminal Button on Right**. Its choice is independent of the sidebar and terminal panel
@@ -449,8 +454,13 @@ and missing placeholders prevent sending and keep the draft. A CLI template cont
 an explicit role model; use an Agent definition without the placeholder to keep the CLI's default arguments.
 
 In an idle direct ACP chat, use the composer's **Model** menu to choose its model.
-The context indicator below the composer displays the adapter's reported
-token occupancy and capacity; adapters that have not reported usage show **Context —**.
+The top edge of the input shows current context occupancy and capacity. Unknown capacity appears as `—`.
+
+Below the input, FiveLeaf shows turns, steps and the sum of token usage reported in this chat.
+Hover for exact counts and elapsed time. Detailed view shows the generation speed of this turn.
+`≈` marks an average over the full prompt, including tools and waiting. Cache hit rate divides
+cache reads by total input including cache reads and writes, across turns that reported cache reads.
+`Cache hit —` means no cache data is available. A reported zero appears as `0%`.
 
 Role names support Chinese and spaces within the name. Up to 128 roles are supported, with a 64 KiB prompt
 limit per role. A role with a missing or disabled Agent remains saved and visible but cannot send.

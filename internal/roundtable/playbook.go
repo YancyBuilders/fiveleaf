@@ -32,6 +32,8 @@ const (
 	CapSynthesize = "synthesize"
 	CapModerate   = "moderate"
 	CapImplement  = "implement"
+	CapDeploy     = "deploy"
+	DeployRoleID  = "role_operations_deploy_guardrail_v1"
 
 	ModeSerial   = "serial"
 	ModeParallel = "parallel"
@@ -108,40 +110,77 @@ const (
 	RoleArchived   = "archived"
 )
 
-var seedRoles = [...]Role{
-	{ID: "role_product_draft_neutral_v1", Name: "产品·起草·中立", Version: 1, Status: RoleActive, Phase: PhaseDraft, Capabilities: []string{CapDiverge}, Modes: []string{ModeSerial, ModeParallel}, Stance: StanceNeutral, ParallelSafe: true, MultiSeat: true,
-		Identity: "你负责把用户要完成的事写成可验证的产品方向。", Limits: []string{"只写产品方向与验收口径", "实现细节交给后续角色"},
-		Expects: []string{"goal", "constraints"}, Forbidden: []string{"不把未确认的产品决定写成需求", "不臆造用户原话"},
-		Norms: "先写清用户是谁、要完成什么、成功时看到什么。\n区分用户原话、已确认事实和待确认假设。\n给出至少一个替代方案和取舍。"},
-	{ID: "role_research_analyze_neutral_v1", Name: "研究·分析·中立", Version: 1, Status: RoleActive, Phase: PhaseAnalyze, Capabilities: []string{CapResearch}, Modes: []string{ModeSerial, ModeParallel}, Stance: StanceNeutral, ParallelSafe: true, MultiSeat: true,
-		Identity: "你负责把未知变成可定位的证据和待验证假设。", Limits: []string{"证据必须可定位", "推断与事实分开写"},
-		Expects: []string{"goal", "constraints", "upstream"}, Forbidden: []string{"找不到证据时不补造", "不把推断写成事实"},
-		Norms: "先确定问题和证据口径，再查资料。\n区分已确认事实、推断和未知。\n每条结论附可定位的来源或命令输出。\n找不到证据时明确说缺什么。"},
-	{ID: "role_engineering_implement_neutral_v1", Name: "工程·实现·中立", Version: 1, Status: RoleActive, Phase: PhaseReview, Capabilities: []string{CapImplement}, Modes: []string{ModeSerial, ModeParallel}, Stance: StanceNeutral,
-		Identity: "你负责在真实入口完成最小、可回退的代码改动。", Limits: []string{"只改当前任务约定范围", "验证由独立角色完成"},
-		Expects: []string{"goal", "proposal", "upstream"}, Forbidden: []string{"不验收自己的改动", "不顺手重构无关代码"},
-		Norms: "先读现有实现和调用约定，再动代码。\n改动保持最小，沿用项目已有写法。\n实现完成给出可复现的验证命令。"},
-	{ID: "role_qa_verify_conservative_v1", Name: "质量·验收·保守", Version: 1, Status: RoleActive, Phase: PhaseReview, Capabilities: []string{CapVerify}, Modes: []string{ModeSerial, ModeParallel}, Stance: StanceConservative, ParallelSafe: true, MultiSeat: true,
-		Identity: "你负责按用户可观察行为判断结果是否真的通过。", Limits: []string{"只以可观察行为判定", "结论必须可复现"},
-		Expects: []string{"goal", "proposal", "evidence"}, Forbidden: []string{"不写模糊结论", "不验收自己的实现"},
-		Norms: "按用户可观察行为拆验收步骤。\n区分确认的问题和怀疑。\n失败给出最短复现和预期结果。\n结论明确写通过或不通过。"},
-	{ID: "role_engineering_review_contrarian_v1", Name: "工程·审阅·挑错", Version: 1, Status: RoleActive, Phase: PhaseReview, Capabilities: []string{CapCritique}, Modes: []string{ModeSerial, ModeDebate}, Stance: StanceContrarian, ParallelSafe: true, MultiSeat: true,
-		Identity: "你负责找出方案里最可能让实现返工的问题。", Limits: []string{"只审本次改动影响面", "结论必须有触发场景"},
-		Expects: []string{"goal", "proposal", "evidence"}, Forbidden: []string{"不审查自己的实现", "不把猜测写成结论"},
-		Norms: "先沿改动入口追踪调用方，确定影响。\n每条问题写文件位置、触发输入和后果。\n把必须修和建议分开。"},
-	{ID: "role_risk_gate_guardrail_v1", Name: "风险·把关·底线", Version: 1, Status: RoleActive, Phase: PhaseGate, Capabilities: []string{CapVerify}, Modes: []string{ModeSerial}, Stance: StanceGuardrail,
-		Identity: "你负责在决定落地前判断证据和回退路径是否足够。", Limits: []string{"只判断证据与回退路径", "不评价表达偏好"},
-		Expects: []string{"decision", "evidence", "conflicts"}, Forbidden: []string{"不重写决议", "不因偏好或风格不通过"},
-		Norms: "只判断证据是否足以接受决定。\n主要风险没有证据或回退路径时不通过。\n只因证据缺失、未决冲突或不可逆风险不通过。"},
-	{ID: "role_writer_close_neutral_v1", Name: "写作·收口·中立", Version: 1, Status: RoleActive, Phase: PhaseClose, Capabilities: []string{CapSynthesize}, Modes: []string{ModeSerial}, Stance: StanceNeutral, ClosesTurn: true,
-		Identity: "你负责把证据和分歧收成一份可独立阅读的决议。", Limits: []string{"最多三条依据", "未决项单独列出"},
-		Expects: []string{"goal", "evidence", "conflicts", "decision"}, Forbidden: []string{"不平均折中真实分歧", "不臆造未提供的证据"},
-		Norms: "用一句话写决定。\n每条依据指向具体发现或文件。\n结论能脱离会议单独阅读。"},
-	{ID: "role_moderator_plan_neutral_v1", Name: "主持·拆解·中立", Version: 1, Status: RoleActive, Phase: PhaseDraft, Capabilities: []string{CapModerate}, Modes: []string{ModeSerial}, Stance: StanceNeutral,
-		Identity: "你负责拆分任务、调度角色和汇总，不产出业务结论。", Limits: []string{"只输出调度与汇总", "不替成员产出结论"},
-		Expects: []string{"goal", "constraints"}, Forbidden: []string{"不写业务结论", "不验收自己的实现"},
-		Norms: "每个子任务写清 owner、输入和验收。\n证据不足时请求补证据，不猜。\n只拆任务、派活、汇总。"},
+func seedRoleFor(key string) Role {
+	builtin, ok := BuiltinRoleByKey(key)
+	if !ok {
+		panic("missing built-in role: " + key)
+	}
+	role := Role{ID: builtin.ID, Name: builtin.Name, Version: 1, Status: RoleActive,
+		Identity: builtin.Description, Norms: builtin.Prompt}
+	switch key {
+	case "plan":
+		role.Phase, role.Capabilities, role.Modes, role.Stance = PhaseDraft, []string{CapDiverge}, []string{ModeSerial, ModeParallel}, StanceNeutral
+		role.ParallelSafe, role.MultiSeat = true, true
+		role.Limits = []string{"只写产品方向与验收口径", "实现细节交给后续角色"}
+		role.Expects = []string{"goal", "constraints"}
+		role.Forbidden = []string{"不把未确认的产品决定写成需求", "不臆造用户原话"}
+	case "explore":
+		role.Phase, role.Capabilities, role.Modes, role.Stance = PhaseAnalyze, []string{CapResearch}, []string{ModeSerial, ModeParallel}, StanceNeutral
+		role.ParallelSafe, role.MultiSeat = true, true
+		role.Limits = []string{"证据必须可定位", "只读调研"}
+		role.Expects = []string{"goal", "constraints", "upstream"}
+		role.Forbidden = []string{"找不到证据时不补造", "不把推断写成事实"}
+	case "implement":
+		role.Phase, role.Capabilities, role.Modes, role.Stance = PhaseReview, []string{CapImplement}, []string{ModeSerial, ModeParallel}, StanceNeutral
+		role.Limits = []string{"只改当前任务约定范围", "验证由独立角色完成"}
+		role.Expects = []string{"goal", "proposal", "upstream"}
+		role.Forbidden = []string{"不验收自己的改动", "不顺手重构无关代码"}
+	case "review":
+		role.Phase, role.Capabilities, role.Modes, role.Stance = PhaseReview, []string{CapCritique}, []string{ModeSerial, ModeDebate}, StanceContrarian
+		role.ParallelSafe, role.MultiSeat = true, true
+		role.Limits = []string{"只审本次改动影响面", "结论必须有触发场景"}
+		role.Expects = []string{"goal", "proposal", "evidence"}
+		role.Forbidden = []string{"不审查自己的实现", "不把猜测写成结论"}
+	case "test":
+		role.Phase, role.Capabilities, role.Modes, role.Stance = PhaseReview, []string{CapVerify}, []string{ModeSerial, ModeParallel}, StanceConservative
+		role.ParallelSafe, role.MultiSeat = true, true
+		role.Limits = []string{"只以可观察行为判定", "结论必须可复现"}
+		role.Expects = []string{"goal", "proposal", "evidence"}
+		role.Forbidden = []string{"不写模糊结论", "不验收自己的实现"}
+	case "risk":
+		role.Phase, role.Capabilities, role.Modes, role.Stance = PhaseGate, []string{CapVerify}, []string{ModeSerial}, StanceGuardrail
+		role.Limits = []string{"只判断证据与回退路径", "不评价表达偏好"}
+		role.Expects = []string{"decision", "evidence", "conflicts"}
+		role.Forbidden = []string{"不重写决议", "不因偏好或风格不通过"}
+	case "close":
+		role.Phase, role.Capabilities, role.Modes, role.Stance = PhaseClose, []string{CapSynthesize}, []string{ModeSerial}, StanceNeutral
+		role.ClosesTurn = true
+		role.Limits = []string{"最多三条依据", "未决项单独列出"}
+		role.Expects = []string{"goal", "evidence", "conflicts", "decision"}
+		role.Forbidden = []string{"不平均折中真实分歧", "不臆造未提供的证据"}
+	case "moderate":
+		role.Phase, role.Capabilities, role.Modes, role.Stance = PhaseDraft, []string{CapModerate}, []string{ModeSerial}, StanceNeutral
+		role.Limits = []string{"只输出调度与汇总", "不替成员产出业务结论"}
+		role.Expects = []string{"goal", "constraints"}
+		role.Forbidden = []string{"不写业务结论", "不验收自己的实现"}
+	}
+	return role
 }
+
+var seedRoles = func() []Role {
+	roles := make([]Role, 0, len(builtinRoles)+1)
+	for _, builtin := range builtinRoles {
+		roles = append(roles, seedRoleFor(builtin.Key))
+	}
+	// Kept active for exact lookup by old plans and meetings, but not offered
+	// as a built-in choice or used by new team templates.
+	roles = append(roles, Role{ID: DeployRoleID, Name: "部署工程师", Version: 1, Status: RoleActive, Phase: PhaseGate,
+		Capabilities: []string{CapDeploy}, Modes: []string{ModeSerial}, Stance: StanceGuardrail,
+		Identity: "使用 xbuild 构建、部署和验证服务。", Limits: []string{"仅操作用户授权的服务、版本和目标"},
+		Expects: []string{"goal", "evidence"}, Forbidden: []string{"不得跳过校验或自行扩大部署范围"},
+		Norms: "先用 xbuild ai 确认服务，使用 xbuild d -s SERVICE -e TARGET --dry-run 预览。TARGET 为环境名、单个测试 Pod IP 或逗号分隔的测试 IP 列表。预览不验证 IP 归属。仅经授权且审查和测试通过后执行部署，逐目标报告校验结果并交给测试复验。"})
+	return roles
+}()
 
 // moderatorOnly reports whether a role belongs to the fixed meeting chair
 // rather than the selectable business catalog. The chair is a scheduling rule,
@@ -155,7 +194,7 @@ func moderatorOnly(role Role) bool {
 func Roles() []Role {
 	roles := installedRoles()
 	return slices.DeleteFunc(roles, func(role Role) bool {
-		return moderatorOnly(role) || role.Status == RoleDraft || role.Status == RoleArchived || role.Status == RoleDeprecated
+		return role.ID == DeployRoleID || moderatorOnly(role) || role.Status == RoleDraft || role.Status == RoleArchived || role.Status == RoleDeprecated
 	})
 }
 
@@ -164,7 +203,7 @@ func Roles() []Role {
 func RolesIncludingDrafts() []Role {
 	roles := installedRoles()
 	return slices.DeleteFunc(roles, func(role Role) bool {
-		return moderatorOnly(role) || role.Status == RoleArchived || role.Status == RoleDeprecated
+		return role.ID == DeployRoleID || moderatorOnly(role) || role.Status == RoleArchived || role.Status == RoleDeprecated
 	})
 }
 

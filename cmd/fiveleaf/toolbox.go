@@ -178,8 +178,6 @@ func (a *app) openToolboxTool(name string) {
 	a.openToolboxTab(name)
 }
 
-// quickToolsPicker lists the tools, as the sidebar's button does: the
-// command palette's own list, narrowed to it.
 func (a *app) quickToolsPicker() {
 	a.openQuick("")
 	a.quick.tools = true

@@ -14,4 +14,7 @@ mkdir -p "$FIVELEAF_DATA_DIR"
 
 echo "==> mygo dev (data in $FIVELEAF_DATA_DIR)"
 cd "$ROOT"
+if [[ "${FIVELEAF_AGENTS:-1}" == 1 ]]; then
+  export GOFLAGS="${GOFLAGS:-$(go env GOFLAGS)} -tags=fiveleaf_agents"
+fi
 exec go tool mygo dev

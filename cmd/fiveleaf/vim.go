@@ -2246,8 +2246,20 @@ func vimVisualChanges(key string) bool {
 
 // toggleVim turns vim mode on, the editors in normal mode, or off.
 func (a *app) toggleVim() {
+	if fp := a.folderPrefs; fp != nil && fp.f.Has("editorMode") {
+		a.setPref("editorMode", func(p *settings.Prefs) {
+			if editorMode(p) == "vim" {
+				p.EditorMode = ""
+			} else {
+				p.EditorMode = "vim"
+			}
+			p.Vim = false
+		})
+		a.invalidate()
+		return
+	}
 	a.setPref("vim", func(p *settings.Prefs) {
-		p.Vim = !p.Vim
+		p.Vim = editorMode(p) != "vim"
 		p.EditorMode = ""
 	})
 	a.invalidate()

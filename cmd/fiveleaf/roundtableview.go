@@ -14,6 +14,7 @@ import (
 	"fiveleaf/locales"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown/parser"
+	uiicons "github.com/smallnest/uix/components/lucide"
 )
 
 type roundtableView uint8
@@ -28,6 +29,7 @@ const (
 
 type roundtableWindow struct {
 	a                           *app
+	inviteQuery                 string
 	meeting                     *agentMeeting
 	tab                         *colTab
 	pal                         *palette
@@ -43,6 +45,9 @@ type roundtableWindow struct {
 	graphScroll                 ui.ScrollState
 	graphSel                    string
 	graphMatrixPage             int
+	graphMatrixOpen             bool
+	graphSection                roomSection
+	graphFilter                 activityFilter
 	taskReveal                  bool
 	pinsExpanded                bool
 
@@ -51,10 +56,12 @@ type roundtableWindow struct {
 	transcriptContent                  ui.Handle
 	draft, target                      string
 	err                                string
-	lastUserMessage                    string
+	lastActivity                       string
 	mentions                           meetingMentionPicker
+	edit                               messageEditState
 	creating, focusTopic, confirmClear bool
 	createHumanChair                   bool
+	createChairBot                     string
 	topic, brief, templateBrief        string
 	welcome                            string
 	announcement, templateAnnouncement string
@@ -70,6 +77,8 @@ type roundtableWindow struct {
 	drafts                             map[string]meetingDraft
 	viewGeneration                     uint64
 	inviteScroll                       ui.ScrollState
+	showSpecialists                    bool
+	templateWelcome                    string
 	page                               []roundtable.Message
 	pageCursors                        []roundtable.Message
 	pageGraph                          roundtable.Graph
@@ -226,27 +235,24 @@ func (w *roundtableWindow) render(c *ui.Context) {
 			return
 		}
 		snapshot := w.meeting.room.Snapshot()
-		graph := roundtable.BuildGraph(snapshot)
-		panel := w.inspector.visible(wide && w.view == roundtableViewChat)
-		w.header(c, snapshot, panel, width)
+		graph := roundtable.BuildInteractionGraph(snapshot)
+		if w.page != nil && (w.view == roundtableViewGraph || w.view == roundtableViewChat) {
+			graph = w.historyGraph()
+		}
+		w.header(c, snapshot, w.inspector.visible(wide && w.view == roundtableViewChat), width)
 		w.graphTabs(c, graph)
+		panel := w.inspector.visible(wide && w.view == roundtableViewChat)
 		detailGraph := graph
-		if w.view == roundtableViewChat {
-			switch {
-			case w.page != nil:
-				detailGraph = w.historyGraph()
-			default:
-				if prefix := w.liveTurnPrefix(c, shell, snapshot); len(prefix) != 0 {
-					context := snapshot
-					context.Messages = slices.Concat(prefix, snapshot.Messages)
-					detailGraph = roundtable.BuildTaskGraph(context)
-					detailGraph = graphWithFullInputs(w.meeting.room, detailGraph, context.Messages)
-				} else if snapshot.ActiveTask.ID != "" || slices.ContainsFunc(snapshot.Messages, func(message roundtable.Message) bool {
-					return message.Task != nil && (message.Role == "task" || message.Task.NoAnswer || message.ToolOnly)
-				}) {
-					detailGraph = roundtable.BuildTaskGraph(snapshot)
-					detailGraph = graphWithFullInputs(w.meeting.room, detailGraph, snapshot.Messages)
-				}
+		if (w.view == roundtableViewChat || w.view == roundtableViewGraph) && w.page == nil {
+			if prefix := w.liveTurnPrefix(c, shell, snapshot); len(prefix) != 0 {
+				context := snapshot
+				context.Messages = slices.Concat(prefix, snapshot.Messages)
+				graph = roundtable.BuildInteractionGraph(context)
+				detailGraph = graphWithFullInputs(w.meeting.room, graph, context.Messages)
+			} else if snapshot.ActiveTask.ID != "" || len(snapshot.ParallelTasks) > 0 || slices.ContainsFunc(snapshot.Messages, func(message roundtable.Message) bool {
+				return message.Task != nil && (message.Role == "task" || message.Task.NoAnswer || message.ToolOnly)
+			}) {
+				detailGraph = graphWithFullInputs(w.meeting.room, graph, snapshot.Messages)
 			}
 		}
 		ui.Row(c.Key("meeting-body")).FillWidth().Grow(1).MinHeight(0).AlignItems(ui.Stretch).Children(func() {
@@ -260,7 +266,10 @@ func (w *roundtableWindow) render(c *ui.Context) {
 						if panel {
 							graphWidth -= w.inspectorWidth(width)
 						}
-						w.graphView(c, graph, graphWidth)
+						if w.page != nil {
+							snapshot.Messages = w.page
+						}
+						w.graphView(c, graph, snapshot, graphWidth)
 						return
 					}
 					if w.view == roundtableViewBlackboard {
@@ -368,8 +377,11 @@ func (w *roundtableWindow) graphTabs(c *ui.Context, graph roundtable.Graph) {
 			}
 			button.Children(func() { ui.Text(c, label).FontSize(12).FontWeight(600).TextColor(ink).SingleLine() })
 			if button.Clicked() && !selected {
+				if mode == roundtableViewGraph {
+					w.graphSection = roomTimeline
+				}
+				w.inspector.switchView(w.view, mode)
 				w.view = mode
-				w.inspector.switchView(mode)
 				w.selectMember("")
 			}
 		}
@@ -421,6 +433,11 @@ func (w *roundtableWindow) header(c *ui.Context, snapshot roundtable.Snapshot, p
 				w.post(w.meeting.room.Stop)
 			}
 		}
+		if w.view == roundtableViewChat && !panel && roundtableIconButton(c, "show-members", uiicons.UsersRound(), locales.RoundtableMemberPanel(), p).Clicked() {
+			w.inspector.setVisible(true)
+			w.inspector.inviting = false
+			w.selectMember("")
+		}
 		if roundtableIconButton(c, "meeting-actions", iconMore, locales.RoundtableMeetingActions(), p).Expanded(w.drawer == meetingDrawerActions).Clicked() {
 			w.openDrawer(meetingDrawerActions)
 		}
@@ -448,7 +465,8 @@ func (w *roundtableWindow) confirmClearMeeting(c *ui.Context) {
 					w.err = err.Error()
 					return
 				}
-				w.lastUserMessage, w.graphSel, w.pinsExpanded = "", "", false
+				w.lastActivity, w.graphSel, w.pinsExpanded = "", "", false
+				w.resetTimeline()
 				w.viewGeneration++
 				w.pageGraph = roundtable.Graph{}
 				w.page, w.pageCursors, w.err = nil, nil, ""
@@ -462,19 +480,20 @@ func (w *roundtableWindow) confirmClearMeeting(c *ui.Context) {
 func (w *roundtableWindow) transcript(c *ui.Context, snapshot roundtable.Snapshot, graph roundtable.Graph) {
 	p := w.pal
 	snapshot.Messages = w.historyPage(c, snapshot)
-	follow := w.page == nil && w.scroll.Y >= w.scroll.MaxY-2
 	if w.page == nil {
-		for index := len(snapshot.Messages) - 1; index >= 0; index-- {
-			message := snapshot.Messages[index]
-			if message.Role != "user" {
-				continue
-			}
-			if follow && message.ID != w.lastUserMessage {
-				w.scroll.Y = math.MaxFloat32
-			}
-			w.lastUserMessage = message.ID
-			break
+		activity := snapshot.ActiveTask.ID
+		if count := len(snapshot.Messages); count > 0 {
+			activity += ":" + snapshot.Messages[count-1].ID
 		}
+		for _, message := range snapshot.ParallelTasks {
+			if message.Task != nil {
+				activity += ":" + message.ID + ":" + message.Task.Status
+			}
+		}
+		if activity != w.lastActivity && w.scroll.Y >= w.scroll.MaxY-2 {
+			w.scroll.Y = math.MaxFloat32
+		}
+		w.lastActivity = activity
 	}
 	micaChatViewport(c, &w.transcriptContent, p, &w.a.settings.Prefs, func() {
 		ui.Scroll(c.Key("roundtable-transcript")).TrackScroll(&w.scroll).FillWidth().MinWidth(0).Grow(1).MinHeight(0).
@@ -618,6 +637,40 @@ func (w *roundtableWindow) send() {
 		return
 	}
 	w.clearSentDraft()
+}
+
+func (w *roundtableWindow) submitEdit() {
+	text := w.edit.text
+	if w.meeting == nil || w.meeting.change != meetingMemoryChange || w.edit.busy || strings.TrimSpace(text) == "" || text == w.edit.originalText {
+		return
+	}
+	room := w.meeting.room
+	if !w.edit.active || w.meeting.readOnly || room == nil || room.Busy() {
+		return
+	}
+	target := w.edit.targetID
+	if strings.HasPrefix(strings.TrimSpace(text), "@") {
+		target = room.MentionTarget(text)
+		if target == "" {
+			w.err = locales.RoundtableTargetUnavailable()
+			return
+		}
+	} else if target == "" && strings.HasPrefix(strings.TrimSpace(w.edit.originalText), "@") {
+		w.err = locales.RoundtableTargetUnavailable()
+		return
+	}
+	if err := room.Discuss(w.meeting.group.Topic, text, target); err != nil {
+		w.err = err.Error()
+		return
+	}
+	w.finishSentEdit()
+}
+
+func (w *roundtableWindow) finishSentEdit() {
+	w.edit.stop()
+	w.err = ""
+	w.page, w.pageCursors = nil, nil
+	w.scroll.Y = math.MaxFloat32
 }
 
 func (w *roundtableWindow) clearSentDraft() {

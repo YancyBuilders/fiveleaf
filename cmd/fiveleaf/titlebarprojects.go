@@ -19,12 +19,17 @@ const (
 )
 
 func (a *app) titleBarProjectWidth() float32 {
-	width := titleBarControlMinWidth
-	if a.repository().git.repo != nil {
-		width += 2 * titleBarControlMinWidth
+	var width float32
+	if !a.settings.ProjectTabs {
+		width = titleBarControlMinWidth
 	}
-	if len(a.repositories.contexts) > 1 {
-		width += titleBarControlHeight + 2
+	if a.window.SidebarClosed {
+		if a.repository().git.repo != nil {
+			width += 2 * titleBarControlMinWidth
+		}
+		if len(a.repositories.contexts) > 1 {
+			width += titleBarControlHeight + 2
+		}
 	}
 	if hostOS != "darwin" {
 		width += titleBarControlHeight + 2
@@ -32,19 +37,16 @@ func (a *app) titleBarProjectWidth() float32 {
 	return width
 }
 
-func (a *app) titleBarProjects(c *ui.Context) {
+func (a *app) projectControls(c *ui.Context, inSidebar bool) {
 	p := a.pal
 	m := p.metricsOr()
-	repo := a.repository()
-	name, tip := locales.ProjectPickerTitle(), locales.ProjectPickerTitle()
-	if a.root != "" {
-		name = filepath.Base(hostPath(a.root))
-		tip += " · " + shortenHome(a.root)
-	}
 	button := func(key, name, label, tip string, icon *ui.SVG, disabled bool, width float32) ui.Element {
 		b := ui.ButtonBase(c.Key(key)).Height(titleBarControlHeight).MinWidth(width).MaxWidth(titleBarProjectMaxWidth).Shrink(0).
 			Padding(0, titleBarButtonTextPadding).Gap(4).Radius(m.radius).AlignItems(ui.Center).
 			Label(label).Tooltip(tip).Disabled(disabled)
+		if inSidebar {
+			b.Padding(0, 3).Shrink(1)
+		}
 		if b.Hovered() || b.Pressed() {
 			b.Background(p.hover)
 		}
@@ -54,15 +56,28 @@ func (a *app) titleBarProjects(c *ui.Context) {
 				ui.Icon(c, icon).FontSize(titleBarButtonIconSize).Shrink(0).TextColor(p.muted)
 			}
 			text := ui.Text(c, name).FontSize(m.textBody).SingleLine().Shrink(1).MinWidth(0).TextColor(p.text)
-			if icon == nil {
+			if inSidebar {
+				text.FontSize(m.textSmall).TextColor(p.muted)
+			} else if icon == nil {
 				text.FontSize(m.textBody + titleBarProjectNameBold).FontWeight(m.weightMedium)
 			}
 		})
 		return b
 	}
-	if button("title:project", name, locales.ProjectPickerTitle(), tip, nil, false, titleBarProjectMinWidth).Clicked() {
-		a.post(a.openProjectPicker)
+	if !inSidebar && !a.settings.ProjectTabs {
+		name, tip := locales.ProjectPickerTitle(), locales.ProjectPickerTitle()
+		if a.root != "" {
+			name = filepath.Base(hostPath(a.root))
+			tip += " · " + shortenHome(a.root)
+		}
+		if button("title:project", name, locales.ProjectPickerTitle(), tip, nil, false, titleBarProjectMinWidth).Clicked() {
+			a.post(a.openProjectPicker)
+		}
 	}
+	if !inSidebar && !a.window.SidebarClosed {
+		return
+	}
+	repo := a.repository()
 	if len(a.repositories.contexts) > 1 {
 		label := locales.RepositorySelect() + " " + repo.label()
 		if a.iconButton(c.Key("title:repository"), iconFolderGit, label, false).Clicked() {

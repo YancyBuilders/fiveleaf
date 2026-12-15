@@ -18,13 +18,46 @@ func checkFetchCounts(t *testing.T, tt *ui.Tester, behind, ahead string) {
 	if !ok {
 		t.Fatal("missing Fetch button")
 	}
-	left := fetch.X
+	status, ok := tt.Find(locales.ScmRemoteActions())
+	if !ok || status.X < fetch.X+fetch.W-1 {
+		t.Fatalf("sync menu %v must follow Fetch %v", status, fetch)
+	}
+	left := status.X
 	for _, text := range []string{behind, ahead} {
+		if text == "" {
+			continue
+		}
 		bounds, ok := tt.Find(text)
-		if !ok || bounds.W <= 0 || bounds.X < left || bounds.X+bounds.W > fetch.X+fetch.W || bounds.Y < fetch.Y || bounds.Y+bounds.H > fetch.Y+fetch.H {
-			t.Fatalf("%q at %v (shown %v) is not in order inside Fetch %v", text, bounds, ok, fetch)
+		if !ok || bounds.W <= 0 || bounds.X < left || bounds.X+bounds.W > status.X+status.W || bounds.Y < status.Y || bounds.Y+bounds.H > status.Y+status.H {
+			t.Fatalf("%q at %v (shown %v) is not in order inside sync menu %v", text, bounds, ok, status)
 		}
 		left = bounds.X + bounds.W
+	}
+}
+
+func TestFetchRetryUpdatesStatus(t *testing.T) {
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	hs := newHarness(t, false)
+	run := hs.gitRepo()
+	remote := filepath.Join(t.TempDir(), "remote.git")
+	run("remote", "add", "origin", remote)
+	hs.settleGit()
+	ctx := hs.a.repository()
+	ctx.fetch()
+	ctx.fetch()
+	if !ctx.git.fetching || ctx.git.pending != 1 {
+		t.Fatal("a second click should not start another fetch")
+	}
+	hs.settleGit()
+	if ctx.git.fetching || ctx.git.fetchError == "" || !ctx.git.lastFetch.IsZero() || !strings.Contains(ctx.git.fetchTip(), locales.ScmFetchFailed()) {
+		t.Fatalf("unexpected failure state: %s", ctx.git.fetchTip())
+	}
+	gitIn(t, filepath.Dir(remote), "init", "-q", "--bare", "-b", "main", remote)
+	ctx.fetch()
+	hs.settleGit()
+	if ctx.git.fetching || ctx.git.fetchError != "" || ctx.git.lastFetch.IsZero() {
+		t.Fatalf("unexpected retry state: %s", ctx.git.fetchTip())
 	}
 }
 
@@ -54,20 +87,38 @@ func TestGitSyncCountsInFetchButton(t *testing.T) {
 		t.Fatalf("the title bar still has the Fetch action at %v", r)
 	}
 	openSCM(hs)
-	checkFetchCounts(t, tt, "↓0", "↑8")
+	if tt.HasText("↓0") || tt.HasText(locales.ScmSynced()) {
+		t.Fatal("a branch ahead of upstream should only show outgoing commits")
+	}
 	peer := filepath.Join(t.TempDir(), "peer")
 	gitIn(t, filepath.Dir(peer), "clone", "-q", remote, peer)
 	gitIn(t, peer, "commit", "-q", "--allow-empty", "-m", "remote change")
 	gitIn(t, peer, "push", "-q")
-	if err := tt.Click("↑8"); err != nil {
+	if err := tt.Click(locales.CmdGitFetch()); err != nil {
 		t.Fatal(err)
 	}
 	hs.settleGit()
-	if len(a.errors) > 0 || a.git.pending != 0 || ctx.git.status.Behind != 1 || ctx.git.status.Ahead != 8 {
-		t.Fatalf("clicking the counts did not fetch the new remote commit: %+v, errors %q", ctx.git.status, a.errors)
+	if len(a.errors) > 0 || a.git.pending != 0 || ctx.git.status.Behind != 1 || ctx.git.status.Ahead != 8 || ctx.git.lastFetch.IsZero() || ctx.git.fetching {
+		t.Fatalf("Fetch did not update upstream status: %+v, errors %q", ctx.git.status, a.errors)
 	}
 	checkFetchCounts(t, tt, "↓1", "↑8")
 	hs.shot("scm-fetch-counts")
+	if button, found := tt.Find(locales.ScmRemoteActions()); found {
+		tt.ClickAt(button.X+button.W/2, button.Y+button.H/2)
+		if len(tt.Menu()) != 0 || ctx.git.pending != 0 {
+			t.Fatal("diverged branches must not trigger a menu or a Git operation")
+		}
+	}
+	if a.confirm == nil || a.confirm.title != locales.ScmSyncChanges() {
+		t.Fatal("expected confirmation before merging and pushing")
+	}
+	accept := a.confirm.run
+	a.confirm = nil
+	accept()
+	hs.settleGit()
+	if len(a.errors) > 0 || ctx.git.status.Behind != 0 || ctx.git.status.Ahead != 0 {
+		t.Fatalf("confirmed sync failed: %+v, errors %q", ctx.git.status, a.errors)
+	}
 	a.openFile(hs.path("main.go"), false)
 	const narrow = 220
 	tt.SetSize(narrow, 300)
@@ -77,6 +128,44 @@ func TestGitSyncCountsInFetchButton(t *testing.T) {
 	}
 	tt.SetSize(1200, 760)
 	hs.settleGit()
+}
+
+func TestScmDirectSyncActions(test *testing.T) {
+	test.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	test.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	fixture := newHarness(test, false)
+	run := fixture.gitRepo()
+	remote := test.TempDir()
+	gitIn(test, remote, "init", "-q", "--bare", "-b", "main")
+	run("remote", "add", "origin", remote)
+	run("push", "-qu", "origin", "main")
+	run("commit", "-q", "--allow-empty", "-m", "outgoing")
+	fixture.settleGit()
+	openSCM(fixture)
+	clickSync := func() {
+		test.Helper()
+		if err := fixture.tt.Click(locales.ScmRemoteActions()); err != nil {
+			test.Fatal(err)
+		}
+		fixture.settleGit()
+		state := fixture.a.git.status
+		if len(fixture.tt.Menu()) != 0 || state.Ahead != 0 || state.Behind != 0 || len(fixture.a.errors) > 0 {
+			test.Fatalf("expected direct sync, got %+v, errors %v", state, fixture.a.errors)
+		}
+	}
+	clickSync()
+	peer := filepath.Join(test.TempDir(), "peer")
+	gitIn(test, filepath.Dir(peer), "clone", "-q", remote, peer)
+	gitIn(test, peer, "commit", "-q", "--allow-empty", "-m", "incoming")
+	gitIn(test, peer, "push", "-q")
+	if err := fixture.tt.Click(locales.CmdGitFetch()); err != nil {
+		test.Fatal(err)
+	}
+	fixture.settleGit()
+	if fixture.a.git.status.Behind != 1 {
+		test.Fatal("expected one incoming commit")
+	}
+	clickSync()
 }
 
 func pushFromSCM(t *testing.T, hs *harness) {

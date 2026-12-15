@@ -16,13 +16,29 @@ import (
 
 func (w *roundtableWindow) messageFlow(c *ui.Context, snapshot roundtable.Snapshot, graph roundtable.Graph, latestPage bool) {
 	messages := snapshot.Messages
+	if latestPage && snapshot.Busy {
+		messages = slices.Clip(messages)
+		addTask := func(task roundtable.Message) {
+			if task.ID != "" && task.Task != nil && !slices.ContainsFunc(messages, func(message roundtable.Message) bool { return message.ID == task.ID }) {
+				messages = append(messages, task)
+			}
+		}
+		addTask(snapshot.ActiveTask)
+		for _, task := range snapshot.ParallelTasks {
+			addTask(task)
+		}
+	}
 	if len(messages) == 0 {
 		return
 	}
 	flow := ui.Column(c.Key("message-flow")).FillWidth().MinWidth(0).Gap(14)
-	topics := w.flowTopics(flow, snapshot, latestPage)
+	var topics map[string]int
+	if len(snapshot.Messages) > 0 {
+		topics = w.flowTopics(flow, snapshot, latestPage)
+	}
 	flow.Children(func() {
 		date := ""
+		var incoming meetingDispatch
 		for index, message := range messages {
 			when := message.Time.Local()
 			if key := when.Format("2006-01-02"); !message.Time.IsZero() && key != date {
@@ -32,7 +48,7 @@ func (w *roundtableWindow) messageFlow(c *ui.Context, snapshot roundtable.Snapsh
 			if number := topics[message.ID]; number > 0 {
 				w.topicDivider(c, number, message)
 			}
-			w.messageTurn(c, message, messages[:index], graph)
+			var dispatch meetingDispatch
 			if task := message.Task; message.Role == "assistant" && task != nil && task.Stage == roundtable.Coordinate && task.Status == roundtable.Completed && !task.NoAnswer {
 				var adjacentID string
 				switch {
@@ -43,7 +59,16 @@ func (w *roundtableWindow) messageFlow(c *ui.Context, snapshot roundtable.Snapsh
 				case len(w.pageCursors) > 0:
 					adjacentID = w.pageCursors[len(w.pageCursors)-1].ID
 				}
-				w.dispatchStrip(c, message, graph, adjacentID)
+				dispatch = w.taskDispatch(message, graph, adjacentID)
+				if index+1 < len(messages) && dispatch.next.ID != "" && dispatch.next.ID == adjacentID && messages[index+1].Task != nil {
+					incoming = dispatch
+					continue
+				}
+			}
+			w.messageTurn(c, message, messages[:index], graph, incoming)
+			incoming = meetingDispatch{}
+			if dispatch.label != "" {
+				w.dispatchStrip(c, dispatch)
 			}
 		}
 		last := messages[len(messages)-1]
@@ -83,15 +108,25 @@ func (w *roundtableWindow) topicDivider(c *ui.Context, number int, message round
 	})
 }
 
-func (w *roundtableWindow) messageTurn(c *ui.Context, message roundtable.Message, before []roundtable.Message, graph roundtable.Graph) {
+func (w *roundtableWindow) messageTurn(c *ui.Context, message roundtable.Message, before []roundtable.Message, graph roundtable.Graph, incoming meetingDispatch) {
 	human, conclusion := message.Role == "user", meetingFlowConclusion(message)
+	task := message.Task
+	running := task != nil && task.Status == roundtable.Running
+	card := !human && task != nil && (running || incoming.label != "" || task.Stage == roundtable.Work || task.Stage == roundtable.Direct && task.Assignment != "")
 	turn := ui.Row(c.Key("turn:" + message.ID)).FillWidth().MinWidth(0).AlignItems(ui.Start)
 	if human {
 		turn.Justify(ui.End)
 	}
 	turn.Children(func() {
 		body := ui.Column(c.Key("message-body")).FillWidth().MaxWidth(620).MinWidth(0).Gap(5)
-		if !conclusion && len(message.Text) < 240 && !strings.Contains(message.Text, "\n") && (message.Task == nil || message.Task.Status == roundtable.Completed && !message.Task.NoAnswer) {
+		if card {
+			body.Padding(10, 12).Gap(7).Radius(10).Border(1, w.pal.border).Background(materialOf(c).insetColor(w.pal.editor))
+			if running {
+				body.BorderColor(mix(w.pal.border, roomTrackInk(w.pal), 0.55))
+			}
+		} else if w.editingMessage(message) {
+			body.MaxWidth(550)
+		} else if !conclusion && len(message.Text) < 240 && !strings.Contains(message.Text, "\n") && (message.Task == nil || message.Task.Status == roundtable.Completed && !message.Task.NoAnswer) {
 			width, _ := c.MeasureText(0, ui.Span{Text: message.Text, Size: w.a.settings.FontSize})
 			minimum := float32(260)
 			if human {
@@ -100,17 +135,69 @@ func (w *roundtableWindow) messageTurn(c *ui.Context, message roundtable.Message
 			body.MaxWidth(min(620, max(minimum, width+34)))
 		}
 		body.Children(func() {
-			w.messageAuthor(c, message, human)
-			if conclusion {
-				w.conclusionCard(c, message, before, graph)
-			} else {
-				w.messageBubble(c, message, human)
+			w.messageAuthor(c, message, human, incoming, card)
+			if card {
+				assignment := cmp.Or(task.Assignment, incoming.assignment)
+				if message.AgentID == roundtable.ModeratorID && running && (task.Stage == roundtable.Coordinate || task.Stage == roundtable.Conclusion) {
+					assignment = meetingChairAction(task.Stage, taskSource(graph, message.ID))
+				}
+				if assignment != "" {
+					ui.Text(c.Key("task-brief"), taskBrief(assignment)).FillWidth().MinWidth(0).MaxLines(2).FontSize(12).LineHeight(1.4).
+						TextColor(mix(w.pal.muted, w.pal.text, 0.42)).Tooltip(assignment)
+				}
 			}
+			target := float32(1)
+			if running {
+				target = 0
+			}
+			progress := body.Animate("task-reply", target, motionMove)
+			if running {
+				return
+			}
+			reply := ui.Column(c.Key("reply")).FillWidth().MinWidth(0).Opacity(0.35 + progress*0.65)
+			if card {
+				reply.BorderWidth(1, 0, 0, 0).BorderColor(w.pal.border).Padding(8, 0, 0, 0)
+			}
+			reply.Children(func() {
+				if !conclusion && w.editingMessage(message) {
+					w.a.messageEditor(c, &w.edit, 620)
+				} else if conclusion {
+					w.conclusionCard(c, message, before, graph)
+				} else {
+					w.messageBubble(c, message, human, card)
+				}
+			})
 		})
 	})
 }
 
-func (w *roundtableWindow) messageAuthor(c *ui.Context, message roundtable.Message, human bool) {
+func taskBrief(text string) string {
+	first, _, _ := strings.Cut(strings.TrimSpace(text), "\n")
+	return ellipsize(strings.TrimSpace(first), 100)
+}
+
+func taskSource(graph roundtable.Graph, id string) *roundtable.GraphNode {
+	for _, edge := range graph.Edges {
+		if edge.Kind == roundtable.GraphHandoff && edge.To == id {
+			if index := slices.Index(graph.Order, edge.From); index >= 0 {
+				return &graph.Nodes[index]
+			}
+		}
+	}
+	return nil
+}
+
+func meetingChairAction(stage string, source *roundtable.GraphNode) string {
+	if stage == roundtable.Conclusion {
+		return locales.RoundtableActivitySummarize()
+	}
+	if source != nil {
+		return locales.RoundtableActivityReview(cmp.Or(source.Name, source.AgentID))
+	}
+	return locales.RoundtableActivityCoordinate()
+}
+
+func (w *roundtableWindow) messageAuthor(c *ui.Context, message roundtable.Message, human bool, incoming meetingDispatch, card bool) {
 	p := w.pal
 	speaker := w.chatSpeaker(message.AgentID, message.Name)
 	name := cmp.Or(message.Name, speaker.Name, message.AgentID)
@@ -132,13 +219,15 @@ func (w *roundtableWindow) messageAuthor(c *ui.Context, message roundtable.Messa
 			default:
 				meetingDot(c, p, speaker)
 			}
-			ui.Text(c, name).FontSize(12).FontWeight(600).TextColor(p.text).MinWidth(0)
+			ui.Text(c, cmp.Or(incoming.label, name)).FontSize(12).FontWeight(600).TextColor(p.text).MinWidth(0)
 		}
 		if !human && message.AgentID != "" {
-			author := ui.ButtonBase(c.Key("speaker")).Label(name).Tooltip(locales.RoundtableMemberTasks(name)).AlignItems(ui.Center).Gap(5).MaxWidthPercent(100).MinWidth(0).Cursor(ui.CursorPointer)
+			author := ui.ButtonBase(c.Key("speaker")).Label(cmp.Or(incoming.label, name)).Tooltip(cmp.Or(incoming.assignment, locales.RoundtableMemberTasks(name))).AlignItems(ui.Center).Gap(5).MaxWidthPercent(100).MinWidth(0).Cursor(ui.CursorPointer)
 			author.Children(identity)
 			if author.Clicked() {
-				if message.Task != nil {
+				if incoming.label != "" {
+					w.openNodeDrawer(message.ID)
+				} else if message.Task != nil {
 					w.openMeetingMessage(message)
 				} else {
 					w.selectMember(message.AgentID)
@@ -161,7 +250,27 @@ func (w *roundtableWindow) messageAuthor(c *ui.Context, message roundtable.Messa
 		if task := message.Task; task != nil && meetingReadOnlyTools(task.Tools) {
 			meetingChip(c, locales.RoundtableReadOnly(), p.muted, p.hover)
 		}
-		if !message.Time.IsZero() {
+		if card {
+			ui.Spacer(c).MinWidth(0)
+			task := message.Task
+			status, ink := taskStatusLabel(task.Status), nodeDrawerStatusInk(p, task.Status)
+			if task.Status == roundtable.Running {
+				status, ink = locales.RoundtableInProgress(), roomTrackInk(p)
+				if w.meeting.chatTask == message.ID && w.meeting.chat != nil && len(w.meeting.chat.permissions) > 0 {
+					status, ink = locales.AgentTaskApproval(), p.modifiedFg
+				}
+				ui.Spinner(c).Size(11, 11).Shrink(0)
+			} else if task.Status == roundtable.Completed {
+				ui.Icon(c, iconCheck).FontSize(12).TextColor(ink).Shrink(0)
+			}
+			ui.Text(c, status).FontSize(11).FontWeight(550).TextColor(ink).SingleLine()
+			if !task.Finished.IsZero() {
+				ui.Text(c, meetingElapsed(message.Time, task.Finished)).FontSize(10.5).FontFeatures("tnum").TextColor(p.muted).SingleLine()
+			}
+			if incoming.label != "" && roundtableIconButton(c, "source", iconFileText, locales.RoundtableActivitySource(incoming.sender), p).Size(17, 17).Clicked() {
+				w.openNodeDrawer(incoming.sourceID)
+			}
+		} else if !message.Time.IsZero() {
 			ui.Text(c, message.Time.Local().Format("15:04")).FontSize(10).FontFeatures("tnum").TextColor(p.muted).Tooltip(dateTime(message.Time.Local())).Shrink(0)
 		}
 		canPin := !message.ToolOnly && (human || message.Role == "assistant") && message.Text != "" && message.ID != ""
@@ -172,6 +281,15 @@ func (w *roundtableWindow) messageAuthor(c *ui.Context, message roundtable.Messa
 		}
 		if canPin && !w.meeting.readOnly && w.meeting.room != nil && roundtableIconButton(c, "pin-memory", meetingPinIcon, locales.RoundtablePinToMemory(), p).Size(17, 17).Disabled(w.meeting.room.Busy()).Clicked() {
 			w.beginMemoryNote(message)
+		}
+		if human && !w.edit.active && !message.HumanConclusion && !message.ToolOnly && message.ID != "" && !w.meeting.readOnly {
+			canEdit := w.meeting.room != nil && w.meeting.change == meetingMemoryChange && !w.meeting.room.Busy()
+			editButton := w.a.messageEditButton(c, canEdit, func() {
+				w.startEditing(message)
+			})
+			if !row.Hovered() && !row.FocusWithin() {
+				editButton.Opacity(0)
+			}
 		}
 	})
 }
@@ -251,11 +369,16 @@ func (w *roundtableWindow) dispatchTarget(text string, work []roundtable.GraphNo
 	return target, assignment
 }
 
-func (w *roundtableWindow) dispatchStrip(c *ui.Context, message roundtable.Message, graph roundtable.Graph, adjacentID string) {
+type meetingDispatch struct {
+	label, sender, sourceID, assignment string
+	next                                roundtable.GraphNode
+}
+
+func (w *roundtableWindow) taskDispatch(message roundtable.Message, graph roundtable.Graph, adjacentID string) meetingDispatch {
 	work := meetingDispatchWork(graph, message, adjacentID)
 	target, assignment := w.dispatchTarget(message.Text, work)
 	if target.ID == "" || assignment == "" {
-		return
+		return meetingDispatch{}
 	}
 	var next roundtable.GraphNode
 	for _, node := range work {
@@ -264,11 +387,16 @@ func (w *roundtableWindow) dispatchStrip(c *ui.Context, message roundtable.Messa
 			break
 		}
 	}
+	sender := w.meeting.memberLabel(w.chatSpeaker(message.AgentID, message.Name))
+	label := locales.RoundtableDispatchTarget(sender, w.meeting.memberLabel(target))
+	return meetingDispatch{label: label, sender: sender, sourceID: message.ID, assignment: assignment, next: next}
+}
+
+func (w *roundtableWindow) dispatchStrip(c *ui.Context, dispatch meetingDispatch) {
+	next, label, assignment := dispatch.next, dispatch.label, dispatch.assignment
 	linked := next.ID != ""
 	p := w.pal
-	sender := w.chatSpeaker(message.AgentID, message.Name)
-	label := locales.RoundtableDispatchTarget(w.meeting.memberLabel(sender), w.meeting.memberLabel(target))
-	strip := ui.ButtonBase(c.Key("dispatch:"+message.ID)).Label(label).Tooltip(assignment).Disabled(!linked).
+	strip := ui.ButtonBase(c.Key("dispatch:"+dispatch.sourceID)).Label(label).Tooltip(assignment).Disabled(!linked).
 		FillWidth().MinWidth(0).Wrap().Gap(7).AlignItems(ui.Center).Padding(6, 9).BorderWidth(0, 0, 0, 2).BorderColor(p.accentDim).Radius(0, 6, 6, 0)
 	from := p.accent.Alpha(0.09)
 	if linked {

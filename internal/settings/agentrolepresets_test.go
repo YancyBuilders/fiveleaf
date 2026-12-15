@@ -42,3 +42,14 @@ func TestAgentRolePresetsRoundTrip(t *testing.T) {
 		t.Fatal("conflict partially imported")
 	}
 }
+
+func TestLegacyDeploymentPresetStillLoads(t *testing.T) {
+	prefs := Default().Prefs
+	if err := prefs.Set("agentRolePresets", []byte(`{"deploy":{"agent":"local","model":"stable","prompt":"Saved deployment prompt"}}`)); err != nil {
+		t.Fatalf("legacy deployment settings no longer load: %v", err)
+	}
+	got := prefs.AgentRolePresets["deploy"]
+	if got.Agent != "local" || got.Model != "stable" || got.Prompt == nil || *got.Prompt != "Saved deployment prompt" {
+		t.Fatalf("legacy deployment override changed: %+v", got)
+	}
+}

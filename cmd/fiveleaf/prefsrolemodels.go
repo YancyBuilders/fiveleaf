@@ -62,9 +62,7 @@ func (w *prefsWindow) loadRoleModels(sv ui.Services, d *prefRoleDraft, provider 
 	}()
 }
 
-func (w *prefsWindow) roleModelControl(c *ui.Context, d *prefRoleDraft) {
-	provider := findChatProvider(d.agent, (&app{settings: w.m.s}).agentProviders())
-	models := &d.models
+func (models *prefRoleModels) poll(provider agentProvider) {
 	if models.provider != nil && !reflect.DeepEqual(*models.provider, provider) {
 		models.clear()
 	}
@@ -78,6 +76,12 @@ func (w *prefsWindow) roleModelControl(c *ui.Context, d *prefRoleDraft) {
 		}
 	default:
 	}
+}
+
+func (w *prefsWindow) roleModelControl(c *ui.Context, d *prefRoleDraft) {
+	provider := findChatProvider(d.agent, (&app{settings: w.m.s}).agentProviders())
+	models := &d.models
+	models.poll(provider)
 	choices := models.choices
 	canLoad := provider.config.Command != "" && !provider.config.Disabled && provider.config.EffectiveProtocol() == "acp" && provider.config.Validate() == nil
 	if canLoad && len(choices) == 0 {
@@ -87,7 +91,7 @@ func (w *prefsWindow) roleModelControl(c *ui.Context, d *prefRoleDraft) {
 		ui.Text(c, locales.AgentModel()).FontSize(11.5).TextColor(w.pal.muted)
 		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 			if len(choices) == 0 || models.manual {
-				ui.TextInput(c.Key("id"), &d.model).Label(locales.PrefsRoleModel()).Placeholder(locales.AgentDefaultModel()).Grow(1).MinWidth(0).FontSize(12).Disabled(d.agent == "")
+				w.settingsField(ui.TextInput(c.Key("id"), &d.model)).Label(locales.PrefsRoleModel()).Placeholder(locales.AgentDefaultModel()).Grow(1).MinWidth(0).Disabled(d.agent == "")
 				if len(choices) > 0 && w.iconButton(c, "choices", iconList, locales.AgentModel(), w.pal.accent, false) {
 					models.manual = false
 				}
@@ -108,7 +112,7 @@ func (w *prefsWindow) roleModelControl(c *ui.Context, d *prefRoleDraft) {
 					}
 				}
 				labels = append(labels, locales.PrefsRoleManualModel())
-				if ui.Combobox(c.Key("choices"), &chosen, labels).Label(locales.PrefsRoleModel()).Grow(1).MinWidth(0).FontSize(12).Changed() {
+				if w.settingsField(ui.Combobox(c.Key("choices"), &chosen, labels)).Label(locales.PrefsRoleModel()).Grow(1).MinWidth(0).Changed() {
 					switch index := slices.Index(labels, chosen); {
 					case index == 0:
 						d.model = ""
@@ -132,6 +136,11 @@ func (w *prefsWindow) roleModelControl(c *ui.Context, d *prefRoleDraft) {
 }
 
 func (w *prefsWindow) agentModelFields(c *ui.Context, d *prefRoleDraft, empty string) {
+	w.roleAgentField(c, d, empty)
+	w.roleModelControl(c, d)
+}
+
+func (w *prefsWindow) roleAgentField(c *ui.Context, d *prefRoleDraft, empty string) {
 	ui.Column(c.Key("agent")).Gap(4).Children(func() {
 		ui.Text(c, locales.PrefsRoleAgent()).FontSize(11.5).TextColor(w.pal.muted)
 		choices := w.roleAgentChoices(d.agent)
@@ -143,7 +152,7 @@ func (w *prefsWindow) agentModelFields(c *ui.Context, d *prefRoleDraft, empty st
 				chosen = choice.name
 			}
 		}
-		selectAgent := ui.Select(c.Key("input"), &chosen, labels).FillWidth().FontSize(12).Label(locales.PrefsRoleAgent())
+		selectAgent := w.settingsField(ui.Select(c.Key("input"), &chosen, labels)).FillWidth().Label(locales.PrefsRoleAgent())
 		if d.focus {
 			selectAgent.Focus().ScrollIntoView()
 			d.focus = false
@@ -158,5 +167,4 @@ func (w *prefsWindow) agentModelFields(c *ui.Context, d *prefRoleDraft, empty st
 			ui.Text(c, locales.AgentRoleUnavailable()).FontSize(11).TextColor(w.pal.muted)
 		}
 	})
-	w.roleModelControl(c, d)
 }

@@ -120,7 +120,8 @@ func TestColdLanguageServerFormatOnSave(t *testing.T) {
 func TestFormatOnSaveSwitchPreservesLanguageChoices(t *testing.T) {
 	ph := newPrefsHarness(t)
 	ph.a.settings.FormatOnSave = map[string]bool{"go": true, "json": false}
-	prefsAgentClick(t, ph, prefSection(settings.CatPlugins))
+	prefsAgentClick(t, ph, prefSection(settings.CatEditor))
+	prefsAgentClick(t, ph, locales.PrefTabFormatting())
 	for _, on := range []bool{true, false} {
 		prefsAgentClick(t, ph, locales.FormatAllLanguages())
 		rules := ph.a.settings.FormatOnSave

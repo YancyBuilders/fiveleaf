@@ -48,6 +48,9 @@ const (
 // sessionsState is the Sessions view: its query, which folders, the
 // sessions read and those running in a FiveLeaf terminal.
 type sessionsState struct {
+	welcomeKey   sessionsKey
+	welcomeRows  []agents.Session
+	readHome     string
 	meetingList  meetingSidebarState
 	query        string
 	harness      agents.Harness
@@ -168,6 +171,14 @@ func (a *app) agentEnv() *agents.Env {
 func (a *app) readSessions() {
 	st := &a.sessions
 	root := a.root
+	home, _ := os.UserHomeDir()
+	if st.readHome != home {
+		st.readHome = home
+		st.read.Expire()
+		st.loaded = false
+		st.sessions = nil
+		st.version++
+	}
 	if st.read.Start(root, sessionsEvery) {
 		e := a.agentEnv()
 		version := st.version
@@ -904,9 +915,9 @@ func (a *app) sessionsView(c *ui.Context) {
 	rows := a.keepChoice(a.sessionLines(a.sessionRows(), now), now)
 	a.sessionLooks()
 	queryKeys := false
-	ui.Column(c).Padding(0, 12, 6, 12).Gap(6).Children(func() {
+	ui.Column(c).Padding(4, 12, 6, 12).Gap(8).Children(func() {
 		a.sessionsActions(c)
-		in := a.searchField(c, "sessions-query", &st.query, locales.SessionsFind(), &st.input, nil)
+		in := a.searchFieldWithIcon(c, "sessions-query", &st.query, locales.SessionsFind(), &st.input, iconSearch, nil)
 		queryKeys = in.Focused()
 		in.OnTextKey(func(k ui.TextKey) bool {
 			if (k.Key != ui.KeyHome && k.Key != ui.KeyEnd) || k.Mods != endsMods() {
@@ -1113,8 +1124,8 @@ func (a *app) sessionsView(c *ui.Context) {
 // sessionsHeadH is the height of the head of a day, and sessionRowH of a
 // session's row.
 const (
-	sessionsHeadH = 26
-	sessionRowH   = 40
+	sessionsHeadH = 30
+	sessionRowH   = 52
 	// sessionWhyH is how much taller a row is that says why the query
 	// found it.
 	sessionWhyH = 15
@@ -1123,7 +1134,7 @@ const (
 	sessionIconSize = 12
 	// sessionRowGap is the room between rows, so that the chosen row and
 	// the one under the pointer read as two.
-	sessionRowGap = 2
+	sessionRowGap = 4
 )
 
 // sessionsHead heads the sessions of a day, with how many there are. It
@@ -1133,14 +1144,16 @@ func (a *app) sessionsHead(c *ui.Context, r sessionLine, now time.Time) bool {
 	p := a.pal
 	label, open := r.day.name(), !a.sessions.collapsed[r.day]
 	head := ui.ButtonBase(c).Row().Grow(1).Height(sessionsHeadH).Padding(4, 6, 0, 6).AlignItems(ui.Center).Gap(6).
-		Background(p.chrome).Label(label).Description(locales.SessionsCount(r.count)).Expanded(open).Disabled(!r.gone.IsZero()).Cursor(ui.CursorPointer)
+		Label(label).Description(locales.SessionsCount(r.count)).Expanded(open).Disabled(!r.gone.IsZero()).Cursor(ui.CursorPointer)
 	a.openShut(c, head, r, sessionsHeadH, now)
+	overlay := ui.Transparent
 	if head.Hovered() || head.FocusVisible() {
-		head.Background(p.hover.Over(p.chrome))
+		overlay = p.hover
 	}
+	head.Radius(6).Background(overlay)
 	head.Children(func() {
 		chevron(c, open).FontSize(11).TextColor(p.muted).Shrink(0)
-		size, spacing := p.titleLook(10.5, 0.4)
+		size, spacing := p.titleLook(12, 0.3)
 		ui.Text(c, p.title(label)).FontSize(size).FontWeight(600).LetterSpacing(spacing).
 			TextColor(p.muted).SingleLine().Shrink(1)
 		ui.Spacer(c)
@@ -1230,7 +1243,7 @@ func (a *app) sessionRow(c *ui.Context, l sessionLine, now time.Time, choice *se
 	if look.why != nil {
 		h += sessionWhyH
 	}
-	row := ui.Row(c).Grow(1).Gap(8).AlignItems(ui.Center).Height(h).Padding(0, 6, 0, 6).Radius(6).Description(look.tip)
+	row := ui.Row(c).Grow(1).Gap(6).AlignItems(ui.Center).Height(h).Padding(0, 8).Radius(8).Description(look.tip)
 	a.openShut(c, row, l, h, now)
 	chosen, keyed := choice != nil, choice != nil && choice.keyed
 	// Of several chosen, those but the choice show the background of the
@@ -1333,7 +1346,7 @@ func (a *app) sessionRow(c *ui.Context, l sessionLine, now time.Time, choice *se
 			// The hover, under the rest, in step with the buttons: it never
 			// leaves them over a row gone plain, nor the other way round.
 			hover := p.hover.Alpha(reveal)
-			row.Draw(func(pt *ui.Painter, r ui.Rect) { pt.Fill(r, hover, 6) })
+			row.Draw(func(pt *ui.Painter, r ui.Rect) { pt.Fill(r, hover, 8) })
 		}
 		// The dot's place is kept for a session that runs in none, so
 		// that rows don't move as one starts or stops.
@@ -1360,8 +1373,14 @@ func (a *app) sessionRow(c *ui.Context, l sessionLine, now time.Time, choice *se
 				on.Draw(func(pt *ui.Painter, r ui.Rect) { liveDot(pt, r, col, pulse, breathe) })
 			})
 		}
-		ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
-			ui.RichText(c, look.title...).FontSize(12.5).SingleLine().ClipX()
+		ui.Column(c).Grow(1).MinWidth(0).Gap(5).Children(func() {
+			title := look.title
+			if chosen && !choice.loose && len(st.words) == 0 && len(title) == 1 {
+				selected := title[0]
+				selected.Color = legible(p.accent.Mix(p.text, 0.32), p.dark, mark.Over(p.chrome), p.chrome)
+				title = []ui.Span{selected}
+			}
+			ui.RichText(c, title...).FontSize(13).SingleLine().ClipX()
 			ui.Row(c).Gap(5).AlignItems(ui.Center).MinWidth(0).Children(func() {
 				// The agent's icon leads, and stays put as the rest moves.
 				ui.Box(c.Key("agent")).Size(sessionIconSize, sessionIconSize).Shrink(0).Children(func() {
@@ -1433,13 +1452,14 @@ func (a *app) choiceMark(c *ui.Context, row ui.Element, choice *sessionChoice, h
 	held := row.Animate("choice-held", unit(choice.held), motionHover)
 	keyed := row.Animate("choice-keyed", unit(choice.keyed), motionHover)
 	loose := row.Animate("choice-loose", unit(choice.loose), motionHover)
-	col := p.active.Alpha((0.5 + 0.5*held) * (1 - loose))
+	col := p.active.Alpha((0.8 + 0.2*held) * (1 - loose))
 	// Draw before the row's children: absolute elements cover their siblings.
 	row.Draw(func(pt *ui.Painter, r ui.Rect) {
 		r.Y, r.H = r.Y+choice.y, h
-		pt.Fill(r, col, 6)
+		pt.Fill(r, col, 8)
+		pt.Fill(ui.Rect{X: r.X + 2, Y: r.Y + (h-24)/2, W: 2, H: 24}, p.accent.Alpha(1-loose), 1)
 		if keyed > 0 {
-			pt.Stroke(r, p.accent.Alpha(0.45*keyed*choice.there*choice.there), 6, 1)
+			pt.Stroke(r, p.accent.Alpha(0.45*keyed*choice.there*choice.there), 8, 1)
 		}
 	})
 	if choice.y != 0 {

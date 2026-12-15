@@ -27,6 +27,36 @@ func chooseMeetingTemplate(t *testing.T, h *roundtableHarness, label string) {
 	h.frames()
 }
 
+func TestDeliveryTeamRetiresDeploymentRole(t *testing.T) {
+	t.Setenv("FIVELEAF_DATA_DIR", t.TempDir())
+	h := newRoundtableHarness(t, nil)
+	h.a.settings.AgentRolePresets = map[string]settings.AgentRoleOverride{"deploy": {Agent: "release", Model: "release-model"}}
+	h.w.newGroup()
+	h.w.topic = "Delivery"
+	h.frames()
+	chooseMeetingTemplate(t, h, locales.TeamDelivery())
+	if len(h.w.selected) != 4 {
+		t.Fatalf("unexpected team: %v", h.w.selected)
+	}
+	h.w.createGroup()
+	if h.w.creating || h.w.meeting == nil {
+		t.Fatalf("create delivery room: %s", h.w.err)
+	}
+	group := h.w.meeting.group
+	book := group.Playbook
+	if book == nil || book.Validate() != nil || len(book.Steps) != 5 {
+		t.Fatalf("unexpected delivery sequence: %+v", book)
+	}
+	for _, step := range book.Steps {
+		if step.RoleID == roundtable.DeployRoleID {
+			t.Fatal("new delivery team still includes retired deployment role")
+		}
+	}
+	if role, ok := roundtable.LookupRoleExact(roundtable.DeployRoleID); !ok || role.Status != roundtable.RoleActive {
+		t.Fatal("historical deployment snapshot cannot be replayed")
+	}
+}
+
 func TestRoundtableTemplatesPrefillAndCreate(t *testing.T) {
 	t.Setenv("FIVELEAF_DATA_DIR", t.TempDir())
 	h := newRoundtableHarness(t, nil)
@@ -80,7 +110,7 @@ func TestRoundtableTemplatesPrefillAndCreate(t *testing.T) {
 	if h.w.announcement == "" {
 		t.Fatal("generate announcement button did not fill the announcement")
 	}
-	clickMeetingCreation(t, h, "工程·实现·中立")
+	clickMeetingCreation(t, h, locales.RoomDeveloper())
 	h.w.autoRoundLimit = 3
 	clickMeetingCreation(t, h, locales.RoundtableCreate())
 	meeting := h.w.meeting
@@ -153,5 +183,23 @@ func TestRoundtableTemplateKeepsUnavailableRoleVisible(t *testing.T) {
 		return member.ID == "roundtable:role_research_analyze_neutral_v1"
 	}) {
 		t.Fatalf("the form could not create the meeting after removing the unavailable role: creating=%t err=%q selected=%+v playbook=%v", h.w.creating, h.w.err, h.w.selected, h.w.playbook)
+	}
+}
+
+func TestCollaborationTeamsDoNotOfferDeployment(t *testing.T) {
+	teams := collaborationTeams[:]
+	if len(teams) != 5 {
+		t.Fatalf("team templates = %d, want 5", len(teams))
+	}
+	for _, team := range teams {
+		for _, member := range team.members {
+			if member == "roundtable:"+roundtable.DeployRoleID {
+				t.Fatal("a new team template still recommends the retired deployment role")
+			}
+		}
+	}
+	delivery := collaborationTeams[4]
+	if len(delivery.playbook) != 5 || delivery.playbook[4] != "role_writer_close_neutral_v1" {
+		t.Fatalf("delivery flow = %v", delivery.playbook)
 	}
 }

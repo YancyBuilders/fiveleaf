@@ -245,19 +245,34 @@ func TestACPUsageStateAcrossModelSelection(t *testing.T) {
 	}
 }
 
+func TestACPUsageOptionalFields(test *testing.T) {
+	client := &Client{ctx: context.Background(), handler: &testHandler{}, sessions: map[string]*sessionState{"known": {}}}
+	var update Update
+	if err := json.Unmarshal([]byte(`{"sessionId":"known","update":{"sessionUpdate":"usage_update","used":10,"size":100,"cost":{"amount":0.01,"currency":"USD"},"_meta":{"fiveleafContext":{"systemTokens":3,"toolsTokens":1.5,"messageTokens":4}}}}`), &update); err != nil {
+		test.Fatal(err)
+	}
+	if err := client.update(update); err != nil {
+		test.Fatal(err)
+	}
+	want := UsageState{Used: 10, Size: 100, Cost: sdk.Cost{Amount: 0.01, Currency: "USD"}, Breakdown: ContextBreakdown{System: 3, Messages: 4}}
+	if got, ok := client.UsageState("known"); !ok || got != want {
+		test.Fatalf("usage = %+v, want %+v", got, want)
+	}
+}
+
 func TestACPUsageIgnoresInvalidReports(t *testing.T) {
 	handler := &testHandler{}
 	c := &Client{ctx: context.Background(), handler: handler, sessions: map[string]*sessionState{"known": {}}}
 	if _, ok := c.UsageState("known"); ok {
 		t.Fatal("unreported usage appeared as an empty context")
 	}
-	for _, report := range []UsageState{{10, 100}, {-1, 100}, {50, 0}, {50, -1}, {150, 100}} {
+	for _, report := range []UsageState{{Used: 10, Size: 100}, {Used: -1, Size: 100}, {Used: 50}, {Used: 50, Size: -1}, {Used: 150, Size: 100}} {
 		if err := c.update(Update{SessionId: "known", Update: sdk.SessionUpdate{UsageUpdate: &sdk.SessionUsageUpdate{
 			SessionUpdate: "usage_update", Used: report.Used, Size: report.Size,
 		}}}); err != nil {
 			t.Fatal(err)
 		}
-		want := UsageState{10, 100}
+		want := UsageState{Used: 10, Size: 100}
 		if report.Used == 150 {
 			want = report
 		}

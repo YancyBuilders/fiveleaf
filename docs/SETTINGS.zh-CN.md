@@ -85,7 +85,6 @@ FIVELEAF_DATA_DIR=~/fiveleaf-test /Applications/FiveLeaf.app/Contents/MacOS/Five
 | `micaIntensity` | `0.8` | 0 到 1，表示背景光影强度 | **设置 → 外观 → 材质 → 云母光影强度** |
 | `micaSpeed` | `1` | 0.25 到 3，以流动速度的倍数表示 | **设置 → 外观 → 材质 → 云母流动速度** |
 | `sidebarRight` | `false` | `true`、`false` | **查看 → 侧边栏位于右侧**、**设置 → 外观 → 布局 → 侧栏在右侧**、侧栏按钮的右键菜单 |
-| `hideToolboxButton` | `false` | `true`、`false` | **设置 → 外观 → 布局 → 隐藏工具箱按钮** |
 | `terminalButtonRight` | `true` | `true`、`false` | **设置 → 外观 → 布局 → 终端按钮在右侧**、终端按钮的右键菜单 |
 | `panelPosition` | `""` | `""`（底部）、`"left"`、`"right"` | **查看 → 面板位置** |
 | `terminalLocation` | `""` | `""`（面板）、`"editor"` | **查看 → 新建终端在编辑器区域打开** |
@@ -121,6 +120,14 @@ FIVELEAF_DATA_DIR=~/fiveleaf-test /Applications/FiveLeaf.app/Contents/MacOS/Five
 | `scmTree` | `false` | `true`、`false` | 源代码管理中的 **平铺列表 / 目录树** |
 | `crashReports` | `""` | `""`（询问）、`"always"`、`"never"` | FiveLeaf 询问时选择 **不再询问** |
 | `plugins` | 无 | 各插件的设置，可用 `"enabled": false` 停用插件 | 设置窗口的 **插件** 页面 |
+| `agentDefaultPermission` | `""` | 新建 ACP 会话跟随 Agent、`read-only` 仅可查看或 `workspace-write` 工作区内修改 | **设置 → Agent → 会话默认权限** |
+| `agentSteps` | `""` | 标准、`compact` 简洁、`detailed` 详细或 `verbose` 完全展开 | **设置 → Agent → 工作步骤展示** |
+| `agentStepCollapse` | `""` | 回答结束后、`nextInput` 下次发送时或 `never` 从不自动收起 | **设置 → Agent → 工作步骤收起时机** |
+| `agentRecommendations` | `false` | 根据本轮操作在本地推荐追问，点击填入草稿 | **设置 → Agent → 个性化推荐** |
+| `agentCodeView` | `true` | 显示轮次导航、项目变更和本轮差异 | **设置 → Agent → 显示代码工作视图** |
+| `agentUsage` | `""` | 简洁模式显示轮次、步数和累计用量，`detailed` 还显示速度和缓存命中率 | **设置 → Agent → 性能与用量** |
+| `agentFilePreview` | `true` | 使用只读标签组跟随文件改动 | **设置 → Agent → 启用新版文件预览** |
+| `agentBusySend` | `""` | 排队发送或 `interrupt` 停止当前回答后发送 | **设置 → Agent → 繁忙时的发送行为** |
 | `agentServers` | `{}` | 按 ID 配置的 ACP 或 CLI Agent，包含命令、环境、标签和超时 | **设置 → Agent → 已注册的 Agent** |
 | `copilot` | `{}` | 用于补全和起草提交说明的已注册 Agent ID，可选模型 ID。空值表示关闭 | **设置 → Agent → Copilot** |
 | `copilotInlineSuggestions` | `false` | 输入停顿后提供行内补全 | **设置 → Agent → Copilot 行内补全** |
@@ -181,7 +188,6 @@ FIVELEAF_DATA_DIR=~/fiveleaf-test /Applications/FiveLeaf.app/Contents/MacOS/Five
 - **设置 → 外观 → 材质 → 导入… / 导出…** 可以保存和恢复可移植的 JSON 配置，其中包含六项云母设置和背景不透明度。导入时沿用当前的颜色主题和其他偏好。关闭云母时也可以导入与导出。无效、不完整或不受支持的文件不会写入设置。
 - **`smoothCaret`** 让光标平滑移动，拖尾连续跟随，在光标停下后收拢。鼠标点击、键盘导航和选区移动都可触发近距离或远距离滑动，包括 Vim 和 Helix 带次数的移动，以及按单词、行或文档跳转。源码和实时预览均支持。拖动时选区立即更新，光标和拖尾继续跟向选区端点。设为 `false` 可同时关闭滑动和拖尾。启用减少动态效果、双击、滚动、缩放或失去焦点时，光标会立即定位，省略拖尾。
 - **`sidebarRight`** 为 `true` 时，将侧栏和底部按钮放在右侧。为 `false` 时，放在左侧，这是默认位置。右键点击侧栏按钮，选择 **底部左侧** 或 **底部右侧**。**查看 → 侧边栏位于右侧** 和 **设置 → 外观 → 布局 → 侧栏在右侧** 修改的也是这项设置。它应用到所有窗口，并在重启后生效。
-- **`hideToolboxButton`** 为 `true` 时隐藏侧栏上的工具箱按钮。命令面板仍可打开各项工具，输入 `$` 可单独列出工具。
 - **`terminalButtonRight`** 为 `true` 时，将终端按钮放在右下角，这是默认位置。为 `false` 时，放在左下角。右键点击终端按钮，选择 **底部左侧** 或 **底部右侧**，也可以在 **设置 → 外观 → 布局 → 终端按钮在右侧** 中修改。按钮位置独立于侧栏和终端面板的位置，应用到所有窗口，并在重启后生效。
 - **`lineNumbers`** 选择编辑器的绝对行号（`""` 或 `"absolute"`）或相对行号（`"relative"`）。相对行号显示每行与光标所在行的距离，光标所在行显示绝对行号。设置应用到所有窗口，并在重启后生效。
 - **`panelPosition`** 指定终端面板的位置。`""` 或 `"bottom"` 表示编辑器下方，`"left"` 或 `"right"` 表示窗口一侧。终端面板与侧栏在同一侧时，终端面板位于更靠外的位置。
@@ -326,7 +332,9 @@ FIVELEAF_DATA_DIR=~/fiveleaf-test /Applications/FiveLeaf.app/Contents/MacOS/Five
 
 `model` 留空时使用 Agent 的默认模型。要指定模型，请输入该 Agent 支持的完整模型 ID。显式指定模型要求 ACP 适配器声明支持模型选择，或要求 CLI Agent 的参数数组包含 `{model}` 字面占位符，例如 `args: ["--print", "--model", "{model}"]`。FiveLeaf 将占位符替换为单个参数值，直接执行程序。模型不受支持或缺少占位符时，FiveLeaf 会阻止发送并保留草稿。如果 CLI 模板含有 `{model}`，必须为角色显式指定模型。若要沿用 CLI 的默认参数，请使用不含占位符的 Agent 定义。
 
-在空闲的 ACP 单聊里，通过输入框的 **模型** 菜单选择模型。输入框下方的上下文指示器显示适配器上报的 token 用量和容量。适配器尚未上报用量时，显示 **上下文 —**。
+在空闲的 ACP 单聊里，通过输入框的 **模型** 菜单选择模型。输入框上沿显示当前上下文占用和容量，容量未知时显示 `—`。
+
+输入框下方显示当前聊天的轮次、步数和各轮上报的累计 token 用量。悬停可查看精确值和本轮用时。详细模式显示本轮生成速度，`≈` 表示按整轮耗时计算的平均输出速度，包含工具执行与等待时间。缓存命中率按上报缓存读数的各轮汇总，等于缓存读取量除以含缓存读写的总输入量。没有缓存数据时显示 `缓存命中 —`，上报零命中时显示 `0%`。
 
 角色名称可以包含中文和空格。最多支持 128 个角色，每个角色的提示词最多 64 KiB。绑定的 Agent 缺失或已停用时，角色仍会保留并显示，但无法发送消息。更改角色名称会创建新的对话目标，原会话保留历史，继续发送前需选择可用目标。`agentRoles` 属于用户设置，仓库的 `.fiveleaf/settings.json` 无法覆盖。
 

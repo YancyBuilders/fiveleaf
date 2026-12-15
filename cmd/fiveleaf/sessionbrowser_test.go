@@ -198,6 +198,14 @@ func TestSessionsFiltersFitLanguages(t *testing.T) {
 				app.window.SidebarWidth = width
 				harness.settle()
 				query, foundQuery := harness.tt.Find(locales.SessionsFind())
+				var last ui.Rect
+				for _, label := range []string{locales.SessionsStartChat(), locales.AgentRoster(), locales.RoundtableOpen(), locales.InsightTitle()} {
+					bounds, found := harness.tt.Find(label)
+					if !found || bounds.W < 14 || bounds.X < last.X+last.W || bounds.X+bounds.W > width || (last.W > 0 && bounds.Y != last.Y) {
+						t.Fatalf("action %q must fit one row at %v: previous=%+v current=%+v query=%+v", label, width, last, bounds, query)
+					}
+					last = bounds
+				}
 				current, foundCurrent := harness.tt.Find(locales.SessionsThisProject())
 				all, foundAll := harness.tt.Find(locales.SessionsAllProjects())
 				if !foundQuery || !foundCurrent || !foundAll || current.W <= 0 || math.Abs(float64(current.W-all.W)) > 1 ||
@@ -228,6 +236,14 @@ func TestSessionsFiltersFitLanguages(t *testing.T) {
 			app.sessions.version++
 			harness.settle()
 			harness.shot(fmt.Sprintf("sessions-sidebar-%s", language))
+			if language == "zh-Hans" {
+				harness.tt.SetDark(false)
+				app.window.SidebarWidth = 248
+				harness.settle()
+				harness.shot("sessions-sidebar-light-zh-Hans")
+				harness.tt.SetDark(true)
+				app.window.SidebarWidth = 420
+			}
 			app.openAgentPage()
 			app.showSessions()
 			harness.settle()

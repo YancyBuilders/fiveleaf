@@ -452,3 +452,30 @@ func TestBlackboardKeepsTemplateSeparateFromLegacyAlias(t *testing.T) {
 		t.Fatalf("legacy row lost its alias: %+v", legacy.Rows)
 	}
 }
+
+func TestBuiltInRolesShareCompleteContractsAndRetireDeployment(t *testing.T) {
+	roles := BuiltinRoles()
+	if len(roles) != 8 {
+		t.Fatalf("built-in roles = %d, want 8", len(roles))
+	}
+	seen := map[string]bool{}
+	for _, builtin := range roles {
+		role, ok := LookupRoleExact(builtin.ID)
+		if !ok || role.Norms != builtin.Prompt || !strings.Contains(role.Norms, "## Goals") && !strings.Contains(role.Norms, "## 目标") && !strings.Contains(role.Norms, "## 目標") {
+			t.Fatalf("built-in %q did not use the shared prompt", builtin.Key)
+		}
+		if seen[builtin.ID] || len(role.Limits) == 0 || len(role.Forbidden) == 0 {
+			t.Fatalf("built-in %q has incomplete or duplicate metadata", builtin.Key)
+		}
+		seen[builtin.ID] = true
+	}
+	if slices.ContainsFunc(Roles(), func(role Role) bool { return role.ID == DeployRoleID }) {
+		t.Fatal("retired deployment role is still selectable for new work")
+	}
+	if slices.ContainsFunc(RolesIncludingDrafts(), func(role Role) bool { return role.ID == DeployRoleID }) {
+		t.Fatal("retired deployment role is still in the settings catalog")
+	}
+	if _, ok := LookupRoleExact(DeployRoleID); !ok {
+		t.Fatal("historical deployment records can no longer resolve their role")
+	}
+}

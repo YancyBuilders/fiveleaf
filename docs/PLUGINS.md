@@ -76,8 +76,8 @@ enable it on the **Plugins** page or set `"enabled": true` in its settings. See 
 
 ### Toolbox
 
-Enable a tool under **Settings → Plugins → Tools**. Open the **Toolbox** button beside **Sessions**, or type `$`
-in the command palette. Search by name or feature and press `Enter` to open the tool in an editor tab. Selecting it
+Enable a tool under **Settings → Plugins → Tools**. Type `$` in the command palette to list enabled tools.
+Search by name or feature and press `Enter` to open the tool in an editor tab. Selecting it
 again brings its tab forward with your input intact. Use **Switch Tool** or `Cmd+K` (`Ctrl+K` on Windows and Linux)
 in an official tool to open the palette. Close the tool with its tab's close button.
 

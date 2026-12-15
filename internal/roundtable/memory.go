@@ -41,17 +41,21 @@ type MemoryNote struct {
 }
 
 type MemorySnapshot struct {
-	Notes  []MemoryNote
-	Recent []Message
-	Shared bool
-	Window int
+	Budget        InputBudget
+	HistoryTokens int
+	Notes         []MemoryNote
+	Recent        []Message
+	Shared        bool
+	Window        int
 }
 
 type memoryRecord struct {
-	Notes  []MemoryNote `json:"notes,omitempty"`
-	Paused bool         `json:"paused,omitempty"`
-	After  time.Time    `json:"after,omitzero"`
-	Window int          `json:"window,omitempty"`
+	Budget        InputBudget  `json:"inputBudget,omitzero"`
+	HistoryTokens int          `json:"historyTokens,omitempty"`
+	Notes         []MemoryNote `json:"notes,omitempty"`
+	Paused        bool         `json:"paused,omitempty"`
+	After         time.Time    `json:"after,omitzero"`
+	Window        int          `json:"window,omitempty"`
 }
 
 func (r *Room) memoryWindowLocked() int {
@@ -65,7 +69,7 @@ func (r *Room) Memory() MemorySnapshot {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	window := r.memoryWindowLocked()
-	return MemorySnapshot{Notes: slices.Clone(r.memory.Notes), Recent: slices.Clone(lastMemoryTurns(r.recent, window)), Shared: !r.memory.Paused, Window: window}
+	return MemorySnapshot{Budget: r.memory.Budget, HistoryTokens: r.memory.HistoryTokens, Notes: slices.Clone(r.memory.Notes), Recent: slices.Clone(lastMemoryTurns(r.recent, window)), Shared: !r.memory.Paused, Window: window}
 }
 
 func lastMemoryTurns(messages []Message, limit int) []Message {
@@ -182,6 +186,12 @@ func validMemoryText(text string) bool {
 }
 
 func (state memoryRecord) validate() error {
+	if state.Budget.Total < 0 || state.Budget.Total > memoryHistoryBudget/4 {
+		return errors.New("invalid input budget")
+	}
+	if state.HistoryTokens < 0 || state.HistoryTokens > memoryHistoryBudget/4 {
+		return errors.New("invalid history token budget")
+	}
 	if len(state.Notes) > MaxMemoryNotes {
 		return ErrMemoryLimit
 	}
@@ -233,6 +243,63 @@ func (r *Room) changeMemory(change func(*memoryRecord) error) error {
 
 func (r *Room) SetMemorySharing(shared bool) error {
 	return r.changeMemory(func(state *memoryRecord) error { state.Paused = !shared; return nil })
+}
+
+type InputBudget struct {
+	Total  int  `json:"total"`
+	Strict bool `json:"strict,omitempty"`
+}
+
+func (budget InputBudget) Allocation() [5]int {
+	total := budget.Total
+	parts := [5]int{total / 10, total * 30 / 100, total / 5, total * 15 / 100}
+	parts[4] = total - parts[0] - parts[1] - parts[2] - parts[3]
+	return parts
+}
+
+func (r *Room) SetInputBudget(budget InputBudget) error {
+	return r.changeMemory(func(state *memoryRecord) error {
+		state.Budget = budget
+		return state.validate()
+	})
+}
+
+func (state memoryRecord) historyLimit() int {
+	if state.Budget.Total == 0 {
+		return state.HistoryTokens
+	}
+	if state.Budget.Strict {
+		return 0
+	}
+	return max(1, state.Budget.Allocation()[1])
+}
+
+func (r *Room) SetHistoryTokens(tokens int) error {
+	return r.changeMemory(func(state *memoryRecord) error {
+		state.HistoryTokens = tokens
+		return state.validate()
+	})
+}
+
+func LimitHistory(messages []Message, tokens int) []Message {
+	if tokens <= 0 || len(messages) == 0 {
+		return messages
+	}
+	start := len(messages) - 1
+	for start > 0 && messages[start].Role != "user" {
+		start--
+	}
+	remaining := tokens * 4
+	for index := start - 1; index >= 0; index-- {
+		remaining -= len(messages[index].Text)
+		if remaining < 0 {
+			break
+		}
+		if messages[index].Role == "user" {
+			start = index
+		}
+	}
+	return messages[start:]
 }
 
 func (r *Room) SetMemoryWindow(turns int) error {
@@ -342,8 +409,15 @@ func (r *Room) memoryContextLocked(turnID string) ([]Message, int, int) {
 		return result, 0, 0
 	}
 	var pinned strings.Builder
+	notes := 0
+	budget := r.memory.Budget
 	for _, note := range r.memory.Notes {
-		pinned.WriteString(strconv.Quote(note.Text))
+		quoted := strconv.Quote(note.Text)
+		if budget.Total > 0 && !budget.Strict && pinned.Len()+len(quoted)+1 > budget.Allocation()[2]*4 {
+			break
+		}
+		notes++
+		pinned.WriteString(quoted)
 		pinned.WriteByte('\n')
 	}
 	if pinned.Len() != 0 {
@@ -365,7 +439,7 @@ func (r *Room) memoryContextLocked(turnID string) ([]Message, int, int) {
 		for _, msg := range recent[start:end] {
 			fmt.Fprintf(&turn, "%s %q: %q\n", msg.Role, boundedText(msg.Name, 256), msg.Text)
 		}
-		if bytes+turn.Len() > memoryHistoryBudget {
+		if limit := r.memory.historyLimit(); bytes+turn.Len() > memoryHistoryBudget || limit > 0 && bytes+turn.Len() > limit*4 {
 			break
 		}
 		turns = append(turns, turn.String())
@@ -376,7 +450,7 @@ func (r *Room) memoryContextLocked(turnID string) ([]Message, int, int) {
 		slices.Reverse(turns)
 		result = append(result, Message{Role: "user", Name: "Earlier public meeting conversation", Text: strings.Join(turns, "")})
 	}
-	return result, len(r.memory.Notes), len(turns)
+	return result, notes, len(turns)
 }
 
 func (r *Room) priorContextLocked(turnID string, current Message) ([]Message, int, int) {

@@ -35,7 +35,10 @@ type gitState struct {
 	remotesStale bool
 	// remotesOf is when the config was changed that the remotes were read
 	// from, zero when that is not known.
-	remotesOf time.Time
+	remotesOf  time.Time
+	lastFetch  time.Time
+	fetching   bool
+	fetchError string
 	// entries are the files that differ, by path; dirs the folders above
 	// them, with the letter of the one that matters most.
 	entries map[string]git.Entry
@@ -548,6 +551,10 @@ func (a *gitContext) gitChanged() {
 // busy while it runs when busy is set, then reads the status again and
 // calls then, unless it failed: then it says why.
 func (a *gitContext) gitDo(busy string, fn func(r *git.Repo) error, then func()) {
+	a.runGitCommand(busy, fn, then, false)
+}
+
+func (a *gitContext) runGitCommand(busy string, fn func(r *git.Repo) error, then func(), fetch bool) {
 	if !a.live() {
 		return
 	}
@@ -566,6 +573,9 @@ func (a *gitContext) gitDo(busy string, fn func(r *git.Repo) error, then func())
 		}
 		g.busy = busy
 	}
+	if fetch {
+		g.fetching, g.fetchError = true, ""
+	}
 	g.pending++
 	bg.Go(func() {
 		err := fn(r)
@@ -574,6 +584,14 @@ func (a *gitContext) gitDo(busy string, fn func(r *git.Repo) error, then func())
 				return
 			}
 			g.pending--
+			if fetch {
+				g.fetching = false
+				if err == nil {
+					g.lastFetch = time.Now()
+				} else {
+					g.fetchError = err.Error()
+				}
+			}
 			if busy != "" {
 				g.busy = ""
 			}
@@ -609,7 +627,20 @@ func (a *gitContext) gitFailed(err error) {
 // fetch fetches from the remotes, which tells how far behind the branch
 // is.
 func (a *gitContext) fetch() {
-	a.gitDo(locales.BusyFetching(), func(r *git.Repo) error { return r.Fetch() }, nil)
+	a.runGitCommand(locales.BusyFetching(), (*git.Repo).Fetch, nil, true)
+}
+
+func (g *gitState) fetchTip() string {
+	if g.fetching {
+		return locales.BusyFetching()
+	}
+	if g.fetchError != "" {
+		return locales.ScmFetchFailed() + "\n" + ellipsize(g.fetchError, 240)
+	}
+	if !g.lastFetch.IsZero() {
+		return locales.ScmLastFetch(g.lastFetch.Format("2006-01-02 15:04:05"))
+	}
+	return locales.CmdGitFetch()
 }
 
 // pull brings in the upstream's commits, when the branch has none of its

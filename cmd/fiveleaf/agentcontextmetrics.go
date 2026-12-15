@@ -150,6 +150,15 @@ func (a *app) contextSnapshot(s *agentChat) agentContextSnapshot {
 	if known && enabled {
 		snapshot.compactAt = max(0, usage.Size-reserve)
 	}
+	if parts := usage.Breakdown; parts != (acp.ContextBreakdown{}) {
+		snapshot.projected = true
+		snapshot.categories = []agentContextCategory{
+			{kind: "system", tokens: parts.System, known: parts.System > 0},
+			{kind: "schemas", tokens: parts.Tools, known: parts.Tools > 0},
+			{kind: "messages", tokens: parts.Messages, known: parts.Messages > 0},
+		}
+		return snapshot
+	}
 	estimates := make(map[string]int)
 	accounting := s.contextAccounting
 	if accounting.session != "" && accounting.session == s.sessionID && accounting.generation == s.generation {

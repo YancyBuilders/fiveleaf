@@ -13,6 +13,8 @@ import (
 )
 
 type meetingInspector struct {
+	budgetRoom  *roundtable.Room
+	budgetDraft roundtable.InputBudget
 	meetingPanelVisibility
 	chatVisibility   meetingPanelVisibility
 	inviting         bool
@@ -36,11 +38,11 @@ func (panel meetingPanelVisibility) visible(wide bool) bool {
 
 func (panel *meetingPanelVisibility) setVisible(open bool) { panel.open, panel.hidden = open, !open }
 
-func (panel *meetingInspector) switchView(view roundtableView) {
-	if view == roundtableViewGraph {
+func (panel *meetingInspector) switchView(from, to roundtableView) {
+	if from == roundtableViewChat {
 		panel.chatVisibility = panel.meetingPanelVisibility
 		panel.meetingPanelVisibility = meetingPanelVisibility{}
-	} else {
+	} else if to == roundtableViewChat {
 		panel.meetingPanelVisibility = panel.chatVisibility
 	}
 	panel.inviting = false
@@ -74,10 +76,14 @@ func (w *roundtableWindow) memberInspector(c *ui.Context, snapshot roundtable.Sn
 		panel.Grow(1)
 	}
 	panel.Children(func() {
-		ui.Row(c.Key("members-heading")).FillWidth().AlignItems(ui.Center).Padding(9, 13).Gap(6).Shrink(0).
+		ui.Row(c.Key("members-heading")).FillWidth().AlignItems(ui.Center).Padding(7, 8).Gap(3).Shrink(0).
 			BorderWidth(0, 0, 1, 0).BorderColor(p.border).Children(func() {
 			ui.Text(c, locales.RoundtableMembersHeading()).Grow(1).MinWidth(0).FontSize(12).FontWeight(600).TextColor(p.text)
 			ui.Text(c, strconv.Itoa(len(w.meeting.speakers))).FontSize(10).FontFeatures("tnum").TextColor(p.muted)
+			if roundtableIconButton(c, "hide-inspector", iconX, locales.ButtonClose(), p).Clicked() {
+				w.inspector.setVisible(false)
+				w.inspector.chatVisibility = w.inspector.meetingPanelVisibility
+			}
 		})
 		switch {
 		case w.inspector.inviting && !w.meeting.readOnly:
@@ -99,7 +105,7 @@ func (w *roundtableWindow) memberInspector(c *ui.Context, snapshot roundtable.Sn
 				}
 			}
 			w.members(c, snapshot, graph)
-			if w.err != "" && (!wide || w.view == roundtableViewGraph) {
+			if w.err != "" && (!wide || w.view != roundtableViewChat) {
 				ui.Text(c, w.err).FillWidth().MinWidth(0).Padding(6, 11).FontSize(12).TextColor(p.dangerFg).Selectable()
 			}
 		}
@@ -143,12 +149,35 @@ func (w *roundtableWindow) groupSettings(c *ui.Context, snapshot roundtable.Snap
 func (w *roundtableWindow) groupSettingsContent(c *ui.Context, snapshot roundtable.Snapshot) {
 	p := w.pal
 	editable := !w.meeting.readOnly && !snapshot.Busy && w.meeting.changing == nil
+	ui.Column(c.Key("group-settings-column")).FillWidth().Gap(10).Children(func() {
+		if room := w.meeting.room; room != nil {
+			memory := room.Memory()
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
+				ui.Text(c, locales.BotSharedResources()).FontSize(15).FontWeight(600).Grow(1).TextColor(p.text)
+				if actionButton(c.Key("memory"), locales.RoundtableMemoryTab(), meetingMemoryIcon).Clicked() {
+					w.openMeetingMemory()
+				}
+			})
+			w.groupBudget(c, room, memory.Budget, editable)
+			if memory.Budget.Total == 0 && memory.HistoryTokens > 0 {
+				historyBudgetPicker(c, memory.HistoryTokens, editable && memory.Shared, p, func(tokens int) {
+					w.changeMemory(func(room *roundtable.Room) error { return room.SetHistoryTokens(tokens) }, nil)
+				})
+			}
+		}
+		w.groupBasics(c, snapshot)
+	})
+}
+
+func (w *roundtableWindow) groupBasics(c *ui.Context, snapshot roundtable.Snapshot) {
+	p := w.pal
+	editable := !w.meeting.readOnly && !snapshot.Busy && w.meeting.changing == nil
 	announcement := snapshot.Announcement
 	limit := float64(snapshot.AutoRoundLimit)
 	if limit < 1 {
 		limit = roundtable.DefaultAutoRoundLimit
 	}
-	ui.Column(c.Key("group-settings-column")).FillWidth().Gap(10).Children(func() {
+	ui.Column(c.Key("basic-settings")).FillWidth().Gap(10).Children(func() {
 		ui.Text(c, locales.RoundtableAnnouncement()).FontSize(12.5).FontWeight(600).TextColor(p.text)
 		ui.Text(c, locales.RoundtableAnnouncementHint()).FontSize(11.5).TextColor(p.muted).LineHeight(1.4)
 		ui.TextArea(c.Key("announcement"), &announcement).Label(locales.RoundtableAnnouncement()).
@@ -170,6 +199,112 @@ func (w *roundtableWindow) groupSettingsContent(c *ui.Context, snapshot roundtab
 		if w.err != "" {
 			ui.Text(c, w.err).FontSize(12).TextColor(p.dangerFg).Selectable()
 		}
+	})
+}
+
+func (w *roundtableWindow) groupBudget(c *ui.Context, room *roundtable.Room, saved roundtable.InputBudget, editable bool) {
+	state := &w.inspector
+	if state.budgetRoom != room {
+		state.budgetDraft = saved
+		state.budgetRoom = room
+	}
+	budgetEditor(c, w.pal, &state.budgetDraft, saved, editable, false, func(next roundtable.InputBudget) {
+		w.changeMemory(func(target *roundtable.Room) error { return target.SetInputBudget(next) }, nil)
+	})
+	if state.memory.err != "" {
+		ui.Text(c, state.memory.err).TextColor(w.pal.dangerFg).FontSize(12)
+	}
+}
+
+func budgetEditor(c *ui.Context, pal *palette, draft *roundtable.InputBudget, saved roundtable.InputBudget, editable, wide bool, save func(roundtable.InputBudget)) {
+	values := []int{0, 2000, 4000, 8000, 16000, 32000}
+	options := []string{locales.BotAppDefault(), "2,000 tok", "4,000 tok", "8,000 tok", "16,000 tok", "32,000 tok"}
+	chosen := options[max(0, slices.Index(values, draft.Total))]
+	column := ui.Column(c.Key("group-budget")).FillWidth().Gap(12)
+	if wide {
+		column.Gap(18).Padding(8, 0)
+		if _, height := c.Size(); height < 720 {
+			column.Gap(10).Padding(0)
+		}
+	} else {
+		column.Radius(settingsCardRadius).Padding(14).Border(1, pal.border)
+	}
+	column.Children(func() {
+		line := func(label string, body func(ui.Element)) {
+			row := ui.Row(c.Key(label)).FillWidth().Gap(10)
+			if wide {
+				row.AlignItems(ui.Center).Wrap()
+			} else {
+				row.Column()
+			}
+			row.Children(func() {
+				ui.Text(c, label).FontSize(15).FontWeight(600).TextColor(pal.text)
+				if wide {
+					ui.Spacer(c)
+				}
+				field := ui.Box(c.Key("field")).Column()
+				if wide {
+					field.Width(265).Shrink(1)
+				}
+				body(field)
+			})
+		}
+		line(locales.GroupInputBudget(), func(field ui.Element) {
+			field.Children(func() {
+				if ui.Select(c.Key("total"), &chosen, options).Label(locales.GroupInputBudget()).FillWidth().Height(settingsControlHeight).Radius(settingsControlRadius).Disabled(!editable).Changed() && editable {
+					draft.Total = values[slices.Index(options, chosen)]
+					if draft.Total == 0 {
+						draft.Strict = false
+					}
+				}
+			})
+		})
+		ui.Text(c, locales.GroupBudgetHint()).FontSize(12).LineHeight(1.4).TextColor(pal.muted)
+		if draft.Total > 0 {
+			labels := []string{locales.GroupBudgetRole(), locales.GroupBudgetHistory(), locales.GroupBudgetMemory(), locales.GroupBudgetTools(), locales.GroupBudgetTask()}
+			colors := []ui.Color{pal.accent, ui.RGB(54, 109, 209), ui.RGB(28, 139, 104), pal.modified, pal.muted}
+			parts := draft.Allocation()
+			ui.Row(c.Key("shares")).FillWidth().Gap(5).Children(func() {
+				for index, part := range parts {
+					ui.Spacer(c.Key(index)).Width(0).Grow(float32(part)).Height(14).Radius(4).Background(colors[index])
+				}
+			})
+			for index, part := range parts {
+				ui.Row(c.Key(index)).FillWidth().MinHeight(34).AlignItems(ui.Center).Gap(10).Children(func() {
+					ui.Spacer(c).Grow(0).Shrink(0).Width(10).Height(10).Radius(3).Background(colors[index])
+					ui.Text(c, labels[index]).FontSize(14).TextColor(pal.text).MinWidth(0).Grow(1)
+					ui.Text(c, strconv.Itoa(part)+" tok").Width(88).TextAlign(ui.End).FontFeatures("tnum").FontSize(14).FontWeight(500).TextColor(pal.text)
+					ui.Text(c, strconv.Itoa(part*100/draft.Total)+"%").Width(42).TextAlign(ui.End).FontFeatures("tnum").FontSize(14).TextColor(pal.muted)
+				})
+			}
+			ui.Box(c).FillWidth().Height(1).Margin(8, 0).Background(pal.border)
+			policies := []string{locales.GroupBudgetTrim(), locales.GroupBudgetStop()}
+			policy := policies[0]
+			if draft.Strict {
+				policy = policies[1]
+			}
+			line(locales.GroupBudgetOverflow(), func(field ui.Element) {
+				field.Children(func() {
+					if ui.Select(c.Key("policy"), &policy, policies).Label(locales.GroupBudgetOverflow()).FillWidth().Height(settingsControlHeight).Radius(settingsControlRadius).Disabled(!editable).Changed() && editable {
+						draft.Strict = policy == policies[1]
+					}
+				})
+			})
+		}
+		disabled := !editable || *draft == saved
+		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Spacer(c).Grow(1)
+			if actionButton(c.Key("cancel"), locales.ButtonCancel(), nil).Disabled(disabled).Clicked() && !disabled {
+				*draft = saved
+			}
+			button := ui.Button(c.Key("save"), locales.GroupBudgetSave()).Disabled(disabled).Height(36).Radius(9).Padding(0, 18)
+			if !disabled {
+				button.Background(pal.fill).TextColor(c.Theme().AccentText)
+			}
+			if button.Clicked() && !disabled {
+				save(*draft)
+			}
+		})
 	})
 }
 

@@ -67,7 +67,7 @@ func (a *app) runProgram() {
 	run := &programRun{debug: d, ctx: ctx, cancel: cancel}
 	d.mu.Lock()
 	d.program, d.status, d.output = run, locales.DebugStarting(), ""
-	delete(d.closed, "debug-output")
+	d.beginConsole(file)
 	d.mu.Unlock()
 	a.showDebug()
 	a.invalidate()
@@ -198,6 +198,7 @@ func (a *app) endProgramRun(run *programRun, err error) {
 		d.output += "\n"
 	}
 	d.program, d.status = nil, locales.DebugStopped()
+	d.ended = time.Now()
 	d.output += status
 	d.mu.Unlock()
 	if failure != "" {

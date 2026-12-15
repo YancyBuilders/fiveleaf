@@ -19,15 +19,17 @@ import (
 	"fiveleaf/locales"
 	sdk "github.com/coder/acp-go-sdk"
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
 )
 
 const agentTextLimit = 2 << 20
 
-type agentChoice struct{ id, name string }
+type agentChoice struct{ id, name, description, group string }
 type agentPlan struct{ content, status string }
 type agentMessage struct {
 	role, text string
+	modelLabel string
 	title      string
 	streamID   string
 	historical bool
@@ -47,10 +49,24 @@ type agentChange struct {
 }
 type agentSubagent struct {
 	id, title, description, status string
+	name, model, effort            string
+	avatar                         int
+	sessionID                      string
+	generation, turn               uint64
+	parent                         *agentSubagent
+	scroll                         ui.ScrollState
+	previous                       []*subagentTurn
 	startedAt, finishedAt          time.Time
-	observedState, observedTitle   string
 	messages                       []*agentMessage
 	tools                          []*agentTool
+	expanded, expansionSet         bool
+}
+type subagentTurn struct {
+	startedAt, finishedAt  time.Time
+	status, description    string
+	messages               []*agentMessage
+	tools                  []*agentTool
+	expanded, expansionSet bool
 }
 type agentLocation struct {
 	Path string
@@ -64,6 +80,9 @@ type agentTool struct {
 	expanded, expansionSet         bool
 	runDisclosure                  agentToolRunDisclosure
 	changes                        []agentChange
+	editorWrite                    bool
+	coordinatesChildren            bool
+	changeSummary                  *agentChangeSummary
 	rawInput                       json.RawMessage
 	rawOutput                      string
 	terminalOutput, progressOutput agentToolOutputBuffer
@@ -123,6 +142,8 @@ type agentChat struct {
 	agentTarget
 	events                                  *tabEvents
 	draft, err, sessionID, mode             string
+	defaultPermission                       string
+	permissionInitialized                   bool
 	adapterName                             string
 	group                                   int
 	lastFocused                             uint64
@@ -138,9 +159,11 @@ type agentChat struct {
 	connectionAttempted                     bool
 	messages                                []*agentMessage
 	tools                                   []*agentTool
+	preview                                 agentEditPreview
 	subagents                               []*agentSubagent
-	subagentExpanded                        map[string]bool
-	subagentChoices                         map[string]bool
+	team                                    agentTeamState
+	page                                    agentWorkspacePage
+	traceKind                               string
 	permissions                             []*agentPermission
 	modes, authMethods                      []agentChoice
 	authRequired                            bool
@@ -168,6 +191,8 @@ type agentChat struct {
 	connectedRole                           *settings.AgentRole
 	pendingPrompt                           string
 	pendingMessage                          *agentMessage
+	pendingEdit                             *messageEditState
+	edit                                    messageEditState
 	promptWritten                           bool
 	turnStarted                             time.Time
 	turnFinished                            time.Time
@@ -182,6 +207,7 @@ type agentChat struct {
 	sessionInUse                            bool
 	sources                                 chatSourceState
 	lastTask                                agentTaskState
+	taskReceipt                             notificationReceipt
 	taskNoticePending                       *ui.Toast
 	systemNotice                            *agentTaskNotification
 	contextLoading                          int
@@ -189,7 +215,13 @@ type agentChat struct {
 	replyBoundary                           int
 	systemPrompt, presetDefaultPrompt       string
 	contextMessages                         int
+	historyTokens                           int
+	skipHistory                             bool
 	contextUsage                            *acp.UsageState
+	usage                                   agentChatUsage
+	usagePanel                              string
+	insightID                               string
+	insightCost                             insightCost
 	contextDetailsOpen                      bool
 	contextPolicy                           agentCompactionPolicy
 	contextAccounting                       agentContextAccounting
@@ -300,9 +332,9 @@ func (a *app) clearChat(s *agentChat) {
 	}
 	a.discardChat(s, true)
 	*s = agentChat{events: s.events, group: s.group, lastFocused: s.lastFocused, agentTarget: s.agentTarget, draft: s.draft, generation: s.generation, focusNext: true,
-		transportDone: s.transportDone,
-		sources:       chatSourceState{draft: s.sources.draft, pastedImages: s.sources.pastedImages},
-		systemPrompt:  s.systemPrompt, presetDefaultPrompt: s.presetDefaultPrompt, contextMessages: s.contextMessages, modelOverride: s.modelOverride, recentModels: s.recentModels}
+		transportDone: s.transportDone, historyTokens: s.historyTokens, skipHistory: s.skipHistory,
+		sources:      chatSourceState{draft: s.sources.draft, pastedImages: s.sources.pastedImages},
+		systemPrompt: s.systemPrompt, presetDefaultPrompt: s.presetDefaultPrompt, contextMessages: s.contextMessages, modelOverride: s.modelOverride, recentModels: s.recentModels}
 }
 
 func (a *app) disconnectAgent() { a.disconnectChat(a.agent) }
@@ -320,6 +352,7 @@ func (a *app) closeChatConnection(s *agentChat, task agentTaskState, reason stri
 	if s.pendingPrompt != "" || task == agentTaskIdle {
 		s.finishPendingTask(task, reason)
 	}
+	s.stopSubagents("cancelled")
 	s.generation++
 	if s.replyCancel != nil {
 		s.replyCancel()
@@ -476,6 +509,10 @@ func (a *app) beginChat(s *agentChat, prompt string) {
 		return
 	}
 	if p.config.EffectiveProtocol() == "cli" {
+		if role != nil && (role.ReadOnly || role.Thinking != "") {
+			s.err = locales.BotRuntimeUnsupported()
+			return
+		}
 		if s.continuation.needsNativeHistory() {
 			s.err = s.continuation.readError
 			return
@@ -489,7 +526,7 @@ func (a *app) beginChat(s *agentChat, prompt string) {
 	}
 	newTransport := s.client == nil || prompt == ""
 	var slashAfterConnect string
-	if prompt != "" && strings.HasPrefix(s.draft, "/") {
+	if prompt != "" && s.pendingEdit == nil && strings.HasPrefix(s.draft, "/") {
 		name, _ := splitSlashLine(s.draft)
 		if name == slashModel || name == slashThinking || name == slashMode || piTerminalPage(name) {
 			slashAfterConnect = prompt
@@ -500,6 +537,9 @@ func (a *app) beginChat(s *agentChat, prompt string) {
 	var transportDone chan struct{}
 	if newTransport {
 		a.disconnectChat(s)
+		if !s.permissionInitialized && s.continuation == nil && s.codexRecovery == nil {
+			s.defaultPermission, s.permissionInitialized = a.settings.AgentDefaultPermission, true
+		}
 		previousDone = s.transportDone
 		transportDone = make(chan struct{})
 		s.transportDone = transportDone
@@ -524,6 +564,8 @@ func (a *app) beginChat(s *agentChat, prompt string) {
 	handler := a.chatHandler(s)
 	source := s.continuation.restoreSource()
 	needHistory := s.continuation.needsNativeHistory()
+	permission, locale := s.runtimePermission(), i18n.Locale()
+	role = s.runtimeRole()
 	go func() {
 		if newTransport {
 			defer close(transportDone)
@@ -536,7 +578,8 @@ func (a *app) beginChat(s *agentChat, prompt string) {
 		}
 		contextPolicy := loadAgentCompactionPolicy(p.config, root)
 		if newTransport {
-			config := resumeACPConfig(p, source)
+			config := chatPermissionConfig(resumeACPConfig(p, source), permission)
+			config.Locale = locale
 			profile = agentCodexLaunchProfile(config)
 			var err error
 			client, err = acp.Start(ctx, config, root, handler)
@@ -569,7 +612,7 @@ func (a *app) beginChat(s *agentChat, prompt string) {
 		var auth []agentChoice
 		for _, m := range info.AuthMethods {
 			if m.Agent != nil {
-				auth = append(auth, agentChoice{string(m.Agent.Id), m.Agent.Name})
+				auth = append(auth, agentChoice{id: string(m.Agent.Id), name: m.Agent.Name})
 			}
 		}
 		var session acp.Session
@@ -581,8 +624,20 @@ func (a *app) beginChat(s *agentChat, prompt string) {
 			}
 		}
 		created := sessionErr == nil
+		if created && (role != nil && role.ReadOnly || !session.Restored && !reattach && source.ID == "") {
+			sessionErr = applyChatPermission(setup, client, session, permission)
+			if sessionErr != nil {
+				created = false
+			}
+		}
 		if sessionErr == nil && model != "" {
 			sessionErr = client.SetModel(setup, string(session.SessionId), model)
+		}
+		if sessionErr == nil {
+			sessionErr = applyBotRuntime(setup, client, string(session.SessionId), role)
+			if sessionErr != nil {
+				created = false
+			}
 		}
 		handler.post(func() {
 			if s.client == client || s.connecting {
@@ -761,7 +816,15 @@ func (s *agentChat) finishPendingTask(result agentTaskState, reason string) {
 	if s.pendingMessage != nil {
 		s.recordDetailSources()
 	}
-	if reason != "" {
+	edit := s.pendingEdit
+	if edit != nil {
+		s.pendingEdit = nil
+		edit.busy = false
+		if reason == "" && result == agentTaskCompleted {
+			edit.stop()
+		}
+	}
+	if reason != "" && edit == nil {
 		if s.pendingMessage != nil {
 			s.pendingMessage.failure = &agentTurnFailure{reason: reason, draft: s.sources.pending}
 		} else if s.pendingQueued {
@@ -769,10 +832,13 @@ func (s *agentChat) finishPendingTask(result agentTaskState, reason string) {
 		} else {
 			restoreChatDraft(s, s.pendingPrompt)
 		}
+	}
+	if reason != "" {
 		toolStatus := "failed"
 		if result == agentTaskIdle {
 			toolStatus = "cancelled"
 		}
+		s.stopSubagents(toolStatus)
 		for _, tool := range s.tools {
 			if tool != nil && tool.generation == s.generation && tool.turn == s.turn {
 				switch tool.status {
@@ -782,6 +848,12 @@ func (s *agentChat) finishPendingTask(result agentTaskState, reason string) {
 			}
 		}
 		s.plan = nil
+	} else if result == agentTaskCompleted {
+		for _, tool := range s.tools {
+			if tool != nil && tool.editorWrite && tool.generation == s.generation && tool.turn == s.turn && tool.finishedAt.IsZero() {
+				tool.status, tool.finishedAt = "completed", time.Now()
+			}
+		}
 	}
 	s.lastTask, s.pendingPrompt, s.pendingMessage = result, "", nil
 	s.finishReasoning()
@@ -837,6 +909,34 @@ func (a *app) sendChat(s *agentChat) {
 	}
 }
 
+func (a *app) submitInlineEdit(s *agentChat, text string) {
+	if !s.edit.active || s.edit.busy || s.requestInFlight() || s.contextLoading > 0 || !s.continuationReady() || strings.TrimSpace(text) == "" || text == s.edit.originalText {
+		return
+	}
+	a.checkAgentConfig()
+	if len(text) > s.chatDraftLimit() {
+		s.err = locales.AgentContextTooLarge()
+		return
+	}
+	if s.client != nil {
+		a.disconnectExitedChat(s, s.client)
+	}
+	defer a.recordTaskChange(s, s.taskState())
+	s.edit.busy = true
+	s.edit.text = text
+	s.pendingEdit = &s.edit
+	s.sources.pending = chatSourceDraft{text: text}
+	s.sources.sent = false
+	if s.client == nil || s.sessionID == "" {
+		a.beginChat(s, text)
+	} else {
+		a.promptChat(s, text)
+	}
+	if !s.requestInFlight() && s.pendingEdit != nil {
+		s.finishPendingTask(agentTaskFailed, s.err)
+	}
+}
+
 func (s *agentChat) chatDraftLimit() int {
 	if s.continuation != nil && !s.continuation.native {
 		return agentTextLimit - len(s.continuation.context)
@@ -862,6 +962,7 @@ func (a *app) promptChat(s *agentChat, text string) {
 		}
 	}
 	s.turn++
+	s.usage.beginTurn(len(s.tools))
 	s.replyBoundary = len(s.messages)
 	s.busy, s.stopping, s.err = true, false, ""
 	s.promptWritten = false
@@ -880,10 +981,21 @@ func (a *app) promptChat(s *agentChat, text string) {
 	codex := s.usesCodexThread()
 	instructions := s.instructions()
 	seeded := s.sessionInstructions != nil && *s.sessionInstructions == instructions
-	newSession := !restored && !isCommand && ((!codex && s.sessionPrompted) || (codex && s.sessionInstructions != nil && !seeded))
+	teamFollowUp := s.team.session != "" && s.team.session == session && s.sessionPrompted && s.team.instructions == instructions
+	newSession := !restored && !isCommand && !teamFollowUp && ((!codex && s.sessionPrompted) || (codex && s.sessionInstructions != nil && !seeded))
 	mode := s.mode
 	thinking := chatModeIsThinking(s, mode)
+	team := s.team.enabled
+	teamSelected := s.team.selected
 	genericMode := s.genericMode
+	role := s.runtimeRole()
+	if role != nil && role.ReadOnly {
+		genericMode = "read-only"
+	}
+	if role != nil && role.Thinking != "" {
+		thinking = false
+		mode = ""
+	}
 	model := s.model()
 	previousSession := session
 	turn, contextPolicy := s.turn, s.contextPolicy
@@ -926,6 +1038,9 @@ func (a *app) promptChat(s *agentChat, text string) {
 		if err == nil && thinking {
 			err = client.SetThinkingMode(setup, session, mode)
 		}
+		if err == nil {
+			err = applyBotRuntime(setup, client, session, role)
+		}
 		cancelSetup()
 		var initialUsage *acp.UsageState
 		if err == nil {
@@ -956,9 +1071,16 @@ func (a *app) promptChat(s *agentChat, text string) {
 				}
 				// Session setup can fail without sending the question. Keep it
 				// out of history until then so retrying cannot duplicate it.
-				s.pendingMessage = &agentMessage{role: "user", text: text}
+				modelLabel := model
+				for _, choice := range s.models {
+					if choice.ID == model {
+						modelLabel = agentModelPillLabel(choice, s.provider)
+						break
+					}
+				}
+				s.pendingMessage = &agentMessage{role: "user", text: text, modelLabel: modelLabel}
 				s.messages = append(s.messages, s.pendingMessage)
-				if restored || isCommand || codex && seeded {
+				if restored || isCommand || codex && seeded || teamFollowUp {
 					s.contextAccounting = agentContextAccounting{session: s.sessionID, generation: s.generation, messageStart: len(s.messages), input: map[string]int{"user": agentContextTextTokens(text)}}
 					prompt = []acp.ContentBlock{acp.TextBlock(text)}
 				} else if codex {
@@ -966,17 +1088,23 @@ func (a *app) promptChat(s *agentChat, text string) {
 				} else {
 					prompt = []acp.ContentBlock{acp.TextBlock(captureAgentContext(s, chatContext(s)))}
 				}
+				if team && !isCommand {
+					prompt = append([]acp.ContentBlock{acp.TextBlock(teamInstructions)}, prompt...)
+				}
 				return nil
 			})
 		}
 		var reply acp.PromptResult
 		var sent bool
+		var duration time.Duration
 		if err == nil {
 			events := acp.PromptEvents{
 				Written: func() {
+					writtenAt := time.Now()
 					h.post(func() {
 						if s.client == client && s.turn == turn && s.busy {
 							s.promptWritten = true
+							s.usage.writtenAt = writtenAt
 						}
 					})
 				},
@@ -989,7 +1117,12 @@ func (a *app) promptChat(s *agentChat, text string) {
 					})
 				},
 			}
+			started := time.Now()
+			if teamSelected {
+				events.Team = &team
+			}
 			reply, sent, err = client.PromptWithStop(call, session, prompt, time.Duration(timeout)*time.Second, &events)
+			duration = time.Since(started)
 		}
 		h.post(func() {
 			a := h.workspace()
@@ -1010,6 +1143,11 @@ func (a *app) promptChat(s *agentChat, text string) {
 				s.contextAccounting = agentContextAccounting{}
 			}
 			s.sessionPrompted = s.sessionPrompted || sent
+			if sent {
+				s.usage.record(reply, duration, len(s.tools))
+			} else {
+				s.usage.unsent++
+			}
 			if sent && codex && !restored && !isCommand && !seeded {
 				s.codexSeedAttempt = &instructions
 				if reply.StopReason != "" {
@@ -1057,14 +1195,15 @@ func (a *app) promptChat(s *agentChat, text string) {
 				s.err = reason
 			}
 			s.finishPendingTask(result, reason)
+			if sent {
+				a.recordInsight(s, reply, duration)
+			}
 			s.permissions = nil
 			if reconnect {
 				a.beginChat(s, "")
 			} else {
 				a.disconnectExitedChat(s, client)
-				if result == agentTaskCompleted && !stopRequested {
-					a.followQueuedChat(s)
-				}
+				a.followQueuedChat(s, result, stopRequested)
 			}
 			a.gitChanged()
 		})
@@ -1235,17 +1374,14 @@ func (a *app) postChat(s *agentChat, gen uint64, fn func()) {
 }
 
 type agentHandler struct {
-	app            *app
-	events         *tabEvents
-	chat           *agentChat
-	generation     uint64
-	root           string
-	meeting        bool
-	meetingLife    context.Context
-	toolChanged    func(*agentTool)
-	updateMeta     map[string]any
-	projectMeta    map[string]any
-	orphanMessages []*agentMessage
+	app         *app
+	events      *tabEvents
+	chat        *agentChat
+	generation  uint64
+	root        string
+	meeting     bool
+	meetingLife context.Context
+	toolChanged func(*agentTool)
 }
 
 func (a *app) chatHandler(s *agentChat) *agentHandler {
@@ -1297,25 +1433,29 @@ func (h *agentHandler) post(fn func()) {
 	})
 }
 
-func (h *agentHandler) appendOutput(session, role string, messageID *string, content acp.ContentBlock) {
+func (h *agentHandler) appendOutput(session, subagentID, role string, messageID *string, content acp.ContentBlock) {
 	if content.Text == nil || content.Text.Text == "" {
 		return
 	}
 	text, id := content.Text.Text, ""
+	receivedAt := time.Now()
 	if messageID != nil {
 		id = *messageID
 	}
-	subagentID := agentUpdateMetaString(h.updateMeta, "fiveleaf_subagent")
 	h.post(func() {
 		chat := h.state()
-		if subagentID != "" && chat.subagentByID(subagentID) == nil {
-			chat.subagents = append(chat.subagents, &agentSubagent{id: subagentID, status: "running", startedAt: time.Now()})
-		}
 		if chat.sessionID != "" && chat.sessionID != session {
 			return
 		}
-		lateThought := !h.meeting && role == "thought" && !chat.busy
-		if !h.meeting {
+		messages := &chat.messages
+		child := chat.ensureSubagent(subagentID)
+		if subagentID == "" && !h.meeting && chat.busy && chat.sessionID != "" {
+			chat.usage.firstChunk(receivedAt)
+		}
+		lateThought := child == nil && !h.meeting && role == "thought" && !chat.busy
+		if child != nil {
+			messages = &child.messages
+		} else if !h.meeting {
 			if !chat.busy || chat.sessionID == "" {
 				if role == "thought" {
 					if id == "" || chat.sessionID == "" {
@@ -1329,8 +1469,11 @@ func (h *agentHandler) appendOutput(session, role string, messageID *string, con
 			}
 		}
 		var message *agentMessage
-		for _, previous := range slices.Backward(chat.messages) {
+		for _, previous := range slices.Backward(*messages) {
 			if previous == nil || previous.role == "user" || previous.historical {
+				break
+			}
+			if child != nil && id == "" && child.toolAfter(previous) {
 				break
 			}
 			if previous.role == role && previous.streamID == id {
@@ -1345,20 +1488,15 @@ func (h *agentHandler) appendOutput(session, role string, messageID *string, con
 			if lateThought || role == "thought" && strings.TrimSpace(text) == "" {
 				return
 			}
-			message = &agentMessage{role: role, streamID: id, startedAt: time.Now()}
-			chat.messages = append(chat.messages, message)
+			if child != nil {
+				child.finishThought()
+			}
+			message = &agentMessage{role: role, streamID: id, startedAt: time.Now(), subagent: child, turn: chat.turn}
+			*messages = append(*messages, message)
 		}
 		message.text = boundedAgentText(message.text + text)
 		message.render = viewNode{Text: message.text}
-		if subagentID != "" {
-			chat.assignSubagentMessage(message, subagentID)
-			if role == "thought" || role == "thinking" {
-				return
-			}
-		} else if role == "thought" || role == "thinking" {
-			h.orphanMessages = append(h.orphanMessages, message)
-		}
-		if !h.meeting && chat.busy && role == "thought" && strings.TrimSpace(text) != "" {
+		if child == nil && !h.meeting && chat.busy && role == "thought" && strings.TrimSpace(text) != "" {
 			chat.replyBoundary = len(chat.messages)
 		}
 	})
@@ -1382,21 +1520,29 @@ func (chat *agentChat) finishCodexReply() {
 }
 
 func (h *agentHandler) Update(update acp.Update) {
-	meta := update.Meta
-	if h.projectMeta != nil {
-		meta = h.projectMeta
-	}
-	h.updateMeta = meta
-	defer func() { h.updateMeta, h.projectMeta = nil, nil }()
-	if agentUpdateMetaString(meta, "fiveleaf_subagent") != "" {
-		h.orphanMessages = nil
-	}
+	session := string(update.SessionId)
+	childID := agentUpdateMetaString(update.Meta, "fiveleaf_subagent")
 	if chunk := update.Update.AgentMessageChunk; chunk != nil {
-		h.appendOutput(string(update.SessionId), "assistant", chunk.MessageId, chunk.Content)
+		h.appendOutput(session, childID, "assistant", chunk.MessageId, chunk.Content)
 		return
 	}
 	if chunk := update.Update.AgentThoughtChunk; chunk != nil {
-		h.appendOutput(string(update.SessionId), "thought", chunk.MessageId, chunk.Content)
+		h.appendOutput(session, childID, "thought", chunk.MessageId, chunk.Content)
+		return
+	}
+	if subagent := agentSubagentUpdate(update); subagent != nil {
+		h.updateSubagent(session, agentUpdateMetaString(update.Meta, "fiveleaf_subagent_parent"), subagent)
+		return
+	}
+	if tool := update.Update.ToolCall; tool != nil {
+		h.addAgentTool(session, childID, tool)
+		return
+	}
+	if patch := update.Update.ToolCallUpdate; patch != nil {
+		h.patchAgentTool(session, childID, patch)
+		return
+	}
+	if childID != "" {
 		return
 	}
 	if update.Update.AvailableCommandsUpdate != nil {
@@ -1409,7 +1555,7 @@ func (h *agentHandler) Update(update acp.Update) {
 		return
 	}
 	if usage := update.Update.UsageUpdate; usage != nil {
-		value, sessionID := acp.UsageState{Used: usage.Used, Size: usage.Size}, string(update.SessionId)
+		value, sessionID := acp.ReportedUsage(usage), string(update.SessionId)
 		h.post(func() {
 			if s := h.state(); s.sessionID == sessionID {
 				if value.Used == 0 && !s.sessionPrompted && s.contextUsage == nil {
@@ -1432,6 +1578,14 @@ func (h *agentHandler) Update(update acp.Update) {
 			if sessionID == "" || s.sessionID != sessionID {
 				return
 			}
+			if shared, _ := plan.Meta["fiveleafTeam"].(bool); shared {
+				s.team.session, s.team.instructions = sessionID, s.instructions()
+				s.team.tasks = make([]agentPlan, len(plan.Entries))
+				for index, entry := range plan.Entries {
+					s.team.tasks[index] = agentPlan{content: entry.Content, status: string(entry.Status)}
+				}
+				return
+			}
 			s.keepLatestInView()
 			if !h.meeting && s.busy && len(plan.Entries) > 0 {
 				s.replyBoundary = len(s.messages)
@@ -1441,19 +1595,6 @@ func (h *agentHandler) Update(update acp.Update) {
 				s.plan[index] = agentPlan{content: entry.Content, status: string(entry.Status)}
 			}
 		})
-		return
-	}
-	if subagent := agentSubagentUpdate(update); subagent != nil {
-		h.projectMeta = map[string]any{"fiveleaf_subagent": subagent.id}
-		h.updateSubagent(subagent)
-		return
-	}
-	if tool := update.Update.ToolCall; tool != nil {
-		h.addAgentTool(string(update.SessionId), tool)
-		return
-	}
-	if patch := update.Update.ToolCallUpdate; patch != nil {
-		h.patchAgentTool(string(update.SessionId), patch)
 		return
 	}
 	if update.Update.CurrentModeUpdate != nil || update.Update.ConfigOptionUpdate != nil {
@@ -1502,6 +1643,10 @@ func (h *agentHandler) RequestPermission(ctx context.Context, request acp.Permis
 	h.post(func() {
 		chat := h.state()
 		if ctx.Err() != nil || chat.stopping {
+			return
+		}
+		if chat.runtimePermission() == "read-only" && chat.connectedRole != nil {
+			p.choose("")
 			return
 		}
 		fillChatPermission(chat, p)

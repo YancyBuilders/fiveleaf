@@ -6,6 +6,7 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
@@ -13,7 +14,9 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"fiveleaf/internal/keymap"
+	"fiveleaf/internal/roundtable"
 	"fiveleaf/internal/settings"
+	"fiveleaf/locales"
 )
 
 // shot writes the settings window to the folder of $SHOTS.
@@ -28,6 +31,106 @@ func (ph *prefsHarness) shot(name string) {
 	}
 	png.Encode(f, ph.pt.Image())
 	f.Close()
+}
+
+func TestSettingsDesignShots(t *testing.T) {
+	if os.Getenv("SHOTS") == "" {
+		t.Skip()
+	}
+	locale := i18n.Locale()
+	i18n.SetLocaleFunc(func() string { return "zh-Hans" })
+	t.Cleanup(func() { i18n.SetLocaleFunc(func() string { return locale }) })
+	ph, _ := withPluginsPage(t)
+	ph.w.set("agentServers", json.RawMessage(`{"codex":{"name":"Codex","command":"codex"},"claude":{"name":"Claude Code","command":"claude"},"pi":{"name":"Pi","command":"pi"},"dsh":{"name":"DSH","command":"dsh"},"local":{"name":"Local Agent","command":"local-agent","disabled":true}}`))
+	servers, originalChat := ph.m.s.Prefs.Raw("agentServers"), ph.a.agent
+	ph.pt.SetLocale("zh-Hans")
+	for _, dark := range []bool{false, true} {
+		suffix := "light"
+		if dark {
+			suffix = "dark"
+		}
+		ph.pt.SetDark(dark)
+		ph.pt.SetSize(1120, 806)
+		for index, target := range [][2]string{{settings.CatGeneral, ""}, {settings.CatAppearance, ""}, {settings.CatEditor, "formatting"}, {settings.CatTerminal, "layout"}, {settings.CatDiff, ""}, {prefsShortcuts, ""}, {settings.CatAgent, ""}, {settings.CatBots, ""}, {settings.CatPlugins, ""}, {settings.CatBotGroup, ""}, {settings.CatFonts, ""}, {settings.CatEditor, "formatting"}, {settings.CatAgent, ""}, {settings.CatGeneral, "diagnostics"}, {settings.CatTerminal, ""}} {
+			ph.w.section, ph.w.settingsTab = target[0], target[1]
+			ph.w.folder, ph.w.providerQuery = "", ""
+			if index == 9 {
+				ph.w.botSeat = newestRoundtableRoles(roundtable.RolesIncludingDrafts())[1].ID
+			}
+			if index == 11 {
+				ph.w.folder = ph.root
+				ph.w.setFolder(ph.w.scope(), "formatOnSave", json.RawMessage(`{"*":true}`))
+			}
+			if index == 12 {
+				ph.w.providerQuery = "Local"
+				ph.w.set("agentServers", json.RawMessage(`{"local":{"name":"Local Agent","command":"local-agent"}}`))
+				ph.a.agent = &agentChat{agentTarget: agentTarget{provider: "local"}, currentModel: "Hy4-flash", err: "未找到启动命令。请检查可执行文件路径后再试。"}
+			}
+			if index == 8 {
+				for category, item := range pluginCategories {
+					if item.id == "formatters" {
+						ph.w.plugins.filters = pluginFilters{kind: category, status: pluginsInstalled}
+					}
+				}
+			}
+			ph.frames()
+			ph.shot(fmt.Sprintf("%02d-%s", index+1, suffix))
+			ph.pt.SetSize(680, 660)
+			ph.frames()
+			ph.shot(fmt.Sprintf("narrow-%02d-%s", index+1, suffix))
+			if index == 11 {
+				if err := ph.pt.Click(locales.PrefsInherit()); err != nil {
+					t.Fatal(err)
+				}
+				ph.frames()
+				if ph.w.scope().f.Has("formatOnSave") {
+					t.Fatal("format override still present")
+				}
+			}
+			if index == 12 {
+				if err := ph.pt.Click(ph.a.agent.err); err != nil {
+					t.Fatal(err)
+				}
+				ph.frames()
+				if ph.w.providerError != "local" {
+					t.Fatal("provider error did not expand")
+				}
+				ph.shot("expanded-error-" + suffix)
+				ph.w.providerError = ""
+				ph.w.set("agentServers", servers)
+				ph.a.agent = originalChat
+			}
+			ph.pt.SetSize(1120, 806)
+		}
+	}
+}
+
+func TestPrefsVisualSamples(t *testing.T) {
+	ph := newPrefsHarness(t)
+	ph.pt.SetSize(1120, 806)
+	ph.w.section, ph.w.settingsTab = settings.CatAppearance, "effects"
+	ph.w.set("micaEnabled", json.RawMessage(`true`))
+	ph.w.set("micaAnimation", json.RawMessage(`false`))
+	ph.frames()
+	ph.shot("effects")
+	ph.w.section, ph.w.settingsTab = settings.CatDiff, ""
+	for _, mode := range []string{"", "eol", "all", "blank"} {
+		ph.w.set("diffWhitespace", json.RawMessage(strconv.Quote(mode)))
+		ph.frames()
+		ph.shot("whitespace-" + mode)
+		if ph.pt.HasText("↵") != (mode != "blank") {
+			t.Fatalf("unexpected blank-line marker for %q", mode)
+		}
+	}
+	for _, mode := range []string{"", "char", "line"} {
+		ph.w.set("diffHighlight", json.RawMessage(strconv.Quote(mode)))
+		ph.frames()
+		ph.shot("highlight-" + mode)
+	}
+	ph.w.set("diffLayout", json.RawMessage(`"split"`))
+	ph.pt.SetSize(680, 660)
+	ph.frames()
+	ph.shot("narrow-split")
 }
 
 func TestShotPrefs(t *testing.T) {

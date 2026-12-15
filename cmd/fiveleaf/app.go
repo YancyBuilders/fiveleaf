@@ -19,7 +19,6 @@ import (
 
 	"fiveleaf/internal/bg"
 	"fiveleaf/internal/git"
-	"fiveleaf/internal/highlight"
 	"fiveleaf/internal/keymap"
 	"fiveleaf/internal/remote"
 	"fiveleaf/internal/settings"
@@ -194,6 +193,7 @@ type app struct {
 	agent              *agentChat
 	nextChatGroup      int
 	agentChats         map[string]*agentChat
+	insightHistory     insightHistory
 	copilot            *copilotRequest
 	inlineCopilot      *inlineCompletion
 	inlineFailureFor   settings.CopilotConfig
@@ -217,6 +217,8 @@ type app struct {
 	files               ui.OutlineState[string]
 	explorer            explorerTree
 	explorerCompareBase string
+	creating            *explorerDraft
+	filesCollapsed      bool
 	// crumbs is the box a folder of the breadcrumbs opens.
 	crumbs  crumbsPicker
 	lspMenu lspMenuState
@@ -227,6 +229,7 @@ type app struct {
 	focusFiles bool
 	// sidebarRevealed is the activity last brought into its scroll strip.
 	sidebarRevealed string
+
 	// filesMenuBelow is set while the menu of the space below the files
 	// shows: chosen, its item runs wherever the pointer went to choose it.
 	filesMenuBelow bool
@@ -268,6 +271,7 @@ type app struct {
 	localRead   localReader
 	localStuck  time.Duration // 0 is localReadStuck
 	loadsClosed bool
+	cloning     bool
 	panes       paneTile
 	splitPicker splitPickerState
 	cols        []*column
@@ -430,9 +434,7 @@ type app struct {
 	// kept is the session the window had before its documents closed as it
 	// closes, which it keeps for its next start, nil until then.
 	kept *settings.Session
-	// rail builds the rail of project tabs left of the sidebar, nil for
-	// none.
-	rail func(c *ui.Context)
+	rail *frame
 	// shared is the sidebar this project last shared with the others,
 	// once it has (sharedSeen).
 	shared     sidebarShare
@@ -570,6 +572,9 @@ func (n note) toast() ui.Toast {
 // tell shows a toast of what a command did.
 func (a *app) tell(n note) {
 	n.receipt = a.rememberNotice(n.source, n.toast())
+	if routeIslandNotice(a, nil, n.toast(), n.receipt) {
+		return
+	}
 	a.notes = append(a.notes, n)
 }
 
@@ -608,6 +613,7 @@ func (a *app) start() {
 func (a *app) openFolder(dir string) {
 	dir = filepath.Clean(dir)
 	if a.root != dir {
+		a.creating, a.filesCollapsed = nil, false
 		a.closeAllAgents()
 		a.syncToolboxTabs(nil)
 		if a.debug.active() {
@@ -628,7 +634,7 @@ func (a *app) openFolder(dir string) {
 	a.tree.OnChange = a.diskChanged
 	a.tree.IsOpen = a.explorerDirVisible
 	a.tree.Load(dir)
-	a.files = ui.OutlineState[string]{Indent: treeStep}
+	a.files = ui.OutlineState[string]{Indent: explorerIndent}
 	a.explorer = explorerTree{}
 	a.fileRow = -1
 	a.files.List.Selected = &a.fileRow
@@ -690,6 +696,7 @@ func (a *app) closeFolder() {
 		a.dropFolderPrefs()
 		a.resetRepositories()
 		a.root, a.tree, a.index, a.git = "", nil, nil, gitState{}
+		a.creating, a.filesCollapsed = nil, false
 		a.explorerCompareBase = ""
 		a.resetSearch()
 		a.closed = nil
@@ -797,14 +804,8 @@ func (a *app) saveDocAs(d *document, path string) {
 
 func (a *app) setDocumentPath(d *document, path string) {
 	wasMarkdown := isMarkdown(d)
-	lexer := highlight.Lexer(path)
 	d.path = path
-	if d.hl == nil || highlight.Name(d.hl.Lexer()) != highlight.Name(lexer) {
-		if d.hl != nil {
-			d.hl.Close()
-		}
-		d.hl = highlight.New(lexer, a.invalidate)
-	}
+	a.refreshLanguage(d)
 	if wasMarkdown != isMarkdown(d) {
 		live := !wasMarkdown && a.prefs().MarkdownMode == "live"
 		for _, ed := range d.views {

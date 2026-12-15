@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"fiveleaf/internal/roundtable"
 	"fiveleaf/locales"
@@ -16,12 +17,11 @@ type meetingGraphLayout struct {
 	lanes    map[string][]roundtable.GraphNode
 	position map[string]int
 	pairs    map[[2]string][]string
-	incoming map[string]bool
 }
 
 func meetingGraphRows(graph roundtable.Graph, roster []meetingSpeaker) meetingGraphLayout {
 	layout := meetingGraphLayout{speakers: slices.Clone(roster), lanes: make(map[string][]roundtable.GraphNode),
-		position: make(map[string]int, len(graph.Order)), pairs: make(map[[2]string][]string), incoming: make(map[string]bool)}
+		position: make(map[string]int, len(graph.Order)), pairs: make(map[[2]string][]string)}
 	known := make(map[string]bool, len(roster))
 	for _, speaker := range roster {
 		known[speaker.ID] = true
@@ -43,70 +43,17 @@ func meetingGraphRows(graph roundtable.Graph, roster []meetingSpeaker) meetingGr
 		if edge.Kind == roundtable.GraphHandoff {
 			pair := [2]string{byID[edge.From].AgentID, byID[edge.To].AgentID}
 			layout.pairs[pair] = append(layout.pairs[pair], edge.To)
-			layout.incoming[edge.To] = true
 		}
 	}
 	return layout
 }
 
-func (w *roundtableWindow) graphView(c *ui.Context, graph roundtable.Graph, paneWidth float32) {
-	const inset = 16
-	width := max(0, paneWidth-2*inset)
-	ui.Scroll(c.Key("roundtable-graph")).TrackScroll(&w.graphScroll).FillWidth().MinWidth(0).Grow(1).MinHeight(0).
-		Background(materialOf(c).canvasColor(meetingCanvas(w.pal))).Padding(14, inset, 18, inset).Children(func() {
-		body := ui.Column(c.Key("graph-content")).FillWidth().MinWidth(0).Gap(12)
-		body.Children(func() {
-			duration := meetingGraphDuration(graph)
-			layout := meetingGraphRows(graph, w.meeting.speakers)
-			w.graphLegend(c, layout.speakers, duration)
-			w.graphStats(c, graph, duration, width)
-			if len(graph.Nodes) == 0 {
-				ui.Text(c.Key("graph-empty"), locales.RoundtableGraphNoNodes()).FillWidth().Padding(18, 12).FontSize(12).TextColor(w.pal.muted).TextAlign(ui.Center)
-			}
-			if len(layout.speakers) == 0 {
-				return
-			}
-			w.graphLanes(c, layout, width)
-			if len(graph.Nodes) > 0 {
-				w.graphMatrix(c, layout, width)
-			}
-		})
-	})
-}
-
-func (w *roundtableWindow) graphLegend(c *ui.Context, speakers []meetingSpeaker, duration string) {
+func (w *roundtableWindow) graphStats(c *ui.Context, graph roundtable.Graph, width float32) {
 	p := w.pal
-	ui.Row(c.Key("graph-legend")).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Gap(9).Padding(7, 10).
-		Border(1, p.border).Radius(7).Background(materialOf(c).insetColor(p.editor)).Children(func() {
-		for _, dashed := range []bool{false, true} {
-			label, ink := locales.RoundtableGraphHandoffLegend(), p.accent
-			if dashed {
-				label, ink = locales.RoundtableGraphReadLegend(), p.muted
-			}
-			ui.Row(c.Key(dashed)).AlignItems(ui.Center).Gap(4).Children(func() {
-				swatch := ui.Box(c).Size(16, 1).Shrink(0).BorderWidth(1, 0, 0, 0).BorderColor(ink)
-				if dashed {
-					swatch.BorderStyle(ui.BorderDashed)
-				}
-				ui.Text(c, label).FontSize(10).TextColor(p.muted)
-			})
-		}
-		for _, speaker := range speakers[:min(3, len(speakers))] {
-			ui.Row(c.Key("legend:" + speaker.ID)).MaxWidth(126).AlignItems(ui.Center).Gap(4).Tooltip(speaker.Name).Children(func() {
-				meetingDot(c, p, speaker)
-				ui.Text(c, speaker.Name).MinWidth(0).FontSize(10).TextColor(p.muted)
-			})
-		}
-		ui.Spacer(c).MinWidth(0)
-		ui.Row(c.Key("legend-elapsed")).AlignItems(ui.Center).Gap(4).Tooltip(locales.RoundtableGraphDuration()).Children(func() {
-			ui.Icon(c, iconClock).FontSize(11).TextColor(p.muted)
-			ui.Text(c, duration).FontSize(10).FontFeatures("tnum").TextColor(p.muted)
-		})
-	})
-}
-
-func (w *roundtableWindow) graphStats(c *ui.Context, graph roundtable.Graph, duration string, width float32) {
-	p := w.pal
+	duration := meetingGraphDuration(graph)
+	if elapsed, done := graph.Elapsed(); done && elapsed >= time.Minute {
+		duration = shortDuration(elapsed)
+	}
 	stats := []struct {
 		label, value string
 		ink          ui.Color
@@ -149,8 +96,16 @@ func (w *roundtableWindow) graphLanes(c *ui.Context, layout meetingGraphLayout, 
 				lane.BorderWidth(1, 0, 0, 0).BorderColor(p.border)
 			}
 			lane.Children(func() {
-				ui.Column(c.Key("identity")).Width(labelWidth).Shrink(0).Padding(7, 8).Gap(2).Justify(ui.Center).
-					BorderWidth(0, 1, 0, 0).BorderColor(p.border).Background(materialOf(c).insetColor(mix(p.editor, p.panel, 0.45))).Children(func() {
+				identity := ui.Column(c.Key("identity")).Width(labelWidth).Shrink(0).Padding(7, 8).Gap(2).Justify(ui.Center).
+					Role(ui.RoleButton).Focusable().Cursor(ui.CursorPointer).Label(locales.RoundtableMemberTasks(w.meeting.memberLabel(speaker))).
+					BorderWidth(0, 1, 0, 0).BorderColor(p.border).Background(materialOf(c).insetColor(mix(p.editor, p.panel, 0.45)))
+				if identity.Hovered() || identity.FocusVisible() {
+					identity.Background(p.hover)
+				}
+				if identity.Clicked() {
+					w.selectMember(speaker.ID)
+				}
+				identity.Children(func() {
 					ui.Row(c).FillWidth().MinWidth(0).Gap(5).AlignItems(ui.Center).Children(func() {
 						meetingDot(c, p, speaker)
 						ui.Text(c, speaker.Name).Grow(1).MinWidth(0).FontSize(11).FontWeight(600).TextColor(p.text).Tooltip(w.meeting.memberLabel(speaker))
@@ -170,7 +125,7 @@ func (w *roundtableWindow) graphLanes(c *ui.Context, layout meetingGraphLayout, 
 							Padding(4, 8).Radius(6).Border(1, p.border).BorderStyle(ui.BorderDashed).Background(p.hover)
 					}
 					for _, node := range nodes {
-						w.graphNode(c, node, layout.position[node.ID], layout.incoming[node.ID], max(1, width-labelWidth-20))
+						w.graphNode(c, node, layout.position[node.ID], max(1, width-labelWidth-20))
 					}
 				})
 			})
@@ -178,7 +133,7 @@ func (w *roundtableWindow) graphLanes(c *ui.Context, layout meetingGraphLayout, 
 	})
 }
 
-func (w *roundtableWindow) graphNode(c *ui.Context, node roundtable.GraphNode, step int, handoff bool, trackWidth float32) {
+func (w *roundtableWindow) graphNode(c *ui.Context, node roundtable.GraphNode, step int, trackWidth float32) {
 	p := w.pal
 	back, ink := p.added.Alpha(0.10).Over(p.editor), p.addedFg
 	readOnly := meetingReadOnlyTools(node.Tools)
@@ -194,13 +149,6 @@ func (w *roundtableWindow) graphNode(c *ui.Context, node roundtable.GraphNode, s
 	}
 	ink = legible(ink, p.dark, back)
 	ui.Row(c.Key("graph-stop:" + node.ID)).MaxWidth(trackWidth).MinWidth(0).AlignItems(ui.Center).Children(func() {
-		if step > 1 {
-			line := p.border
-			if handoff {
-				line = p.accent
-			}
-			ui.Box(c.Key("lead")).Width(7).Height(1).Shrink(0).Background(line)
-		}
 		duration := meetingElapsed(node.Start, node.End)
 		title, clipped := agentVisibleText(meetingNodeTitle(node), 160)
 		if clipped {
@@ -208,7 +156,7 @@ func (w *roundtableWindow) graphNode(c *ui.Context, node roundtable.GraphNode, s
 		}
 		role := cmp.Or(node.Name, node.AgentID)
 		caption := locales.RoundtableGraphNodeTarget(role, title, step)
-		button := ui.ButtonBase(c.Key("graph-node:"+node.ID)).MaxWidth(max(1, min(216, trackWidth-7))).MinWidth(0).Padding(4, 8).Gap(5).
+		button := ui.ButtonBase(c.Key("graph-node:"+node.ID)).MaxWidth(trackWidth).MinWidth(0).Padding(4, 8).Gap(5).
 			AlignItems(ui.Center).Radius(6).Border(1, mix(p.border, ink, 0.25)).Background(back).
 			Label(caption).Tooltip(meetingNodeTitle(node)).Checked(w.graphSel == node.ID).Cursor(ui.CursorPointer)
 		if readOnly {
@@ -231,9 +179,12 @@ func (w *roundtableWindow) graphNode(c *ui.Context, node roundtable.GraphNode, s
 func (w *roundtableWindow) graphMatrix(c *ui.Context, layout meetingGraphLayout, width float32) {
 	p := w.pal
 	count := len(layout.speakers)
+	if count == 0 {
+		return
+	}
 	inner := max(1, width-22)
 	nameWidth := min(116, inner*0.32)
-	limit := min(count, max(1, int((inner-nameWidth)/59)))
+	limit := min(count, max(1, int((inner-nameWidth)/52)))
 	lastPage := (count - 1) / limit
 	page := min(w.graphMatrixPage, lastPage)
 	first := page * limit

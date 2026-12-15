@@ -35,12 +35,14 @@ const (
 	CatVim        = "vim"
 	CatShortcuts  = "shortcuts"
 	CatAgent      = "agent"
+	CatBots       = "bots"
+	CatBotGroup   = "botGroup"
 	CatPlugins    = "plugins"
 	CatGeneral    = "general"
 )
 
 // Categories are the categories of the preferences, in order.
-var Categories = []string{CatGeneral, CatAppearance, CatFonts, CatEditor, CatMarkdown, CatTerminal, CatTasks, CatDiff, CatGit, CatVim, CatShortcuts, CatAgent, CatPlugins}
+var Categories = []string{CatGeneral, CatAppearance, CatFonts, CatEditor, CatMarkdown, CatTerminal, CatTasks, CatDiff, CatGit, CatVim, CatShortcuts, CatAgent, CatBots, CatBotGroup, CatPlugins}
 
 // Field is a preference as the settings window shows it: its key in the
 // settings' file, its category, and what it may be.
@@ -60,9 +62,20 @@ type Field struct {
 	Memory bool
 }
 
+var agentChatFields = []Field{
+	{Key: "agentDefaultPermission", Category: CatAgent, Kind: KindEnum, Options: []string{"", "read-only", "workspace-write"}},
+	{Key: "agentSteps", Category: CatAgent, Kind: KindEnum, Options: []string{"", "compact", "detailed", "verbose"}},
+	{Key: "agentStepCollapse", Category: CatAgent, Kind: KindEnum, Options: []string{"", "nextInput", "never"}},
+	{Key: "agentRecommendations", Category: CatAgent, Kind: KindBool},
+	{Key: "agentCodeView", Category: CatAgent, Kind: KindBool},
+	{Key: "agentUsage", Category: CatAgent, Kind: KindEnum, Options: []string{"", "detailed"}},
+	{Key: "agentFilePreview", Category: CatAgent, Kind: KindBool},
+	{Key: "agentBusySend", Category: CatAgent, Kind: KindEnum, Options: []string{"", "interrupt"}},
+}
+
 // Schema is every preference, in the order the settings window shows
 // them.
-var Schema = []Field{
+var Schema = slices.Concat([]Field{
 	{Key: "theme", Category: CatAppearance, Kind: KindText},
 	{Key: "iconTheme", Category: CatAppearance, Kind: KindText},
 	{Key: "themes", Category: CatAppearance, Kind: KindJSON},
@@ -77,12 +90,8 @@ var Schema = []Field{
 	{Key: "smoothCaret", Category: CatEditor, Kind: KindBool},
 	{Key: "zoomLevel", Category: CatAppearance, Kind: KindNumber, Min: MinZoomLevel, Max: MaxZoomLevel, Step: 0.5},
 	{Key: "sidebarRight", Category: CatAppearance, Kind: KindBool},
-	{Key: "hideToolboxButton", Category: CatAppearance, Kind: KindBool},
-	{Key: "terminalButtonRight", Category: CatAppearance, Kind: KindBool},
 	{Key: "explorerCompactFolders", Category: CatAppearance, Kind: KindBool},
 	{Key: "searchTree", Category: CatAppearance, Kind: KindBool},
-	{Key: "panelPosition", Category: CatAppearance, Kind: KindEnum, Options: []string{"", "left", "right"}},
-	{Key: "projectTabs", Category: CatAppearance, Kind: KindBool},
 	{Key: "projectTabStyle", Category: CatAppearance, Kind: KindStyles},
 
 	{Key: "fontFamily", Category: CatFonts, Kind: KindText},
@@ -97,6 +106,8 @@ var Schema = []Field{
 	{Key: "lineNumbers", Category: CatEditor, Kind: KindEnum, Options: []string{"", "relative"}},
 	{Key: "tabSize", Category: CatEditor, Kind: KindNumber, Min: 1, Max: 8, Step: 1},
 	{Key: "editorAgentContext", Category: CatEditor, Kind: KindBool},
+	{Key: "formatOnSave", Category: CatEditor, Kind: KindJSON, Folder: true},
+	{Key: "formatters", Category: CatEditor, Kind: KindJSON, Folder: true},
 
 	{Key: "markdownMode", Category: CatMarkdown, Kind: KindEnum, Options: []string{"live", ""}, Folder: true},
 	{Key: "previewMermaid", Category: CatMarkdown, Kind: KindBool, Folder: true},
@@ -106,6 +117,8 @@ var Schema = []Field{
 	{Key: "terminalFontSize", Category: CatTerminal, Kind: KindNumber, Min: 0, Max: 28, Step: 1},
 	{Key: "terminalCopyOnSelect", Category: CatTerminal, Kind: KindBool, Folder: true},
 	{Key: "terminalLocation", Category: CatTerminal, Kind: KindEnum, Options: []string{"", "editor"}},
+	{Key: "panelPosition", Category: CatTerminal, Kind: KindEnum, Options: []string{"", "left", "right"}},
+	{Key: "terminalButtonRight", Category: CatTerminal, Kind: KindBool},
 
 	{Key: "diffLayout", Category: CatDiff, Kind: KindEnum, Options: []string{"", "split", "inline"}},
 	{Key: "diffHighlight", Category: CatDiff, Kind: KindEnum, Options: []string{"", "line", "char"}, Folder: true},
@@ -126,25 +139,29 @@ var Schema = []Field{
 	{Key: "vimCtrlKeys", Category: CatVim, Kind: KindBool, Folder: true},
 
 	{Key: "keymap", Category: CatShortcuts, Kind: KindText},
-
+}, agentChatFields, []Field{
 	{Key: "agentServers", Category: CatAgent, Kind: KindJSON},
 	{Key: "copilot", Category: CatAgent, Kind: KindJSON},
 	{Key: "copilotInlineSuggestions", Category: CatAgent, Kind: KindBool},
 	{Key: "aiSecretFiles", Category: CatAgent, Kind: KindList},
 	{Key: "agentSessionsClaudeDirs", Category: CatAgent, Kind: KindList},
-	{Key: "agentRolePresets", Category: CatAgent, Kind: KindJSON},
-	{Key: "agentRoles", Category: CatAgent, Kind: KindJSON},
-	{Key: "roleTemplates", Category: CatAgent, Kind: KindJSON},
-	{Key: "roundtableAnnouncement", Category: CatAgent, Kind: KindText},
-	{Key: "roundtableAutoRoundLimit", Category: CatAgent, Kind: KindNumber, Min: 0, Max: 10, Step: 1},
+	{Key: "agentRolePresets", Category: CatBots, Kind: KindJSON},
+	{Key: "agentRoles", Category: CatBots, Kind: KindJSON},
+	{Key: "roleTemplates", Category: CatBotGroup, Kind: KindJSON},
+	{Key: "roundtableAnnouncement", Category: CatBotGroup, Kind: KindText},
+	{Key: "roundtableChairBot", Category: CatBotGroup, Kind: KindText},
+	{Key: "roundtableAutoRoundLimit", Category: CatBotGroup, Kind: KindNumber, Min: 0, Max: 10, Step: 1},
 
 	{Key: "plugins", Category: CatPlugins, Kind: KindJSON},
-	{Key: "formatOnSave", Category: CatPlugins, Kind: KindJSON, Folder: true},
-	{Key: "formatters", Category: CatPlugins, Kind: KindJSON, Folder: true},
 
 	{Key: "locale", Category: CatGeneral, Kind: KindEnum, Options: []string{"", "en", "zh-Hans", "ja"}},
+	{Key: "restoreWorkspace", Category: CatGeneral, Kind: KindBool},
+	{Key: "projectTabs", Category: CatGeneral, Kind: KindBool},
+	{Key: "lastTabAction", Category: CatGeneral, Kind: KindEnum, Options: []string{"", "close"}},
+	{Key: "confirmUnsaved", Category: CatGeneral, Kind: KindBool},
+	{Key: "showRecent", Category: CatGeneral, Kind: KindBool},
 	{Key: "crashReports", Category: CatGeneral, Kind: KindEnum, Options: []string{"", "always", "never"}},
-}
+})
 
 // FieldOf returns the field of the preference of key.
 func FieldOf(key string) (Field, bool) {

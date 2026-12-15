@@ -3,6 +3,7 @@ package main
 import (
 	"cmp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -12,8 +13,9 @@ import (
 )
 
 const (
-	pluginsAll = iota
-	pluginsInstalled
+	pluginsInstalled = iota
+	pluginsAll
+	pluginsUpdates
 	pluginsAvailable
 )
 
@@ -207,11 +209,14 @@ func (pg *pluginsPage) catalogRows() []pluginCatalogRow {
 			continue
 		}
 		delete(remaining, item.Name)
+		if pg.filters.status == pluginsUpdates && (!item.canUpdate || !plugins.updateWaits(item.Name)) {
+			continue
+		}
 		if pg.filters.status != pluginsAvailable && row.matches(category, words) {
 			shown = append(shown, row)
 		}
 	}
-	if pg.filters.status != pluginsInstalled {
+	if pg.filters.status != pluginsInstalled && pg.filters.status != pluginsUpdates {
 		for _, entry := range remaining {
 			row := pluginCatalogRow{name: entry.Name, title: entry.title, indexed: entry}
 			if row.matches(category, words) {
@@ -228,7 +233,7 @@ func (pg *pluginsPage) catalogRows() []pluginCatalogRow {
 
 func (w *prefsWindow) pluginCatalogActions(c *ui.Context) {
 	pg := &w.plugins
-	if actionButton(c.Key("plugins-dev"), locales.PluginsInstallDev(), iconFolderPlus).
+	if settingsAction(c.Key("plugins-dev"), locales.PluginsInstallDev(), iconFolderPlus).
 		Disabled(plugins == nil || pg.busy != "").Clicked() {
 		w.chooseDevPlugin()
 	}
@@ -252,14 +257,28 @@ func (w *prefsWindow) pluginCatalogActions(c *ui.Context) {
 }
 
 func (w *prefsWindow) pluginCatalogToolbar(c *ui.Context) {
-	pg, palette := &w.plugins, w.pal
+	pg := &w.plugins
 	if pg.categories == nil {
 		pg.setIndex(pg.index)
 	}
 	width, _ := c.Size()
 	compact := width-prefsSidebarW < 560
-	ui.Column(c.Key("plugins-toolbar")).Shrink(0).BorderWidth(0, 0, 1, 0).BorderColor(palette.border).Children(func() {
-		ui.Column(c).AlignSelf(ui.Center).WidthPercent(100).MaxWidth(prefsPageWidth).Padding(0, 24, 10, 24).Gap(8).Children(func() {
+	updates := 0
+	for _, item := range pg.items {
+		if item.canUpdate && plugins.updateWaits(item.Name) {
+			updates++
+		}
+	}
+	selected := pg.filters.status
+	if selected == pluginsAvailable {
+		selected = pluginsAll
+	}
+	labels := []string{locales.PluginsInstalledMark(), locales.PluginsMarket(), locales.PluginsUpdatesTab() + "  " + strconv.Itoa(updates)}
+	if next := w.settingsTabs(c, "plugins", labels, selected); next != selected {
+		pg.filters.status, pg.listScroll.Y, pg.confirm = next, 0, ""
+	}
+	ui.Column(c.Key("plugins-toolbar")).Shrink(0).Children(func() {
+		ui.Column(c).AlignSelf(ui.Center).WidthPercent(100).MaxWidth(prefsPageWidth).Padding(24, 40, 10, 26).Gap(8).Children(func() {
 			bar := ui.Row(c).Gap(8).AlignItems(ui.Center)
 			if compact {
 				bar.Column().AlignItems(ui.Stretch)
@@ -271,40 +290,33 @@ func (w *prefsWindow) pluginCatalogToolbar(c *ui.Context) {
 				}
 				field.Children(func() {
 					search := searchInput(c.Key("query"), &pg.filters.query, locales.PluginsIndexFilter(), iconSearch).
-						Height(30).Padding(4, 30, 4, 35).FontSize(12.5).Label(locales.PluginsIndexFilter()).Bind(&pg.searchH)
+						Height(36).Padding(4, 30, 4, 35).FontSize(14).Radius(9).Background(w.pal.text.Alpha(.04)).Label(locales.PluginsIndexFilter()).Bind(&pg.searchH)
 					if pg.filters.query != "" {
 						ui.Box(c.Key("clear")).Absolute().Right(2).Top(2).Children(func() {
-							if w.iconButton(c, "clear-query", iconX, locales.LogClear(), palette.muted, false) || search.Shortcut(0, ui.KeyEscape) {
+							if w.iconButton(c, "clear-query", iconX, locales.LogClear(), w.pal.muted, false) || search.Shortcut(0, ui.KeyEscape) {
 								pg.filters.query = ""
 								pg.searchH.Focus(c)
 							}
 						})
 					}
 				})
-				ui.Segmented(c.Key("plugin-status"), &pg.filters.status, locales.KeysFilterAll(), locales.PluginsInstalledMark(), locales.PluginsNotInstalled()).
-					Label(locales.PluginsInstallStatus()).AlignSelf(ui.Start).Shrink(0)
-			})
-			selected := slices.Index(pg.categories, pg.filters.kind)
-			tabs := ui.TabsBase(c.Key("plugin-categories"), &selected, len(pg.categories))
-			tabs.List.Wrap().Gap(3).Label(locales.PluginsAllCategories()).Children(func() {
-				for index, kind := range pg.categories {
-					label := pluginCategories[kind].label()
-					tab := tabs.Tab(index).Height(24).Padding(0, 7).Radius(5).Border(1, ui.Transparent).Label(label).Transition(hoverFade)
-					color := palette.muted
-					if index == selected {
-						color = palette.accent
-						tab.Background(palette.active)
-					} else if tab.Hovered() {
-						color = palette.text
-						tab.Background(palette.hover)
-					}
-					if tab.FocusVisible() {
-						tab.BorderColor(palette.accent)
-					}
-					tab.Children(func() { ui.Text(c, label).FontSize(12).TextColor(color).SingleLine() })
+				if !compact {
+					field.MaxWidth(425)
+					ui.Spacer(c)
 				}
+				category := w.settingsField(ui.ButtonBase(c.Key("plugin-categories")).Label(locales.PluginsAllCategories())).Width(186).Padding(0, 12).AlignItems(ui.Center).Cursor(ui.CursorPointer)
+				category.Children(func() {
+					ui.Text(c, pluginCategories[pg.filters.kind].label()).Grow(1).MinWidth(0).SingleLine().Ellipsis("…").TextColor(w.pal.text)
+					chevron(c, true).FontSize(12).TextColor(w.pal.muted)
+				})
+				category.Menu(func(menu *ui.Menu) {
+					for _, kind := range pg.categories {
+						if menu.Item(pluginCategories[kind].label()).Checked(kind == pg.filters.kind).Chosen() {
+							pg.filters.kind = kind
+						}
+					}
+				})
 			})
-			pg.filters.kind = pg.categories[selected]
 		})
 	})
 	if pg.filters != pg.shownFor {
@@ -314,20 +326,41 @@ func (w *prefsWindow) pluginCatalogToolbar(c *ui.Context) {
 
 func (w *prefsWindow) pluginCatalogResults(c *ui.Context) {
 	pg := &w.plugins
-	withIndex := pg.filters.status != pluginsInstalled
+	withIndex := pg.filters.status != pluginsInstalled && pg.filters.status != pluginsUpdates
 	if withIndex && !pg.indexOK && !pg.reading {
 		w.readIndex()
 	}
 	rows := pg.catalogRows()
-	ui.Row(c.Key("plugin-count")).Height(24).AlignItems(ui.Center).Gap(8).Children(func() {
-		ui.Text(c, locales.RunningCount(len(rows))).FontSize(12).FontWeight(500).FontFeatures("tnum").TextColor(w.pal.muted)
+	ui.Row(c.Key("plugin-count")).MinHeight(30).Wrap().AlignItems(ui.Center).Gap(8).Children(func() {
+		ui.Text(c, pluginCategories[pg.filters.kind].label()).FontSize(17).FontWeight(600).TextColor(w.pal.text).SingleLine().Shrink(0)
+		ui.Text(c, locales.RunningCount(len(rows))).FontSize(13).FontWeight(500).FontFeatures("tnum").TextColor(w.pal.muted)
+		if pluginCategories[pg.filters.kind].id == "formatters" {
+			ui.Spacer(c)
+			if settingsAction(c.Key("formatters"), locales.FormatterSettings(), iconExternal).Clicked() {
+				w.navigate("", "formatters", nil)
+			}
+		}
 		if withIndex && pg.reading && len(rows) > 0 {
 			ui.Spinner(c).Size(12, 12).Label(locales.PluginsIndexReading())
 		}
-		if pg.filters != (pluginFilters{}) {
+		if withIndex {
+			available := pg.filters.status == pluginsAvailable
+			if ui.Checkbox(c.Key("uninstalled"), &available, locales.PluginsNotInstalled()).Changed() {
+				pg.filters.status = pluginsAll
+				if available {
+					pg.filters.status = pluginsAvailable
+				}
+				pg.listScroll.Y, pg.confirm = 0, ""
+			}
+		}
+		if pg.filters.query != "" || pg.filters.kind != 0 || pg.filters.status == pluginsAvailable {
 			ui.Spacer(c)
-			if actionButton(c.Key("reset"), locales.LogClearFilters(), nil).MinHeight(22).Padding(2, 8).Clicked() {
-				pg.filters, pg.listScroll.Y, pg.confirm = pluginFilters{}, 0, ""
+			if settingsAction(c.Key("reset"), locales.LogClearFilters(), nil).MinHeight(22).Padding(2, 8).Clicked() {
+				status := pg.filters.status
+				if status == pluginsAvailable {
+					status = pluginsAll
+				}
+				pg.filters, pg.listScroll.Y, pg.confirm = pluginFilters{status: status}, 0, ""
 			}
 		}
 	})
@@ -340,7 +373,7 @@ func (w *prefsWindow) pluginCatalogResults(c *ui.Context) {
 			return
 		}
 	}
-	w.card(c, "plugins-list", func() {
+	ui.Column(c.Key("plugins-list")).FillWidth().Children(func() {
 		for index, row := range rows {
 			if row.installed != nil {
 				w.pluginRow(c, row.installed, row.indexed, index > 0)
@@ -360,6 +393,8 @@ func (w *prefsWindow) pluginCatalogResults(c *ui.Context) {
 			w.emptyState(c, "plugins-no-match", iconSearch, locales.PluginsCategoryEmpty())
 		case pg.filters.status == pluginsAvailable:
 			w.emptyState(c, "plugins-none", iconBox, locales.PluginsNoAvailable())
+		case pg.filters.status == pluginsUpdates:
+			w.emptyState(c, "plugins-updated", iconBox, locales.PluginsNoUpdates())
 		default:
 			w.emptyState(c, "plugins-none", iconPlug, locales.PluginsNone())
 		}

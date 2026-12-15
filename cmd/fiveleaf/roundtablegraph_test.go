@@ -49,7 +49,7 @@ func TestRoundtableGraphFirstFrameInSplit(t *testing.T) {
 		}
 	}
 	if h.w.graphScroll.MaxX > 1 {
-		t.Fatalf("graph uses width outside its pane: %v", h.w.graphScroll.MaxX)
+		t.Fatalf("timeline uses width outside its pane: %v", h.w.graphScroll.MaxX)
 	}
 }
 
@@ -85,7 +85,7 @@ func TestRoundtableGraphChatAndMatrixOpenSameTask(t *testing.T) {
 	}
 	click(locales.RoundtableGraphView())
 	if h.w.view != roundtableViewGraph || h.tt.HasText(locales.AgentDraft()) || !h.tt.HasText(locales.RoundtableGraphCountsNodes(3)) || !h.tt.HasText(locales.RoundtableGraphCountsHandoffs(2)) {
-		t.Fatal("switching to the execution graph lost the tab state or counts", h.tt.Texts())
+		t.Fatal("switching to the timeline lost the tab state or counts", h.tt.Texts())
 	}
 	for _, label := range []string{locales.RoundtableGraphNodeTarget(task.Name, task.Task.Assignment, 2), locales.RoundtableGraphPair("Alpha", "Beta", 1)} {
 		click(label)
@@ -94,16 +94,19 @@ func TestRoundtableGraphChatAndMatrixOpenSameTask(t *testing.T) {
 		}
 		click(locales.CloseEsc())
 	}
-	if !h.tt.HasText(locales.RoundtableGraphMatrix()) {
-		t.Fatal("the graph matrix or member panel is missing")
+	if !h.tt.HasText(locales.RoundtableGraphMatrixAxes()) || !h.tt.HasText(locales.RoundtableActivityOriginal()) {
+		t.Fatal("the graph must show both the handoff matrix and the timeline")
 	}
 	click(locales.RoundtableChatView())
 	if h.w.draft != "Private follow-up" || h.w.view != roundtableViewChat || !h.tt.HasText(locales.AgentDraft()) || !h.tt.HasText(locales.RoundtableMembersHeading()) {
 		t.Fatal("returning to the conversation lost its draft")
 	}
+	if _, found := h.tt.Find(locales.RoundtableActivity()); found {
+		t.Fatal("the timeline should not also appear in the chat inspector")
+	}
 	click(locales.RoundtableGraphView())
-	if h.tt.HasText(locales.RoundtableMembersHeading()) {
-		t.Fatal("the manual panel override survived a view change")
+	if h.tt.HasText(locales.RoundtableMembersHeading()) || !h.tt.HasText(locales.RoundtableActivityOriginal()) {
+		t.Fatal("the graph should reopen on the timeline without the member panel")
 	}
 }
 
@@ -122,7 +125,7 @@ func TestRoundtableGraphNarrowReadOnlyInspector(t *testing.T) {
 	}
 	h.frames()
 	if h.tt.HasText(locales.SessionsMeetingReadOnly()) || h.tt.HasText(locales.AgentDraft()) || h.w.graphScroll.MaxX > 1 {
-		t.Fatal("narrow read-only graph", h.tt.Texts())
+		t.Fatal("narrow read-only timeline", h.tt.Texts())
 	}
 	before := room.Snapshot()
 	if err := h.tt.Click(locales.RoundtableGraphNodeTarget("Beta", "Check a file", 1)); err != nil {
@@ -139,10 +142,12 @@ func TestRoundtableViewsRememberChatPanel(t *testing.T) {
 	for _, width := range []int{1240, 860} {
 		h.tt.SetSize(width, 760)
 		h.frames()
-		h.w.inspector.switchView(roundtableViewGraph)
-		h.frames()
-		h.w.inspector.switchView(roundtableViewChat)
-		h.frames()
+		for _, label := range []string{locales.RoundtableGraphView(), locales.RoundtableBlackboard(), locales.RoundtablePlanView(), locales.RoundtableEvidenceView(), locales.RoundtableChatView()} {
+			if err := h.tt.Click(label); err != nil {
+				t.Fatal(err)
+			}
+			h.frames()
+		}
 		if !h.tt.HasText(locales.RoundtableMembersHeading()) {
 			t.Fatalf("at %d the member panel disappeared", width)
 		}

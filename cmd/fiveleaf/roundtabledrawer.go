@@ -124,6 +124,9 @@ func (w *roundtableWindow) meetingDrawer(c *ui.Context, snapshot roundtable.Snap
 				})
 				switch w.drawer {
 				case meetingDrawerNode:
+					if !w.meeting.readOnly {
+						ui.Row(c.Key("node-actions")).FillWidth().Justify(ui.End).Padding(0, 12).Children(func() { w.activityActions(c, node) })
+					}
 					ui.Scroll(c.Key("node-content").Key(node.ID)).FillWidth().MinWidth(0).Grow(1).MinHeight(0).Padding(12, 14, 18, 14).Children(func() {
 						ui.Column(c).FillWidth().MinWidth(0).Gap(6).Children(func() { w.nodeDrawerBody(c, graph, node) })
 					})

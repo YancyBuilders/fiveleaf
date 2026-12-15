@@ -10,6 +10,36 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+func TestMarkdownFormatParagraphs(test *testing.T) {
+	const source = "第一段需要加粗\n\n第二段需要加粗\n\n- [ ] 检查首屏\n\n1. 修改标题\n2. 保存文件"
+	const formatted = "**第一段需要加粗**\n\n**第二段需要加粗**\n\n- [ ] **检查首屏**\n\n1. **修改标题**\n2. **保存文件**"
+	fixture, doc := editHarness(test, "notes.md", source)
+	fixture.place(doc, doc.buf.Len(), 0)
+	fixture.a.queueEdit(doc, toggleMdBold)
+	fixture.settle()
+	expectText(test, doc, formatted)
+	if doc.sel[0] < doc.sel[1] {
+		test.Fatal("selection direction changed")
+	}
+	fixture.key(ui.Cmd, ui.KeyZ)
+	expectText(test, doc, source)
+	fixture.key(ui.Cmd|ui.Shift, ui.KeyZ)
+	fixture.a.queueEdit(doc, toggleMdBold)
+	fixture.settle()
+	expectText(test, doc, source)
+}
+
+func TestMarkdownFormatMultilineGuards(test *testing.T) {
+	for _, source := range []string{"正文\n\n|列|内容|\n|---|---|\n|1|2|", "正文\n\n~~~go\nfmt.Println()\n~~~", "标题\n===\n\n正文"} {
+		fixture, doc := editHarness(test, "notes.md", source)
+		fixture.place(doc, 0, doc.buf.Len())
+		fixture.a.queueEdit(doc, toggleMdBold)
+		fixture.settle()
+		expectText(test, doc, source)
+		expectSel(test, doc, 0, doc.buf.Len())
+	}
+}
+
 func TestMarkdownFormatToggle(t *testing.T) {
 	for _, tc := range []struct {
 		name, text, want string
@@ -267,8 +297,17 @@ func TestMarkdownFormatAcrossBlocks(t *testing.T) {
 		t.Run(text, func(t *testing.T) {
 			hs, d := editHarness(t, "notes.md", text)
 			hs.place(d, 0, d.buf.Len())
+			for marker, format := range map[string]func(*editor){"**": toggleMdBold, "*": toggleMdItalic, "~~": toggleMdStrike} {
+				want := strings.NewReplacer("one", marker+"one"+marker, "two", marker+"two"+marker, "heading", marker+"heading"+marker).Replace(text)
+				hs.a.queueEdit(d, format)
+				hs.settle()
+				expectText(t, d, want)
+				hs.key(ui.Cmd, ui.KeyZ)
+				expectText(t, d, text)
+				expectSel(t, d, 0, d.buf.Len())
+			}
 			before := len(d.hist.undo)
-			for _, command := range []func(*editor){toggleMdBold, toggleMdItalic, toggleMdStrike, toggleMdCode, insertMdLink, insertMdImage} {
+			for _, command := range []func(*editor){toggleMdCode, insertMdLink, insertMdImage} {
 				hs.a.queueEdit(d, command)
 				hs.settle()
 				expectText(t, d, text)

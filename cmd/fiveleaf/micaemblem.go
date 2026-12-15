@@ -11,6 +11,7 @@ import (
 
 	"fiveleaf/internal/settings"
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/shader"
 	"golang.org/x/image/draw"
 )
 
@@ -70,7 +71,8 @@ func micaChatViewport(c *ui.Context, reading *ui.Handle, palette *palette, prefs
 	pane.Children(func() {
 		foreground := ui.Column(c.Key("transcript-foreground")).Fill().MinWidth(0).MinHeight(0)
 		if palette.dark && prefs.MicaEnabled && prefs.MicaIntensity > 0 {
-			foreground.Cache().Effect(emblemTextHalo{})
+			halo := ui.Local(foreground, "text-halo", func() emblemTextHalo { return emblemTextHalo{} })
+			foreground.Cache().Effect(halo)
 		}
 		foreground.Children(content)
 	})
@@ -81,22 +83,62 @@ func micaEmblemBounds(rect ui.Rect) ui.Rect {
 	return ui.Rect{X: rect.X + (rect.W-size)/2, Y: rect.Y + (rect.H-size)/2, W: size, H: size}
 }
 
-type emblemTextHalo struct{}
+type emblemTextHalo struct {
+	mask *ui.Canvas
+	side int
+}
 
-func (emblemTextHalo) EffectMargin() ui.Point { return ui.Point{} }
+var emblemStrokeShadow = sync.OnceValue(func() *shader.Shader {
+	return shader.MustCompile(`package main
 
-func (emblemTextHalo) PaintEffect(pt *ui.Painter, rect ui.Rect, content *ui.Bitmap, inset ui.Point) {
+var Source vec2
+var Step float
+
+func Fragment(dst vec4, pos vec2) vec4 {
+	ink := image0Sample(Source + pos * Step)
+	light := dot(ink.rgb, vec3(0.2126, 0.7152, 0.0722)) - 0.3 * ink.a
+	return vec4(0, 0, 0, 0.8 * smoothstep(0.06, 0.14, light))
+}`)
+})
+
+func (*emblemTextHalo) EffectMargin() ui.Point { return ui.Point{} }
+
+func (halo *emblemTextHalo) PaintEffect(pt *ui.Painter, rect ui.Rect, content *ui.Bitmap, inset ui.Point) {
 	scale := pt.Scale()
 	width, height := content.Size()
 	area := ui.Rect{X: rect.X - inset.X/scale, Y: rect.Y - inset.Y/scale, W: float32(width) / scale, H: float32(height) / scale}
-	pt.Clip(micaEmblemBounds(rect), 0, func() {
+	bounds := micaEmblemBounds(rect)
+	const softwareMaskLimit = 112
+	step := float32(1)
+	if !pt.Accelerated() {
+		step = max(2, bounds.W*scale/softwareMaskLimit)
+	}
+	side := max(1, int(math.Ceil(float64(bounds.W*scale/step))))
+	if halo.side != side {
+		halo.mask = ui.NewCanvas(side, side)
+		halo.side = side
+	}
+	source := [2]float32{
+		float32(math.Round(float64((bounds.X - area.X) * scale))),
+		float32(math.Round(float64((bounds.Y - area.Y) * scale))),
+	}
+	halo.mask.Draw(pt, func(painter *ui.Painter) {
+		emblemStrokeShadow().Draw(painter, ui.Rect{W: float32(side), H: float32(side)}, shader.Options{
+			Images: [4]*ui.Bitmap{content}, Uniforms: map[string]any{"Source": source, "Step": step},
+		})
+	})
+	bounds.W = float32(side) * step / scale
+	bounds.H = bounds.W
+	if step/scale >= 3 {
+		pt.ImageRegion(halo.mask.Bitmap(), ui.Rect{}, bounds, ui.ImageOptions{})
+	} else {
 		for _, offset := range [...]ui.Point{{X: -1}, {X: 1}, {Y: -1}, {Y: 1}} {
-			shadow := area
+			shadow := bounds
 			shadow.X += offset.X
 			shadow.Y += offset.Y
-			pt.ImageRegion(content, ui.Rect{}, shadow, ui.ImageOptions{Tint: black.Alpha(0.8)})
+			pt.ImageRegion(halo.mask.Bitmap(), ui.Rect{}, shadow, ui.ImageOptions{})
 		}
-	})
+	}
 	pt.ImageRegion(content, ui.Rect{}, area, ui.ImageOptions{})
 }
 

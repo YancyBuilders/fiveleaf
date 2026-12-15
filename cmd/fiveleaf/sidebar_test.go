@@ -3,14 +3,103 @@ package main
 import (
 	"image"
 	"math"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
 
+	"fiveleaf/internal/git"
 	"fiveleaf/locales"
 )
+
+func TestExplorerInlineCreation(t *testing.T) {
+	previous := i18n.Locale()
+	i18n.SetLocaleFunc(func() string { return "zh-Hans" })
+	t.Cleanup(func() { i18n.SetLocaleFunc(func() string { return previous }) })
+	hs := newHarness(t, true)
+	hs.tt.SetLocale("zh-Hans")
+	root := filepath.Join(t.TempDir(), "Project")
+	if err := os.Mkdir(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	hs.a.window.SidebarWidth = 256
+	hs.a.openFolder(root)
+	hs.until("empty folder", func() bool { return hs.a.tree.Loaded(root) })
+	hs.settle()
+	hs.shot("create-empty")
+	click := func(label string) {
+		t.Helper()
+		if err := hs.tt.Click(label); err != nil {
+			t.Fatal(err)
+		}
+		hs.settle()
+	}
+	click(locales.NewFolderTitle())
+	hs.tt.Type("cancelled")
+	hs.tt.Key(0, ui.KeyEscape)
+	hs.settle()
+	if hs.a.creating != nil {
+		t.Fatal("Escape left the draft open")
+	}
+	click(locales.NewFileTitle())
+	hs.tt.Type("README.md")
+	hs.settle()
+	hs.shot("create-input")
+	hs.tt.Key(0, ui.KeyEnter)
+	hs.settle()
+	path := filepath.Join(root, "README.md")
+	if doc := hs.a.activeEditor(); doc == nil || doc.path != path || hs.a.creating != nil {
+		t.Fatal("new file did not open")
+	}
+	hs.shot("create-open")
+	click(locales.NewFileEllipsis())
+	hs.tt.Type("README.md")
+	hs.tt.Key(0, ui.KeyEnter)
+	hs.settle()
+	if draft := hs.a.creating; draft == nil || draft.err != locales.NameExists() || draft.value != "README.md" {
+		t.Fatal("duplicate should keep the name and show the error")
+	}
+	hs.shot("create-duplicate")
+	hs.tt.Key(0, ui.KeyEscape)
+	hs.settle()
+	click(locales.NewFolderEllipsis())
+	hs.tt.Type("docs")
+	hs.tt.Key(0, ui.KeyEnter)
+	hs.settle()
+	if info, err := os.Stat(filepath.Join(root, "docs")); err != nil || !info.IsDir() {
+		t.Fatal("new folder missing", err)
+	}
+	hs.tt.SetDark(false)
+	hs.a.window.SidebarWidth = 180
+	hs.settle()
+	hs.shot("create-narrow")
+	click(locales.SidebarFiles() + " · Project")
+	if !hs.a.filesCollapsed {
+		t.Fatal("project heading did not collapse the file list")
+	}
+	click(locales.SidebarFiles() + " · Project")
+	if hs.a.filesCollapsed {
+		t.Fatal("project heading did not restore the file list")
+	}
+}
+
+func TestSidebarThemeSelection(t *testing.T) {
+	for _, theme := range []struct {
+		name string
+		dark bool
+	}{{"light", false}, {"dark", true}} {
+		t.Run(theme.name, func(t *testing.T) {
+			hs := newHarness(t, true)
+			hs.tt.SetDark(theme.dark)
+			hs.a.openFile(hs.path("main.go"), true)
+			hs.settle()
+			hs.shotRect("sidebar-selection-"+theme.name, image.Rect(0, 0, 260, 360), 1)
+		})
+	}
+}
 
 func TestSidebarActivityTooltipClearsTitleBar(t *testing.T) {
 	previous := i18n.Locale()
@@ -227,8 +316,6 @@ func TestSidebarActivitiesScrollWithinNarrowSurface(t *testing.T) {
 	}
 }
 
-// The guides of a row go down the middle of the arrows of the folders
-// above it, as the outline places them treeStep apart.
 func TestTreeGuidesFollowTheArrows(t *testing.T) {
 	const arrow, gap, left = 16, 4, 10
 	// arrowAt is where the arrow of a row depth deep starts: its
@@ -237,13 +324,64 @@ func TestTreeGuidesFollowTheArrows(t *testing.T) {
 		if depth == 0 {
 			return left
 		}
-		return left + float32(depth)*treeStep + gap
+		return left + float32(depth)*explorerIndent + gap
 	}
 	for depth := 1; depth <= 5; depth++ {
 		content := arrowAt(depth) + arrow + gap
 		for k, x := range treeGuideX(content, depth, arrow, gap) {
 			if want := arrowAt(k) + arrow/2; x != want {
 				t.Errorf("depth %d, guide %d at %v, want %v", depth, k, x, want)
+			}
+		}
+	}
+}
+
+func TestSidebarBadgeInsideCard(test *testing.T) {
+	fixture := newHarness(test, true)
+	active := fixture.a
+	active.showDebug()
+	active.git.status = &git.Status{Entries: make([]git.Entry, 100)}
+	for _, width := range []float32{160, 254, 320} {
+		tester := ui.NewTester(func(context *ui.Context) {
+			active.sidebar(context, width)
+		}, int(width), 600)
+		for range 5 {
+			step(tester)
+		}
+		badge, found := tester.Find("99+")
+		button, visible := tester.Find(active.withKey(locales.SidebarScm(), "view.scm"))
+		if !found || !visible || badge.Y < 1 || badge.Y >= button.Y {
+			test.Fatalf("width %v: badge %v must fit above button %v inside card", width, badge, button)
+		}
+	}
+}
+
+func TestSidebarCountOverDebug(test *testing.T) {
+	fixture := newHarness(test, true)
+	active, tester := fixture.a, fixture.tt
+	active.showDebug()
+	tester.SetPreferences(ui.Preferences{ReduceMotion: true})
+	fixture.settle()
+	search := active.withKey(locales.SidebarSearch(), "edit.findInFiles")
+	source := active.withKey(locales.SidebarScm(), "view.scm")
+	debug := active.withKey(locales.DebugShow(), "view.debug")
+	for _, width := range []float32{160, 320} {
+		active.window.SidebarWidth = width
+		fixture.settle()
+		buttons := fixture.layoutOf(search, source, debug)
+		if buttons[source].X-buttons[search].X != buttons[debug].X-buttons[source].X {
+			test.Fatalf("uneven spacing at width %v: %v", width, buttons)
+		}
+		for _, sample := range []struct {
+			count int
+			label string
+		}{{2, "2"}, {12, "12"}, {100, "99+"}} {
+			active.git.status = &git.Status{Entries: make([]git.Entry, sample.count)}
+			step(tester)
+			sameLayout(test, sample.label, buttons, fixture.layoutOf(search, source, debug))
+			badge := fixture.detailBounds(sample.label)
+			if badge.Y >= buttons[source].Y || badge.X+badge.W > buttons[debug].X+5 {
+				test.Fatalf("badge %q at %+v overlaps the debug icon at %+v", sample.label, badge, buttons[debug])
 			}
 		}
 	}
@@ -274,7 +412,7 @@ func TestSidebarSwitchIconsRemainVisible(t *testing.T) {
 					on := false
 					tt := ui.NewTester(func(c *ui.Context) {
 						ui.Box(c).Fill().Background(a.pal.chrome).Justify(ui.Center).AlignItems(ui.Center).Children(func() {
-							a.sidebarSwitch(c, icon.svg, icon.name, "", on, 0, func() {})
+							a.sidebarSwitch(c, icon.svg, icon.name, "", on, func() {})
 						})
 					}, 64, 48)
 					tt.SetDark(a.pal.dark)
@@ -337,8 +475,8 @@ func TestSidebarSwitchSelectionRemainsVisible(t *testing.T) {
 			selected := "search"
 			tt := ui.NewTester(func(c *ui.Context) {
 				ui.Row(c).Fill().Background(a.pal.chrome).Justify(ui.Center).AlignItems(ui.Center).Gap(2).Children(func() {
-					a.sidebarSwitch(c, iconFiles, "explorer", "", selected == "explorer", 0, func() { selected = "explorer" })
-					a.sidebarSwitch(c, iconSearch, "search", "", selected == "search", 0, func() { selected = "search" })
+					a.sidebarSwitch(c, iconFiles, "explorer", "", selected == "explorer", func() { selected = "explorer" })
+					a.sidebarSwitch(c, iconSearch, "search", "", selected == "search", func() { selected = "search" })
 				})
 			}, 100, 48)
 			tt.SetDark(a.pal.dark)

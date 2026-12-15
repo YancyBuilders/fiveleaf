@@ -11,15 +11,16 @@ import (
 
 const actionNoticeTimeout = 8 * time.Second
 
-var toastMotion = ui.ElementTransition{Duration: motionMove, Colors: true, Enter: &ui.Motion{Y: 12}, Exit: &ui.Motion{Y: 6}}
+var toastMotion = ui.ElementTransition{Duration: motionMove, Colors: true, Enter: &ui.Motion{Y: -12}, Exit: &ui.Motion{Y: -6}}
 
-func notificationViewport(c *ui.Context, palette *palette, bottomInset float32, historyOpen bool) {
+func notificationViewport(c *ui.Context, palette *palette, topInset float32, historyOpen bool) {
 	metrics := palette.metricsOr()
 	margin := 3 * metrics.pad
 	width, _ := c.Size()
 	ui.ToastViewportBase(c, func(viewport ui.Element, notices []ui.Toast) {
-		viewport.Padding(0, margin, bottomInset+margin, margin).AlignItems(ui.End).Gap(2 * metrics.gap)
-		for _, notice := range notices {
+		viewport.Padding(topInset+margin, margin, 0, margin).Justify(ui.Start).AlignItems(ui.End).Gap(2 * metrics.gap)
+		for index := len(notices) - 1; index >= 0; index-- {
+			notice := notices[index]
 			receipt, _ := notice.Data.(notificationReceipt)
 			if receipt.store != nil && receipt.store.NotificationIndex(receipt.id) < 0 {
 				c.CloseToast(notice.ID)
@@ -68,9 +69,10 @@ func notificationCard(c *ui.Context, palette *palette, notice ui.Toast, receipt 
 				ui.Text(c, notice.Description).FontSize(metrics.textSmall).TextColor(legible(palette.muted, palette.dark, surface)).MaxLines(3).Tooltip(notice.Description)
 			}
 		})
+		notificationCopyButton(c, palette, notice.Title, notice.Description)
 		if notice.Action != "" {
 			button := parts.ActionButton().Height(metrics.control).MaxWidth(width/3).Padding(0, metrics.pad).
-				Radius(metrics.radius).Label(notice.Action).Tooltip(notice.Action).Cursor(ui.CursorPointer).Transition(hoverFade)
+				Radius(metrics.radius).Tooltip(notice.Action).Cursor(ui.CursorPointer).Transition(hoverFade)
 			if button.Clicked() {
 				receipt.read()
 			}
@@ -85,9 +87,33 @@ func notificationCard(c *ui.Context, palette *palette, notice ui.Toast, receipt 
 	})
 }
 
+func notificationCopyButton(c *ui.Context, palette *palette, title, description string) {
+	button := ui.ButtonBase(c.Key("copy"))
+	copiedUntil := ui.Local(button, "copied", func() time.Time { return time.Time{} })
+	if button.Clicked() {
+		text := title
+		if title != "" && description != "" {
+			text += "\n"
+		}
+		c.WriteClipboard(text + description)
+		*copiedUntil = c.Now().Add(motionCopyFeedback)
+		c.Announce(locales.LogCopied())
+	}
+	icon, label := iconCopy, locales.CopyLabel()
+	if remaining := copiedUntil.Sub(c.Now()); remaining > 0 {
+		icon, label = iconCheck, locales.LogCopied()
+		c.After(remaining)
+	}
+	notificationIconButton(c, button, palette, icon, label)
+}
+
 func notificationRemoveButton(c *ui.Context, button ui.Element, palette *palette, title string) bool {
+	notificationIconButton(c, button, palette, uiicons.CircleX(), locales.NotificationRemove(title))
+	return button.Clicked()
+}
+
+func notificationIconButton(c *ui.Context, button ui.Element, palette *palette, icon *ui.SVG, label string) {
 	metrics := palette.metricsOr()
-	label := locales.NotificationRemove(title)
 	button.Size(metrics.control, metrics.control).Shrink(0).Radius(metrics.radiusFull).AlignItems(ui.Center).Justify(ui.Center).
 		Label(label).Tooltip(label).Cursor(ui.CursorPointer).Transition(hoverFade)
 	ink := palette.muted
@@ -96,9 +122,8 @@ func notificationRemoveButton(c *ui.Context, button ui.Element, palette *palette
 		ink = palette.text
 	}
 	button.Children(func() {
-		ui.Icon(c, uiicons.CircleX()).FontSize(15).TextColor(legible(ink, palette.dark, c.Theme().Surface))
+		ui.Icon(c, icon).FontSize(15).TextColor(legible(ink, palette.dark, c.Theme().Surface))
 	})
-	return button.Clicked()
 }
 
 func notificationMark(kind string, palette *palette) (*ui.SVG, ui.Color) {

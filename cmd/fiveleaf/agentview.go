@@ -2,6 +2,7 @@ package main
 
 import (
 	"math"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -17,21 +18,58 @@ import (
 )
 
 const (
-	agentConversationWidth = 850
+	agentConversationWidth = 780
 	agentTranscriptInset   = 12
 )
 
 func (a *app) agentConversation(c *ui.Context, r *agentChat) {
-	pane := ui.Column(c.Key(r)).Fill().MinWidth(0).MinHeight(0)
+	if a.hasChatProject() {
+		if len(r.permissions) > 0 || !a.settings.AgentCodeView && r.page == workspaceTrace {
+			r.page = workspaceChat
+		}
+		a.workspaceTabs(c, r)
+		if r.page != workspaceChat {
+			a.workspacePage(c, r)
+			if r.page == workspaceTeam {
+				a.agentComposer(c, r)
+			}
+			return
+		}
+	}
+	pane := ui.Row(c.Key(r)).FillWidth().Grow(1).MinWidth(0).MinHeight(0).AlignItems(ui.Stretch)
 	pane.Children(func() {
-		a.agentConversationBody(c, r, a.pal, pane.Bounds().H)
-		if r.details.open && a.hasChatProject() {
+		width := pane.LayoutBounds().W
+		hasWork := len(r.subagents) > 0 || len(r.plan) > 0 || len(r.team.tasks) > 0 || a.settings.AgentCodeView && len(r.tools) > 0
+		dockable := width >= 960 && (r.details.autoDocked || hasWork || len(r.messages) > 0)
+		if dockable && !r.details.autoDocked && a.hasChatProject() && (hasWork || r.details.open) {
+			r.details.autoDocked = true
+			r.details.open = true
+		}
+		show := r.details.open && a.hasChatProject()
+		if len(r.subagents) == 0 {
+			r.details.showAgents = false
+		}
+		wide := show && r.details.showAgents && (width < 750 || r.details.maximized)
+		if !wide {
+			ui.Column(c.Key("conversation")).Grow(1).MinWidth(0).MinHeight(0).AlignSelf(ui.Stretch).Children(func() {
+				a.agentConversationBody(c, r, a.pal, pane.Bounds().H)
+			})
+		}
+		if show && r.details.showAgents {
+			a.subagentPanel(c, r, width, wide)
+		} else if show && dockable {
+			a.workspaceDetails(c, r)
+		} else if show {
 			a.chatDetailsCard(c, r, pane.LayoutBounds())
 		}
 	})
 }
 
 func (a *app) agentConversationBody(c *ui.Context, r *agentChat, p *palette, height float32) {
+	if a.hasChatProject() && r.showsAgentChoices() && !r.connecting && r.contextLoading == 0 && len(a.agentProviders()) == 0 {
+		a.agentTaskWelcome(c, r, height)
+		return
+	}
 	a.sessionContinuationBanner(c, r)
 	micaChatViewport(c, &r.transcriptContent, p, &a.settings.Prefs, func() {
 		switch {
@@ -60,6 +98,69 @@ func (a *app) agentConversationBody(c *ui.Context, r *agentChat, p *palette, hei
 	}
 }
 
+func (a *app) agentTaskWelcome(c *ui.Context, chat *agentChat, height float32) {
+	palette := a.pal
+	project := filepath.Base(a.root)
+	page := ui.Scroll(c.Key("agent-task-welcome")).Fill()
+	expanded := ui.Local(page, "setup", func() bool { return false })
+	page.Children(func() {
+		ui.Column(c).FillWidth().MinHeight(height).Center().Padding(24, 0).Children(func() {
+			body := ui.Column(c).Width(640).MaxWidthPercent(100).Gap(12)
+			inset := agentContentInset(640)
+			body.Children(func() {
+				ui.Column(c).FillWidth().Padding(0, inset).Gap(16).Children(func() {
+					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+						ui.Icon(c, iconSparkles).FontSize(24).TextColor(palette.accent)
+						ui.Text(c, "FiveLeaf").FontSize(16).FontWeight(600).TextColor(palette.accent)
+					})
+					ui.Text(c, locales.AgentProjectQuestion()).FontSize(27).FontWeight(700).TextColor(palette.text).MaxWidthPercent(100)
+					ui.Column(c).FillWidth().Radius(12).Background(palette.accent.Alpha(.06)).Children(func() {
+						banner := ui.Row(c).FillWidth().Padding(16).Gap(12).AlignItems(ui.Center)
+						if chat.composeBox.Bounds(c).W < 410 {
+							banner.Column().AlignItems(ui.Start)
+						}
+						banner.Children(func() {
+							ui.Column(c).Grow(1).MinWidth(0).MaxWidthPercent(100).Gap(6).Children(func() {
+								ui.Text(c, locales.AgentProjectOffline(project)).FontSize(14).FontWeight(600).TextColor(palette.text).SingleLine().Ellipsis("…").Tooltip(project)
+								ui.Text(c, locales.AgentProjectHint()).FontSize(14).TextColor(palette.muted)
+							})
+							if ui.PrimaryButton(c, locales.AgentChoose()).Height(36).Radius(8).Shrink(0).Clicked() {
+								*expanded = !*expanded
+							}
+						})
+						if *expanded {
+							a.agentSetupLinks(c)
+						}
+					})
+				})
+				a.renderAgentComposer(c, chat, true)
+				ui.Row(c).FillWidth().Padding(0, inset).Wrap().Gap(6).Children(func() {
+					for _, task := range []struct {
+						label string
+						icon  *ui.SVG
+					}{{locales.AgentTaskReview(), uiicons.GitBranch()}, {locales.AgentTaskStructure(), uiicons.Folder()}, {locales.AgentTaskTests(), uiicons.Code()}} {
+						chip := ui.ButtonBase(c.Key(task.label)).Label(task.label).Height(36).MaxWidthPercent(100).Padding(0, 12).Gap(6).AlignItems(ui.Center).Radius(18).Border(1, palette.border)
+						if chip.Hovered() || chip.FocusVisible() {
+							chip.Background(palette.hover)
+						}
+						chip.Children(func() {
+							ui.Icon(c, task.icon).FontSize(16).TextColor(palette.accent)
+							ui.Text(c, task.label).FontSize(14).TextColor(palette.muted).SingleLine()
+						})
+						if chip.Clicked() {
+							if chat.draft != "" {
+								chat.draft += "\n"
+							}
+							chat.draft += task.label
+							chat.focusNext = true
+						}
+					}
+				})
+			})
+		})
+	})
+}
+
 func (a *app) agentTranscript(c *ui.Context, r *agentChat, p *palette) {
 	// New chunks follow the end while it is visible; reading older
 	// messages keeps the user's scroll position.
@@ -78,24 +179,23 @@ func (a *app) agentTranscript(c *ui.Context, r *agentChat, p *palette) {
 		len(r.authMethods) == 0 && r.err == "" && !r.busy && !r.connecting && r.contextLoading == 0
 	needsSetup := !r.hasRole() && len(a.agentProviders()) == 0
 	transcript := ui.Scroll(c.Key("agent-transcript")).TrackScroll(&r.scroll).Grow(1).MinHeight(0).Padding(agentTranscriptInset, 0)
+	previousEnd := ui.Local(transcript, "previous-end", func() float32 { return r.scroll.MaxY })
+	if r.readingPrompt == nil && r.scroll.MaxY > *previousEnd && math.Abs(float64(r.scroll.Y-*previousEnd)) < 1 {
+		r.scroll.Y = r.scroll.MaxY
+	}
+	*previousEnd = r.scroll.MaxY
 	if empty && (needsSetup || a.agentTargetAvailable(r)) {
 		transcript.Padding(0)
 	}
 	var turns []agentTurnAnchor
-	seenSubagents := renderedSubagentMessages(r)
-	shownTools := map[*agentTool]bool{}
-	for _, message := range r.messages {
-		if message != nil && message.tool != nil {
-			shownTools[message.tool] = true
-		}
-	}
 	transcript.Children(func() {
 		if empty && needsSetup {
 			a.agentSetupWelcome(c, transcript.Bounds().H, &r.transcriptContent)
 			return
 		}
+		inset := agentContentInset(transcript.LayoutBounds().W)
 		body := ui.Column(c).Bind(&r.transcriptContent).FillWidth().MaxWidth(agentConversationWidth).MinWidth(0).AlignSelf(ui.Center).
-			Padding(0, agentTranscriptInset).Gap(14)
+			Padding(inset-agentTranscriptInset, inset, 0, inset).Gap(20)
 		bodyY := body.Bounds().Y
 		body.Children(func() {
 			if r.hasRole() && !a.agentTargetAvailable(r) {
@@ -114,6 +214,15 @@ func (a *app) agentTranscript(c *ui.Context, r *agentChat, p *palette) {
 			hasActivity := false
 			var thought *agentMessage
 			var tools []*agentTool
+			var edits []*agentTool
+			showChanges := func() {
+				if a.settings.AgentCodeView && len(edits) > 0 {
+					a.turnChangeCard(c, r, edits[0], changesFromTools(edits))
+				}
+				edits = edits[:0]
+			}
+			identityPending := false
+			modelLabel := ""
 			for i := 0; i <= last; {
 				msg := r.messages[i]
 				if !agentMessageVisible(msg) {
@@ -121,39 +230,59 @@ func (a *app) agentTranscript(c *ui.Context, r *agentChat, p *palette) {
 					continue
 				}
 				if msg.role == "user" {
+					showChanges()
 					thought = nil
-				}
-				if msg.subagent != nil && msg.role == "assistant" {
-					a.agentSubagentRun(c, r, []*agentSubagent{msg.subagent}, p, false)
-					i++
-					continue
+					identityPending = !msg.historical
+					modelLabel = msg.modelLabel
+				} else if identityPending && msg.role != "system" && !msg.historical {
+					identityPending = false
+					provider := findChatProvider(r.provider, a.agentProviders())
+					name := provider.name
+					if r.hasRole() {
+						name = r.roleLabel()
+					}
+					if name != "" {
+						ui.Row(c.Key(&msg.startedAt)).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+							ui.Box(c).Size(26, 26).Radius(9).Background(p.accent.Alpha(0.09)).Center().Children(func() {
+								ui.Icon(c, provider.chatMark(p)).FontSize(15).TextColor(p.accent)
+							})
+							ui.Text(c, name).FontSize(15).FontWeight(600).TextColor(p.text).SingleLine().MinWidth(0)
+							detail := modelLabel
+							if r.hasRole() && provider.name != "" {
+								detail = strings.TrimSuffix(provider.name+" · "+detail, " · ")
+							}
+							if detail != "" {
+								ui.Text(c, detail).FontSize(13).TextColor(p.muted).SingleLine().Ellipsis("…").MinWidth(0).Tooltip(detail)
+							}
+							ui.Spacer(c).Grow(1)
+							if !msg.startedAt.IsZero() {
+								ui.Text(c, msg.startedAt.Format("15:04")).FontSize(12).TextColor(p.muted)
+							}
+						})
+					}
 				}
 				if msg.tool != nil {
 					hasActivity = hasActivity || codex
 					tools = tools[:0]
-					end, more := i, false
+					end := i
 					for j := i; j <= last; j++ {
 						next := r.messages[j]
-						if next.role == "user" || next.role == "assistant" && strings.TrimSpace(next.text) != "" {
+						if !agentMessageVisible(next) {
+							continue
+						}
+						if next.tool == nil {
 							break
 						}
-						if next.tool != nil && agentMessageVisible(next) {
-							end, more = j, more || j > i
-						}
-					}
-					if more {
-						for j := i; j <= end; j++ {
-							if next := r.messages[j]; next.tool != nil && agentMessageVisible(next) {
-								tools = append(tools, next.tool)
+						if next.tool != nil {
+							tools = append(tools, next.tool)
+							if len(next.tool.changes) > 0 {
+								edits = append(edits, next.tool)
 							}
-						}
-						i = end + 1
-					} else {
-						for ; i <= last && r.messages[i].tool != nil; i++ {
-							tools = append(tools, r.messages[i].tool)
+							end = j
 						}
 					}
-					a.agentToolRun(c, tools, p, r.busy && i > last, reading)
+					i = end + 1
+					a.agentToolRun(c, r, tools, p, r.busy && i > last, reading)
 					continue
 				}
 				row := ui.Column(c.Key(msg)).FillWidth().MinWidth(0)
@@ -190,7 +319,6 @@ func (a *app) agentTranscript(c *ui.Context, r *agentChat, p *palette) {
 				})
 				i++
 			}
-			a.agentSubagentRun(c, r, unrenderedSubagents(r, seenSubagents), p, false)
 			if !r.busy {
 				if thought != nil && thought.finishedAt.IsZero() {
 					thought.finishedAt = time.Now()
@@ -204,19 +332,26 @@ func (a *app) agentTranscript(c *ui.Context, r *agentChat, p *palette) {
 			}
 			tools = tools[:0]
 			for _, tool := range r.tools {
-				if tool != nil && !shown[tool] {
+				if tool != nil && tool.subagent == nil && !shown[tool] {
 					tools = append(tools, tool)
+					if tool.turn == r.turn && len(tool.changes) > 0 {
+						edits = append(edits, tool)
+					}
 				}
 			}
-			a.agentToolRun(c, tools, p, r.busy, reading)
+			a.agentToolRun(c, r, tools, p, r.busy, reading)
+			showChanges()
 			a.agentRecovery(c, r, p)
+			if a.settings.AgentRecommendations && last >= 0 {
+				a.agentRecommendation(c, r, r.messages[last])
+			}
 		})
-		if len(turns) > 1 {
+		if a.settings.AgentCodeView && len(turns) > 1 {
 			margin := max(0, (transcript.Bounds().W-agentConversationWidth)/2)
-			body.Padding(0, agentTranscriptInset, 0, max(agentTranscriptInset, agentTurnRailWidth-margin))
+			body.Padding(0, inset, 0, max(inset, agentTurnRailWidth-margin))
 		}
 	})
-	if len(turns) > 1 {
+	if a.settings.AgentCodeView && len(turns) > 1 {
 		a.agentTurnRail(c, r, turns, transcript.Bounds())
 	}
 }
@@ -276,6 +411,32 @@ func (a *app) agentSetupWelcome(c *ui.Context, height float32, reading *ui.Handl
 				TextColor(p.muted).TextAlign(ui.Center).MaxWidthPercent(100)
 			a.agentSetupActions(c, ui.Center)
 		})
+	})
+}
+
+func (a *app) agentSetupLinks(c *ui.Context) {
+	palette := a.pal
+	ui.Row(c).Height(1).Margin(0, 16).Background(palette.accent.Alpha(.14))
+	compactActionRow(c.Key("agent-setup-actions"), ui.Start).Padding(2, 8).Gap(4).Children(func() {
+		link := func(key, label string, icon *ui.SVG) bool {
+			control := ui.ButtonBase(c.Key(key)).Label(label).Height(44).MaxWidthPercent(100).Padding(0, 8).Gap(6).AlignItems(ui.Center).Radius(8).Cursor(ui.CursorPointer).Transition(hoverFade)
+			color := palette.muted
+			if control.Hovered() || control.FocusVisible() {
+				control.Background(palette.accent.Alpha(.09))
+				color = palette.accent
+			}
+			control.Children(func() {
+				ui.Icon(c, icon).FontSize(15).TextColor(palette.accent).Shrink(0)
+				ui.Text(c, label).FontSize(13).TextColor(color).MinWidth(0).SingleLine().Ellipsis("…")
+			})
+			return control.Clicked()
+		}
+		if link("configure", locales.AgentConfigure(), uiicons.SlidersHorizontal()) {
+			a.post(func() { a.host.showSettings(settings.CatAgent, "agentServers") })
+		}
+		if link("plugins", locales.CmdPluginsManage(), uiicons.Puzzle()) {
+			a.post(func() { a.host.showSettings(settings.CatPlugins, "") })
+		}
 	})
 }
 

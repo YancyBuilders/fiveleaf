@@ -16,6 +16,7 @@ import (
 // Environment values override inherited variables and are never logged here.
 type Config struct {
 	Name    string
+	Locale  string
 	Command string
 	Args    []string
 	Env     map[string]string
@@ -182,7 +183,7 @@ type ModelState struct {
 }
 
 type ModeChoice struct {
-	ID, Name, Description string
+	ID, Name, Description, Group string
 }
 
 type ModeState struct {
@@ -195,6 +196,30 @@ type ModeState struct {
 
 type UsageState struct {
 	Used, Size int
+	Cost       sdk.Cost
+	Breakdown  ContextBreakdown
+}
+
+type ContextBreakdown struct {
+	System, Tools, Messages int
+}
+
+func ReportedUsage(update *sdk.SessionUsageUpdate) UsageState {
+	state := UsageState{Used: update.Used, Size: update.Size}
+	if cost := update.Cost; cost != nil && cost.Amount >= 0 && len(cost.Currency) == 3 && strings.Trim(cost.Currency, "ABCDEFGHIJKLMNOPQRSTUVWXYZ") == "" {
+		state.Cost = *cost
+	}
+	if parts, ok := update.Meta["fiveleafContext"].(map[string]any); ok {
+		count := func(key string) int {
+			value, ok := parts[key].(float64)
+			if ok && value > 0 && value <= 1<<30 && float64(int(value)) == value {
+				return int(value)
+			}
+			return 0
+		}
+		state.Breakdown = ContextBreakdown{System: count("systemTokens"), Tools: count("toolsTokens"), Messages: count("messageTokens")}
+	}
+	return state
 }
 
 // Handler bridges to editor state. Calls arrive on background goroutines.

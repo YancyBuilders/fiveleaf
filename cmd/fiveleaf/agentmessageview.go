@@ -33,21 +33,12 @@ func (s *agentChat) observeOutput() bool {
 		}
 	}
 	for _, tool := range s.tools {
-		if tool == nil {
+		if tool == nil || tool.subagent != nil {
 			continue
 		}
 		output := tool.outputText()
 		if tool.observedText != output || tool.observedStatus != tool.status {
 			tool.observedText, tool.observedStatus = output, tool.status
-			changed = true
-		}
-	}
-	for _, subagent := range s.subagents {
-		if subagent == nil {
-			continue
-		}
-		if subagent.observedState != subagent.status || subagent.observedTitle != subagent.title {
-			subagent.observedState, subagent.observedTitle = subagent.status, subagent.title
 			changed = true
 		}
 	}
@@ -74,8 +65,11 @@ func agentThoughtColor(p *palette) ui.Color {
 }
 
 func agentMessageVisible(message *agentMessage) bool {
-	if message == nil {
+	if message == nil || message.subagent != nil {
 		return false
+	}
+	if tool := message.tool; tool != nil {
+		return tool.subagent == nil && (!tool.coordinatesChildren || tool.status == "failed")
 	}
 	switch message.role {
 	case "thought", "thinking", "commentary":
@@ -102,26 +96,6 @@ func agentMessageElapsed(message *agentMessage) string {
 	return strconv.Itoa(int(elapsed.Minutes())) + "m" + strconv.Itoa(int(elapsed.Seconds())%60) + "s"
 }
 
-func renderedSubagentMessages(chat *agentChat) map[*agentSubagent]bool {
-	seen := make(map[*agentSubagent]bool)
-	for _, message := range chat.messages {
-		if message != nil && message.subagent != nil {
-			seen[message.subagent] = true
-		}
-	}
-	return seen
-}
-
-func unrenderedSubagents(chat *agentChat, seen map[*agentSubagent]bool) []*agentSubagent {
-	var out []*agentSubagent
-	for _, child := range chat.subagents {
-		if child != nil && !seen[child] {
-			out = append(out, child)
-		}
-	}
-	return out
-}
-
 func (a *app) agentMessageView(c *ui.Context, chat *agentChat, message *agentMessage, streaming bool) {
 	p, m := a.pal, a.pal.metricsOr()
 	thought := message.role == "thought" || message.role == "thinking"
@@ -134,6 +108,13 @@ func (a *app) agentMessageView(c *ui.Context, chat *agentChat, message *agentMes
 		ink := agentThoughtColor(p)
 		ui.Column(c.Key("body")).FillWidth().MinWidth(0).Children(func() {
 			open := streaming
+			if message.subagent == nil {
+				if a.settings.AgentSteps == "compact" {
+					open = false
+				} else if a.settings.AgentSteps == "verbose" || a.settings.AgentStepCollapse != "" {
+					open = a.showAgentSteps(chat, message.turn)
+				}
+			}
 			if message.expansionSet {
 				open = message.expanded
 			}
@@ -141,37 +122,33 @@ func (a *app) agentMessageView(c *ui.Context, chat *agentChat, message *agentMes
 			if elapsed := agentMessageElapsed(message); elapsed != "" {
 				label += " " + elapsed
 			}
-			head := ui.Row(c.Key("thought-head")).FillWidth().MinWidth(0).Gap(m.gap).AlignItems(ui.Center).
-				Padding(0, 2).Radius(m.radius)
+			head := ui.ButtonBase(c.Key("thought-head")).FillWidth().MinWidth(0).MinHeight(m.control).
+				Gap(m.gap).AlignItems(ui.Center).Padding(0, 4).Radius(m.radius).Cursor(ui.CursorPointer).
+				Label(label).Transition(hoverFade)
 			if chat.focusThought == message {
 				chat.focusThought = nil
 				head.ScrollIntoView()
 			}
-			if head.Hovered() {
+			if head.Hovered() || head.FocusVisible() || head.Pressed() {
 				head.Background(p.hover)
 			}
-			head.Children(func() {
-				toggle := ui.ButtonBase(c.Key("thought-toggle")).Shrink(0).Padding(0, 2).Radius(m.radius).
-					Cursor(ui.CursorPointer).Label(label).Expanded(open)
-				if toggle.Hovered() || toggle.FocusVisible() || toggle.Pressed() {
-					toggle.Background(p.hover)
-				}
-				if toggle.Clicked() {
-					message.expanded, message.expansionSet = !open, true
-					a.invalidate()
-				}
-				toggle.Children(func() {
-					ui.Text(c.Key("thought-label"), label).FontSize(m.textSmall).TextColor(ink).Shrink(0)
-				})
-				ui.Spacer(c).Grow(1)
-				if !open {
+			if head.Clicked() {
+				open = !open
+				message.expanded, message.expansionSet = open, true
+				a.invalidate()
+			}
+			head.Expanded(open).Children(func() {
+				ui.Icon(c, iconSparkles).FontSize(13).TextColor(p.accent).Shrink(0)
+				ui.Text(c.Key("thought-label"), label).FontSize(m.textSmall).FontFeatures("tnum").TextColor(ink).
+					SingleLine().MinWidth(0).Shrink(0)
+				if !open && !message.expansionSet && a.settings.AgentSteps != "compact" && agentMessageElapsed(message) == "" {
 					excerpt, clipped := agentVisibleText(strings.TrimSpace(message.text), 384)
 					line, _, multiline := strings.Cut(excerpt, "\n")
 					if clipped || multiline {
 						line += "…"
 					}
 					ui.Text(c.Key("preview"), line).FontSize(m.textSmall).TextColor(ink).
-						SingleLine().MinWidth(0).Shrink(1).AlignSelf(ui.Center)
+						SingleLine().Ellipsis("…").MinWidth(0).Grow(1).Shrink(1).Clip()
 				}
 				icon := iconChevronRight
 				if open {
@@ -180,7 +157,7 @@ func (a *app) agentMessageView(c *ui.Context, chat *agentChat, message *agentMes
 				ui.Icon(c.Key("thought-chevron"), icon).FontSize(m.textSmall + 1).TextColor(ink).Shrink(0)
 			})
 			if open {
-				ui.Column(c.Key("message-content")).FillWidth().MinWidth(0).Padding(m.gap, m.gap*3, 0, 0).Children(func() {
+				ui.Column(c.Key("message-content")).FillWidth().MinWidth(0).BorderWidth(0, 0, 0, 2).BorderColor(p.accent.Alpha(0.22)).Padding(m.gap, m.gap*3, 0, m.inset).Children(func() {
 					a.agentMessageContent(c, message, p, streaming, true)
 				})
 			}
@@ -188,6 +165,12 @@ func (a *app) agentMessageView(c *ui.Context, chat *agentChat, message *agentMes
 		return
 	}
 	outgoing := message.role == "user"
+	if outgoing && chat.edit.active && chat.edit.target == message {
+		ui.Column(c.Key("editing")).AlignSelf(ui.End).FillWidth().MaxWidthPercent(86).MinWidth(0).Children(func() {
+			a.messageEditor(c, &chat.edit, 550)
+		})
+		return
+	}
 	progress := message.role == "commentary"
 	row := ui.Row(c.Key("body")).MinWidth(0).Gap(m.gap).AlignItems(ui.Start).Role(ui.RoleGroup)
 	if outgoing {
@@ -200,7 +183,7 @@ func (a *app) agentMessageView(c *ui.Context, chat *agentChat, message *agentMes
 	row.Children(func() {
 		body := ui.Column(c.Key("message-content")).MinWidth(0)
 		if outgoing {
-			body.Padding(m.pad, m.inset).Radius(m.radiusField).Background(p.hover)
+			body.Padding(m.pad+2, m.inset+2).Radius(14).Background(p.editor.Mix(p.text, 0.055))
 			if chat.readingPrompt == message {
 				body.Background(p.hover.Mix(p.accent, 0.18))
 			}
@@ -226,6 +209,20 @@ func (a *app) agentMessageView(c *ui.Context, chat *agentChat, message *agentMes
 		}
 		if copyButton.Clicked() {
 			c.WriteClipboard(message.text)
+		}
+		if outgoing && !chat.edit.active && !message.historical && message.tool == nil && message.subagent == nil && strings.TrimSpace(message.text) != "" {
+			canEdit := !chat.requestInFlight() && chat.contextLoading == 0
+			editButton := a.messageEditButton(c, canEdit, func() {
+				chat.edit.begin(message.text)
+				chat.edit.target = message
+				chat.edit.submit = func(text string) { a.submitInlineEdit(chat, text) }
+				chat.edit.cancel = func() { chat.edit.stop() }
+				chat.focusNext = false
+				a.invalidate()
+			})
+			if !row.Hovered() && !row.FocusWithin() {
+				editButton.Opacity(0)
+			}
 		}
 	})
 }

@@ -41,6 +41,7 @@ var prefsGroups = []prefGroup{
 	{prefsVersionControl, []string{settings.CatGit, settings.CatDiff}},
 	{prefsShortcuts, []string{prefsShortcuts}},
 	{settings.CatAgent, []string{settings.CatAgent}},
+	{settings.CatBots, []string{settings.CatBots, settings.CatBotGroup}},
 	{settings.CatPlugins, []string{settings.CatPlugins}},
 }
 
@@ -62,7 +63,7 @@ var prefsAppearanceCards = []struct {
 	{"theme", "theme", []string{"theme", "iconTheme", "themes", "appearance"}},
 	{"window", "window", []string{"windowOpacity", "zoomLevel"}},
 	{"material", "material", []string{"micaEnabled", "micaAnimation", "micaFrost", "micaHue", "micaIntensity", "micaSpeed"}},
-	{"layout", "layout", []string{"sidebarRight", "hideToolboxButton", "terminalButtonRight", "panelPosition", "projectTabs", "projectTabStyle", "explorerCompactFolders", "searchTree"}},
+	{"layout", "layout", []string{"sidebarRight", "projectTabStyle", "explorerCompactFolders", "searchTree"}},
 }
 
 // prefCardOf is the card of the appearance page that shows the
@@ -87,6 +88,8 @@ func prefGroupOf(section string) prefGroup {
 
 func prefTabTitle(category string) string {
 	switch category {
+	case settings.CatBots:
+		return locales.PrefTitleAgentRolePresets()
 	case settings.CatEditor:
 		return prefText("prefTab", "editing")
 	case settings.CatVim:
@@ -105,7 +108,8 @@ var prefsIcons = map[string]*ui.SVG{
 	settings.CatGit: iconBranch, settings.CatVim: iconCommand, settings.CatAgent: iconAgent,
 	settings.CatPlugins: iconPlug, settings.CatGeneral: iconSettings,
 	settings.CatTasks: iconClipboardList,
-	prefsShortcuts:    iconKeyboard, prefsVersionControl: iconBranch,
+	settings.CatBots:  iconMessageText, settings.CatBotGroup: iconMessageText,
+	prefsShortcuts: iconKeyboard, prefsVersionControl: iconBranch,
 }
 
 // prefsWindow is the settings window, of which the app has one: the
@@ -118,8 +122,12 @@ type prefsWindow struct {
 	fade paletteFade
 	// section is the category shown, or prefsShortcuts, and query what
 	// the search finds the preferences of, in every category.
-	section string
-	query   string
+	section       string
+	settingsTab   string
+	providerQuery string
+	providerError string
+	providerProbe prefRoleDraft
+	query         string
 	// folder is the folder whose own preferences show, "" for the
 	// person's.
 	folder string
@@ -150,13 +158,28 @@ type prefsWindow struct {
 	// agentDraft keeps a custom agent definition until it is saved or cancelled.
 	agentDraft    *prefAgentDraft
 	roleDraft     *prefRoleDraft
+	botQuery      string
+	botSource     int
+	botCategory   int
+	botPicking    bool
+	botPicker     botPickerState
+	botChoice     string
+	botPageIndex  int
+	resources     botResources
+	botOrigin     *desktop
+	templateKey   string
+	templateQuery string
+	botSeat       string
+	seatLayout    botSeatLayout
 	templateDraft *settings.RoleTemplate
+	memberDraft   *prefRoleDraft
 	// templateSource is the installed template being edited. Saving creates
 	// a new version instead of overwriting that definition.
 	templateSource *settings.RoleTemplate
 	// templatesOpen keeps the role-template details folded by default so the
 	// seats list still fits in a short settings window.
-	templatesOpen bool
+	templatesOpen                             bool
+	templateHistoryOpen, templateAdvancedOpen bool
 	// seatsOpen shows the Agent seats while the template details are open.
 	// The two lists share one scroll page instead of stacking into a long one.
 	seatsOpen    int
@@ -180,7 +203,8 @@ type prefsWindow struct {
 	familiesAsked bool
 	// peek is the font family the picker of the fonts is on, which the
 	// code of the fonts shows, "" for none.
-	peek string
+	peek         string
+	terminalPeek string
 	// drafts apply what was typed in the text fields of the keys, not yet
 	// applied, and drawn are the keys of those the frame drew.
 	drafts map[string]func()
@@ -210,7 +234,7 @@ func (m *fiveleaf) showPrefs(section, key string, from *desktop) {
 	if w == nil {
 		w = newPrefsWindow(m)
 		w.win = mygo.NewWindow(mygo.WindowOptions{
-			Title: locales.PrefsTitle(), Width: 940, Height: 680, MinWidth: 640, MinHeight: 420,
+			Title: locales.PrefsTitle(), Width: 1120, Height: 806, MinWidth: 640, MinHeight: 420,
 			TitleBarStyle: mygo.TitleBarHidden, TitleBarHeight: prefsHeaderH,
 			TrafficLightPosition: &mygo.Point{X: 14, Y: (prefsHeaderH - 14) / 2},
 			StateKey:             "settings", Hidden: true, Transparent: true, BackgroundColor: "#131317",
@@ -262,9 +286,41 @@ func prefsWindowPosition(parent, workArea mygo.Rectangle, width, height int) (in
 }
 
 func (w *prefsWindow) navigate(section, key string, from *desktop) {
+	w.botPicking = false
+	w.botChoice, w.templatesOpen = "", false
+	w.resources = botResources{}
+	if from != nil {
+		w.botOrigin = from
+	}
+	w.settingsTab = settingsTabFor(key)
+	if key == "vim" {
+		key = "editorMode"
+	}
 	w.conversation = nil
 	w.materialOpen, w.micaAsk = false, false
-	if !agentCapabilityEnabled && (section == settings.CatAgent || key == prefsConversationKey || key == "agentServers" || key == "agentRolePresets" || key == "roleTemplates" || key == "copilot" || key == "copilotInlineSuggestions" || key == "aiSecretFiles" || key == "agentSessionsClaudeDirs" || key == "agentRoles") {
+	field, known := settings.FieldOf(key)
+	if agentCapabilityEnabled && section == settings.CatBots && strings.HasPrefix(key, "bot:") {
+		w.section, w.query, w.folder, w.jump = section, "", "", ""
+		if w.agentConfigurationEditing() || w.agentIOBusy {
+			return
+		}
+		if key == "bot:new" {
+			w.startBotPicker()
+		} else if name, ok := strings.CutPrefix(key, "bot:named:"); ok {
+			if role, exists := w.m.s.AgentRoles[name]; exists {
+				w.openNamedRole(name, role, true)
+			}
+		} else if id, ok := strings.CutPrefix(key, "bot:preset:"); ok {
+			for index := range agentRolePresets {
+				if agentRolePresets[index].id == id {
+					w.editPresetRole(&agentRolePresets[index])
+					break
+				}
+			}
+		}
+		return
+	}
+	if !agentCapabilityEnabled && (agentCategory(section) || key == prefsConversationKey || known && agentCategory(field.Category)) {
 		section, key = settings.CatGeneral, ""
 	}
 	if key == prefsConversationKey && from != nil {
@@ -298,7 +354,7 @@ func (w *prefsWindow) navigate(section, key string, from *desktop) {
 		if f, ok := settings.FieldOf(key); ok {
 			w.section, w.query = f.Category, ""
 			w.folder = ""
-			if from != nil && f.Folder && from.a.folderPrefs != nil && from.a.folderPrefs.f.Has(key) {
+			if from != nil && f.Folder && from.a.folderPrefs != nil && (from.a.folderPrefs.f.Has(key) || key == "editorMode" && from.a.folderPrefs.f.Has("vim")) {
 				w.folder = from.a.root
 			}
 		}
@@ -396,19 +452,37 @@ func (w *prefsWindow) scope() *prefFolder {
 }
 
 func prefInWindow(f settings.Field) bool {
-	return !f.Memory && f.Key != "agentRoles"
+	return !f.Memory && f.Key != "agentRoles" && f.Key != "vim" && (f.Key != "crashReports" || sendsCrashes())
+}
+
+func prefChanged(user settings.Prefs, scope *prefFolder, key string) bool {
+	if scope != nil {
+		return scope.f.Has(key) || key == "editorMode" && scope.f.Has("vim")
+	}
+	return !user.IsDefaultKey(key) || key == "editorMode" && user.Vim
 }
 
 // shown are the preferences the window shows: those of its category, or
 // those the search finds, of a folder those it may choose.
 func (w *prefsWindow) shown(folder bool) []settings.Field {
 	words := strings.Fields(strings.ToLower(w.query))
+	modified := slices.Contains(words, "@modified")
+	var scope *prefFolder
+	if modified {
+		words = slices.DeleteFunc(words, func(word string) bool { return word == "@modified" })
+		if folder {
+			scope = w.scope()
+		}
+	}
 	var out []settings.Field
 	for _, f := range settings.Schema {
 		if !prefInWindow(f) || folder && !f.Folder || !settingsFieldAvailable(f) {
 			continue
 		}
-		if len(words) == 0 {
+		if modified && !prefChanged(w.m.s.Prefs, scope, f.Key) && !(f.Key == "agentRolePresets" && len(w.m.s.AgentRoles) > 0) {
+			continue
+		}
+		if len(words) == 0 && !modified {
 			if f.Category == w.section {
 				out = append(out, f)
 			}
@@ -416,6 +490,11 @@ func (w *prefsWindow) shown(folder bool) []settings.Field {
 		}
 		text := strings.ToLower(f.Key + " " + prefTitle(f.Key) + " " + prefDesc(f.Key) + " " +
 			prefSection(f.Category) + " " + prefTabTitle(f.Category) + " " + prefSection(prefGroupOf(f.Category).id))
+		if f.Kind == settings.KindEnum {
+			for _, option := range f.Options {
+				text += " " + strings.ToLower(option+" "+prefOption(f.Key, option))
+			}
+		}
 		if f.Key == "agentRolePresets" {
 			text += " agentservers agentroles " + strings.ToLower(locales.PrefsRoleAdd())
 			for _, preset := range agentRolePresets {
@@ -433,7 +512,7 @@ func (w *prefsWindow) shown(folder bool) []settings.Field {
 			out = append(out, f)
 		}
 	}
-	if len(words) == 0 && w.section == settings.CatAppearance {
+	if len(words) == 0 && !modified && w.section == settings.CatAppearance {
 		order := map[string]int{}
 		for i, card := range prefsAppearanceCards {
 			for j, key := range card.fields {
@@ -454,7 +533,7 @@ func (w *prefsWindow) shown(folder bool) []settings.Field {
 		})
 	}
 	// Schema fields may be interleaved; each search category needs one card.
-	if len(words) > 0 {
+	if len(words) > 0 || modified {
 		slices.SortStableFunc(out, func(a, b settings.Field) int {
 			return slices.Index(settingsCategories(), a.Category) - slices.Index(settingsCategories(), b.Category)
 		})
@@ -523,12 +602,15 @@ func (w *prefsWindow) view(c *ui.Context) {
 		w.notes = append(w.notes, ui.Toast{ID: msg, Title: msg, Type: "error"})
 	}
 	for _, t := range w.notes {
-		t.Data = rememberNotification(m.s, locales.PrefsTitle(), t, m.redrawWindows)
-		c.AddToast(t)
+		receipt := rememberNotification(m.s, locales.PrefsTitle(), t, m.redrawWindows)
+		if !routeIslandNotice(nil, nil, t, receipt) {
+			t.Data = receipt
+			c.AddToast(t)
+		}
 	}
 	clear(w.notes)
 	w.errors, w.notes = w.errors[:0], w.notes[:0]
-	notificationViewport(c, p, 0, false)
+	notificationViewport(c, p, max(c.TitleBar().Height, titleBarH), false)
 }
 
 // find asks for the keyboard to go to the search of what shows, its text
@@ -595,17 +677,29 @@ func (w *prefsWindow) first(e ui.Element) ui.Element {
 // search to the sections, whose Right and Enter go on to the section.
 func (w *prefsWindow) sidebar(c *ui.Context) {
 	p := w.pal
-	m := p.metricsOr()
-	bar := c.TitleBar()
-	top := float32(14)
-	if bar.Left > 0 {
-		top = max(prefsHeaderH, bar.Height) + 8
-	}
-	ui.Column(c.Key("prefs-sidebar")).Width(prefsSidebarW).Shrink(0).Padding(top, 10, 10, 10).Gap(10).
-		DragWindow().Children(func() {
-		searchSurface(c, ui.SearchField(c.Key("prefs-search"), &w.query)).Height(32).Padding(6, 10).
-			Label(locales.PrefsSearch()).Placeholder(locales.PrefsSearch()).AutoFocus().
-			Bind(&w.searchH)
+	sidebar := ui.Column(c.Key("prefs-sidebar")).Width(prefsSidebarW-20).Shrink(0).Margin(10, 10).Radius(15).Background(p.text.Alpha(.04)).Padding(max(54, c.TitleBar().Height), 10, 16, 10).Gap(18)
+	sidebar.DragWindow().Children(func() {
+		ui.Row(c.Key("settings-search")).Gap(4).AlignItems(ui.Center).Children(func() {
+			searchSurface(c, w.settingsField(ui.SearchField(c.Key("prefs-search"), &w.query))).Grow(1).MinWidth(0).Height(34).Padding(6, 10).
+				Label(locales.PrefsSearch()).Placeholder(locales.PrefsSearch()).AutoFocus().
+				Bind(&w.searchH)
+			filter := ui.ButtonBase(c.Key("modified")).Size(28, 32).Radius(8).Center().Label(locales.PrefsModifiedOnly()).Tooltip(locales.PrefsModifiedOnly()).Cursor(ui.CursorPointer)
+			words := strings.Fields(w.query)
+			active := slices.ContainsFunc(words, func(word string) bool { return strings.EqualFold(word, "@modified") })
+			ink := p.muted
+			if active || filter.Hovered() || filter.FocusVisible() {
+				ink = p.accent
+				filter.Background(p.active)
+			}
+			filter.Children(func() { ui.Icon(c, iconSliders).FontSize(15).TextColor(ink) })
+			if filter.Clicked() {
+				if active {
+					w.query = strings.Join(slices.DeleteFunc(words, func(word string) bool { return strings.EqualFold(word, "@modified") }), " ")
+				} else {
+					w.query = "@modified " + w.query
+				}
+			}
+		})
 		w.searchH.OnShortcut(c, 0, ui.KeyDown, func() {
 			if w.query == "" {
 				w.sectionsH.Focus(c)
@@ -616,6 +710,10 @@ func (w *prefsWindow) sidebar(c *ui.Context) {
 		// No section is chosen while the search shows what it finds of
 		// them all.
 		section := prefGroupOf(w.section).id
+		if w.conversation != nil && w.conversation.resources {
+			section = settings.CatBots
+		}
+		currentSection := section
 		if w.query != "" {
 			section = ""
 		}
@@ -633,9 +731,12 @@ func (w *prefsWindow) sidebar(c *ui.Context) {
 		list := ui.Sidebar(c.Key("prefs-sections-list"), &section, func() {
 			for _, group := range availablePrefsGroups() {
 				item := ui.SidebarItem(c.Key("prefs-section-"+group.id), group.id, prefsIcons[group.id], prefSection(group.id)).
-					Height(m.control + m.pad).Radius(m.radius).Bind(w.sectionHandle(group.id))
+					Height(36).Radius(9).FontSize(15).Padding(0, 14).Gap(12).Bind(w.sectionHandle(group.id))
 				if group.id == section && mark != nil {
 					item.Background(ui.Color{}).TextColor(p.text)
+				}
+				if group.id == section {
+					item.TextColor(p.accent).FontWeight(600)
 				}
 				if n := w.changedInGroup(group, scope); n > 0 {
 					item.Children(func() {
@@ -645,15 +746,17 @@ func (w *prefsWindow) sidebar(c *ui.Context) {
 					})
 				}
 			}
-		}).Background(ui.Color{}).Padding(0).Gap(1).Grow(1).MinHeight(0).Bind(&w.sectionsH)
+		}).Background(ui.Color{}).Padding(0).Gap(5).Grow(1).MinHeight(0).Bind(&w.sectionsH)
 		c.SetTheme(base)
 		if mark != nil {
 			list.Draw(mark)
 		}
 		w.sectionsH.OnShortcut(c, 0, ui.KeyRight, func() { w.focusContent(c) })
 		w.sectionsH.OnShortcut(c, 0, ui.KeyEnter, func() { w.focusContent(c) })
-		if section != "" && (section != prefGroupOf(w.section).id || w.query != "") {
+		if section != "" && (section != currentSection || w.query != "") {
+			w.conversation = nil
 			w.section, w.query = prefGroupOf(section).categories[0], ""
+			w.settingsTab = ""
 		}
 		ui.Column(c.Key("prefs-links")).Gap(1).Padding(8, 0, 0, 0).BorderWidth(1, 0, 0, 0).BorderColor(p.border).Children(func() {
 			w.footLink(c, "json", "settings.json", locales.CmdFileSettingsJSON(), func() { w.inFront(func(a *app) { a.openSettings() }) })
@@ -663,7 +766,7 @@ func (w *prefsWindow) sidebar(c *ui.Context) {
 }
 
 // prefsSidebarW is how wide the sidebar of the window is.
-const prefsSidebarW = 200
+const prefsSidebarW = 232
 
 // sectionHandle is the handle of the item of the section cat.
 func (w *prefsWindow) sectionHandle(cat string) *ui.Handle {
@@ -693,13 +796,13 @@ func (w *prefsWindow) sectionMark(c *ui.Context, section string, focused bool) f
 		fill, edge = p.accent.Alpha(0.16), p.accent.Alpha(0.5)
 	}
 	host := ui.Box(c.Key("prefs-section-mark")).Absolute().Size(0, 0)
-	y := host.Animate("y", item.Y-list.Y, motionMove)
+	y := item.Y - list.Y
 	fill = host.AnimateColor("fill", fill, ui.Animation{Duration: motionHover})
 	edge = host.AnimateColor("edge", edge, ui.Animation{Duration: motionHover})
 	x, h := item.X-list.X, item.H
 	return func(pt *ui.Painter, r ui.Rect) {
 		box := ui.Rect{X: r.X + x, Y: r.Y + y, W: item.W, H: h}
-		pt.Fill(box, fill, 6)
+		pt.Fill(box, fill, 9)
 		if edge.A > 0 {
 			pt.Stroke(box, edge, 6, 1)
 		}
@@ -740,7 +843,7 @@ func (w *prefsWindow) changedIn(cat string, scope *prefFolder) int {
 		if f.Category != cat || !prefInWindow(f) {
 			continue
 		}
-		if scope != nil && f.Folder && scope.f.Has(f.Key) || scope == nil && (!user.IsDefaultKey(f.Key) || f.Key == "agentRolePresets" && len(user.AgentRoles) > 0) {
+		if (scope == nil || f.Folder) && (prefChanged(user, scope, f.Key) || f.Key == "agentRolePresets" && len(user.AgentRoles) > 0) {
 			n++
 		}
 	}
@@ -806,7 +909,7 @@ func (w *prefsWindow) prefsPane(c *ui.Context) {
 				from = scope.h
 			}
 			available := !from.a.loadsClosed && from.a.agent != nil && from.a.root != "" && !remote.Is(from.a.root)
-			if actionButton(c, locales.AgentConversationSettings(), iconComment).Disabled(!available).Clicked() {
+			if settingsAction(c, locales.AgentConversationSettings(), iconComment).Disabled(!available).Clicked() {
 				w.navigate(settings.CatAgent, prefsConversationKey, from)
 			}
 		}
@@ -814,25 +917,32 @@ func (w *prefsWindow) prefsPane(c *ui.Context) {
 	})
 	if w.query == "" {
 		w.categoryTabs(c, group)
+		if w.section == settings.CatBotGroup && w.resources.meeting != nil {
+			w.groupResourcePage(c, scope)
+			return
+		}
 		if w.section == settings.CatTasks {
 			w.taskSettingsPane(c, scope)
 			return
 		}
 		fields = w.shown(scope != nil)
+		if w.settingsTab != "" || w.section == settings.CatAppearance || w.section == settings.CatTerminal || w.section == settings.CatEditor || w.section == settings.CatAgent {
+			fields = slices.DeleteFunc(fields, func(field settings.Field) bool { return settingsTabFor(field.Key) != w.settingsTab })
+		}
 	}
 	if scope != nil {
 		ui.Row(c.Key("prefs-folder-note")).Padding(10, 24).Gap(8).AlignItems(ui.Center).Background(p.accent.Alpha(0.08)).
 			BorderWidth(0, 0, 1, 0).BorderColor(p.border).Transition(popIn).Children(func() {
 			ui.Icon(c, iconFolder).FontSize(13).TextColor(p.accent).Shrink(0)
 			ui.Text(c, locales.PrefsFolderNote(filepath.Base(filepath.Dir(scope.f.Path()))+"/"+settings.FolderFile)).FontSize(12).TextColor(p.text).Grow(1).Shrink(1)
-			if actionButton(c.Key("prefs-folder-open"), locales.PrefsOpenFile(), iconOpenFile).Clicked() {
+			if settingsAction(c.Key("prefs-folder-open"), locales.PrefsOpenFile(), iconOpenFile).Clicked() {
 				h := scope.h
 				h.do(h.a.openFolderSettings)
 				h.show()
 			}
 		})
 	}
-	if w.section == settings.CatAgent && w.query == "" && w.templateDraft != nil {
+	if w.section == settings.CatBotGroup && w.query == "" && w.templateDraft != nil {
 		ui.Column(c.Key("prefs-agent-editor")).Grow(1).MinHeight(0).Padding(12, 28, 20, 28).Children(func() {
 			ui.Column(c.Key("prefs-agent-editor-page")).FillWidth().Grow(1).MinHeight(0).MaxWidth(prefsPageWidth).
 				AlignSelf(ui.Center).Children(func() {
@@ -843,22 +953,43 @@ func (w *prefsWindow) prefsPane(c *ui.Context) {
 	}
 	// A page of its own for each section and for the search, so that it
 	// fades in as it shows, and keeps where it was scrolled to.
-	page := w.section
+	page := w.section + w.settingsTab
+	if w.templatesOpen && w.section == settings.CatBotGroup {
+		page += "-templates"
+	} else if w.botPicking && w.section == settings.CatBots {
+		page += "-picker"
+	}
 	if w.query != "" {
 		page = "search"
 	}
 	ui.Scroll(c.Key("prefs-rows-" + page)).Grow(1).MinHeight(0).Children(func() {
-		fadePage(ui.Column(c.Key("prefs-page-"+page)).Padding(20, 28, 32, 28).Gap(8).AlignSelf(ui.Center).
-			WidthPercent(100).MaxWidth(prefsPageWidth)).Children(func() {
+		body := ui.Column(c.Key("prefs-page-"+page)).Padding(20, 28, 32, 28).Gap(8).AlignSelf(ui.Center).WidthPercent(100).MaxWidth(prefsPageWidth)
+		body.Padding(25, 40, 32, 26).Gap(18)
+		fadePage(body).Children(func() {
+			if w.query == "" && w.settingsTab == "diagnostics" {
+				w.diagnosticsPage(c)
+				return
+			}
 			if len(fields) == 0 && !taskMatch {
 				w.noneFound(c, locales.PrefsNoneFound())
+				if w.query != "" && settingsAction(c.Key("clear-empty-search"), locales.LogClearFilters(), iconX).AlignSelf(ui.Center).Clicked() {
+					w.query = ""
+					w.searchH.Focus(c)
+				}
 				return
 			}
 			w.bindFirst = true
 			defer func() { w.bindFirst = false }()
 			if taskMatch {
-				if w.first(actionButton(c.Key("task-settings-result"), locales.PrefsTaskDefinitions(), iconClipboardList)).AlignSelf(ui.Start).Clicked() {
+				if w.first(settingsAction(c.Key("task-settings-result"), locales.PrefsTaskDefinitions(), iconClipboardList)).AlignSelf(ui.Start).Clicked() {
 					w.navigate(settings.CatTasks, "", nil)
+				}
+			}
+			if w.query == "" {
+				w.settingsPreview(c, scope)
+				if w.settingsTab == "formatting" {
+					w.formattingPage(c, scope)
+					return
 				}
 			}
 			if w.query == "" && w.section == settings.CatFonts && scope == nil {
@@ -877,14 +1008,102 @@ func (w *prefsWindow) prefsPane(c *ui.Context) {
 					ui.Row(c.Key("prefs-cat-"+cat)).Gap(6).AlignItems(ui.Center).Padding(10, 4, 0, 4).
 						Transition(revealFade).Children(func() {
 						ui.Icon(c, prefsIcons[cat]).FontSize(11.5).TextColor(p.faint)
-						ui.Text(c, strings.ToUpper(prefSection(cat))).FontSize(10.5).FontWeight(600).
-							LetterSpacing(0.7).TextColor(p.faint).SingleLine()
+						ui.Text(c, prefSection(cat)).FontSize(15).FontWeight(600).TextColor(p.text).SingleLine()
+						ui.Text(c, fmt.Sprint(n)).FontSize(13).TextColor(p.muted)
 					})
 				}
 				group := fields[:n]
 				fields = fields[n:]
-				if w.query == "" && w.section == settings.CatAppearance {
+				if w.query == "" && w.section == settings.CatGeneral {
+					w.groupedRows(c, group, scope, func(key string) string {
+						switch key {
+						case "locale", "restoreWorkspace", "projectTabs":
+							return prefSection("startup")
+						case "crashReports":
+							return locales.PrefTabDiagnostics()
+						}
+						return prefSection("windowFiles")
+					})
+				} else if w.query == "" && w.section == settings.CatDiff {
+					w.groupedRows(c, group, scope, func(key string) string {
+						switch key {
+						case "diffLayout", "diffHighlight", "diffWhitespace", "diffContext":
+							return prefSection(settings.CatDiff)
+						}
+						return prefSection("diffNavigation")
+					})
+				} else if w.query == "" && w.section == settings.CatEditor {
+					visual := func(key string) bool {
+						return key == "smoothCaret" || key == "wordWrap" || key == "lineNumbers"
+					}
+					slices.SortStableFunc(group, func(left, right settings.Field) int {
+						if visual(left.Key) == visual(right.Key) {
+							return 0
+						}
+						if visual(left.Key) {
+							return 1
+						}
+						return -1
+					})
+					w.groupedRows(c, group, scope, func(key string) string {
+						if visual(key) {
+							return locales.PrefsDisplayNavigation()
+						}
+						return locales.PrefsEditingBehavior()
+					})
+				} else if w.query == "" && scope == nil && w.section == settings.CatTerminal && w.settingsTab == "layout" {
+					for _, field := range group {
+						if field.Key == "panelPosition" {
+							w.previewChoices(c, field.Key)
+							continue
+						}
+						heading := "openMode"
+						if field.Key == "terminalButtonRight" {
+							heading = "statusBar"
+						}
+						ui.Text(c, prefSection(heading)).FontSize(17).FontWeight(600).TextColor(p.text)
+						w.card(c, field.Key, func() { w.row(c, field, nil) })
+					}
+				} else if w.query == "" && w.section == settings.CatAppearance {
+					if scope == nil && w.settingsTab == "" {
+						w.previewChoices(c, "appearance")
+						group = slices.DeleteFunc(group, func(field settings.Field) bool { return field.Key == "appearance" })
+					}
 					w.appearanceCards(c, group, scope)
+				} else if w.query == "" && w.section == settings.CatBots && scope == nil {
+					if draft := w.roleDraft; draft != nil && draft.copilot == nil && !draft.fromGroup {
+						w.agentRoleForm(c)
+						return
+					}
+					w.jump = ""
+					w.botGallery(c)
+				} else if w.query == "" && w.section == settings.CatBotGroup {
+					if w.templatesOpen && (w.roleDraft == nil || !w.roleDraft.fromGroup) {
+						w.roundtableTemplatesControl(c)
+						return
+					}
+					ui.Row(c).AlignItems(ui.Center).Gap(24).Wrap().Children(func() {
+						ui.Column(c).Gap(4).Children(func() {
+							ui.Text(c, locales.BotGroupDefaults()).FontSize(17).FontWeight(600).TextColor(p.text)
+							ui.Text(c, locales.BotNewOnly()).FontSize(13).TextColor(p.muted)
+						})
+						ui.Spacer(c)
+						w.groupResourceLinks(c, scope)
+					})
+					w.card(c, "group-defaults", func() {
+						w.botDefaults(c, group, scope)
+					})
+					ui.Column(c.Key("group-roles")).FillWidth().Padding(6, 0).Gap(12).Children(func() {
+						if w.roleDraft != nil && w.roleDraft.fromGroup {
+							w.agentRoleForm(c)
+							return
+						}
+						w.roundtableRolesControl(c)
+					})
+				} else if w.query == "" && w.section == settings.CatAgent && w.settingsTab == "" && scope == nil && w.agentDraft == nil {
+					w.agentServersControl(c)
+				} else if w.query == "" && w.section == settings.CatAgent {
+					w.agentSettingsCards(c, group, scope)
 				} else {
 					w.card(c, "prefs-card-"+group[0].Category, func() {
 						for i, f := range group {
@@ -926,7 +1145,7 @@ func (w *prefsWindow) appearanceCards(c *ui.Context, fields []settings.Field, sc
 			}
 			if card.key == "material" && scope == nil && !w.materialParametersShown(scope) {
 				ui.Row(c.Key("prefs-rule-material-more")).Height(1).Margin(0, 16).Background(w.pal.border).Shrink(0)
-				if actionButton(c.Key("material-more"), locales.PrefsMicaTune(), iconSliders).AlignSelf(ui.Start).Clicked() {
+				if settingsAction(c.Key("material-more"), locales.PrefsMicaTune(), iconSliders).AlignSelf(ui.Start).Clicked() {
 					w.materialOpen, w.micaAsk = true, true
 				}
 			}
@@ -944,64 +1163,106 @@ func (w *prefsWindow) materialParametersShown(scope *prefFolder) bool {
 	return w.materialOpen || w.m.s.MicaEnabled || w.query != "" || micaParameter(w.jump) || w.micaAsk
 }
 
+func (w *prefsWindow) botPage() bool {
+	return w.query == "" && (w.section == settings.CatBots || w.section == settings.CatBotGroup)
+}
+
 func (w *prefsWindow) categoryTabs(c *ui.Context, group prefGroup) {
-	if len(group.categories) < 2 {
+	sections := settingsSections(group)
+	if len(sections) < 2 {
+		w.settingsTab = ""
 		return
 	}
+	selected := 0
+	for index, section := range sections {
+		if section.category == w.section && (section.tab == "" || section.tab == w.settingsTab) {
+			selected = index
+		}
+	}
+	labels := make([]string, len(sections))
+	for index, section := range sections {
+		labels[index] = section.title
+	}
+	selected = w.settingsTabs(c, group.id, labels, selected)
+	if sections[selected].category != w.section {
+		w.resources, w.templatesOpen = botResources{}, false
+	}
+	w.section, w.settingsTab = sections[selected].category, sections[selected].tab
+}
+
+func (w *prefsWindow) settingsTabs(c *ui.Context, id string, labels []string, selected int) int {
 	p := w.pal
-	m := p.metricsOr()
-	selected := slices.Index(group.categories, w.section)
-	ui.Row(c.Key("prefs-tabs-"+group.id)).Height(44).Padding(0, 24).AlignItems(ui.Center).
+	left := float32(28)
+	if id == settings.CatBots {
+		left = 42
+	}
+	strip := ui.Row(c.Key("prefs-tabs-"+id)).Height(48).Shrink(0).Padding(0, 26, 0, left).AlignItems(ui.Center)
+	strip.
 		BorderWidth(0, 0, 1, 0).BorderColor(p.border).Children(func() {
 		ui.ScrollHorizontal(c.Key("scroll")).Grow(1).MinWidth(0).Children(func() {
-			tabs := ui.TabsBase(c.Key("tabs"), &selected, len(group.categories))
-			tabs.List.Gap(m.gap).Label(prefSection(group.id)).Children(func() {
-				for i, category := range group.categories {
-					tab := tabs.Tab(i).Height(28).Padding(0, m.inset).Radius(m.radius).
-						Label(prefTabTitle(category)).Border(1, ui.Transparent).Transition(hoverFade)
+			tabs := ui.TabsBase(c.Key("tabs"), &selected, len(labels))
+			width, _ := c.Size()
+			gap := float32(42)
+			if width < 900 {
+				gap = 18
+			}
+			tabs.List.Gap(gap).Label(prefSection(id)).Children(func() {
+				for i, label := range labels {
+					tab := tabs.Tab(i).Height(47).MinWidth(66).Padding(0).Radius(0).Center().
+						Label(label).Transition(hoverFade)
 					text := p.muted
 					if i == selected {
-						tab.Background(p.active)
-						text = p.text
+						text = p.accent
 					} else if tab.Hovered() {
 						tab.Background(p.hover)
 						text = p.text
 					}
 					if tab.FocusVisible() {
-						tab.BorderColor(p.accent)
+						tab.Background(p.active)
 						tab.ScrollIntoView()
 					}
 					tab.Children(func() {
-						ui.Text(c, prefTabTitle(category)).FontSize(m.textBody).TextColor(text).SingleLine()
+						if i == selected {
+							radius := float32(0)
+							if id == settings.CatBots {
+								radius = 1.5
+							}
+							ui.Box(c.Key("underline")).Absolute().Left(0).Right(0).Bottom(0).Height(3).Radius(radius).Background(p.accent)
+						}
+						weight := 600
+						if id == settings.CatBots {
+							weight = 500
+						}
+						ui.Text(c, label).FontSize(16).FontWeight(weight).TextColor(text).SingleLine()
 					})
 				}
 			})
 		})
 	})
-	w.section = group.categories[selected]
+	return selected
 }
 
 // prefsPageWidth is how wide the preferences grow, at most: wider, a line
 // of them is too long to read across.
-const prefsPageWidth = 760
+const prefsPageWidth = 1100
 
 // head is the head of a pane of the window: its icon and title, and the
 // controls fn adds at its end.
 func (w *prefsWindow) head(c *ui.Context, key string, icon *ui.SVG, title string, fn func()) {
-	w.responsiveHead(c, key, icon, title, 440, fn)
+	w.responsiveHead(c, key, icon, title, 320, fn)
 }
 
 func (w *prefsWindow) responsiveHead(c *ui.Context, key string, icon *ui.SVG, title string, minContentWidth float32, fn func()) {
 	p := w.pal
 	bar := c.TitleBar()
 	width, _ := c.Size()
-	left, right := 24+max(0, bar.Left-prefsSidebarW), 20+bar.Right
+	left, right := 26+max(0, bar.Left-prefsSidebarW), 40+bar.Right
 	narrow := width-prefsSidebarW-left-right < minContentWidth
 	header := ui.Row(c.Key(key)).Shrink(0).DragWindow()
 	if narrow {
 		header.Column().AlignItems(ui.Stretch)
 	} else {
-		header.Height(max(prefsHeaderH, bar.Height)).Padding(0, right, 0, left).Gap(10).AlignItems(ui.Center)
+		header.Height(max(70, bar.Height)).Padding(12, right, 0, left).Gap(10).AlignItems(ui.Center)
 	}
 	header.Children(func() {
 		heading := ui.Row(c.Key("heading")).Gap(10).AlignItems(ui.Center).MinWidth(0)
@@ -1011,11 +1272,7 @@ func (w *prefsWindow) responsiveHead(c *ui.Context, key string, icon *ui.SVG, ti
 			heading.Grow(1)
 		}
 		heading.Children(func() {
-			ui.Box(c.Key("icon")).Size(26, 26).Radius(7).Shrink(0).Justify(ui.Center).AlignItems(ui.Center).
-				Background(p.accent.Alpha(0.14)).Children(func() {
-				ui.Icon(c, icon).FontSize(14).TextColor(p.accent)
-			})
-			ui.Text(c.Key("title"), title).FontSize(16).FontWeight(600).TextColor(p.text).SingleLine().Grow(1).Shrink(1).MinWidth(0)
+			ui.Text(c.Key("title"), title).FontSize(24).FontWeight(700).TextColor(p.text).SingleLine().Grow(1).Shrink(1).MinWidth(0)
 		})
 		actions := ui.Row(c.Key("actions")).Gap(10).AlignItems(ui.Center).MinWidth(0)
 		if narrow {
@@ -1030,7 +1287,7 @@ func (w *prefsWindow) responsiveHead(c *ui.Context, key string, icon *ui.SVG, ti
 // card is a box of rows of the window, as a group of System Settings.
 func (w *prefsWindow) card(c *ui.Context, key string, fn func()) {
 	p := w.pal
-	ui.Column(c.Key(key)).Radius(p.metricsOr().radiusCard).Clip().
+	ui.Column(c.Key(key)).Radius(settingsCardRadius).Clip().
 		Background(windowContainer(c, w.m.s.WindowOpacity, p.surface)).Border(1, p.border).Children(fn)
 }
 
@@ -1061,7 +1318,11 @@ func (w *prefsWindow) scopePicker(c *ui.Context, scope *prefFolder) {
 			chosen = label
 		}
 	}
-	if ui.Select(c.Key("prefs-scope"), &chosen, labels).Label(locales.PrefsScope()).Width(260).MinWidth(0).Shrink(1).Changed() {
+	picker := w.settingsField(ui.Select(c.Key("prefs-scope"), &chosen, labels).Label(locales.PrefsScope())).Width(260).MinWidth(0).Shrink(1)
+	if scope == nil {
+		picker.Width(120).Height(34)
+	}
+	if picker.Changed() {
 		w.folder = ""
 		if i := slices.Index(labels, chosen); i > 0 {
 			w.folder = folders[i-1].dir
@@ -1076,16 +1337,26 @@ func (w *prefsWindow) row(c *ui.Context, f settings.Field, scope *prefFolder) {
 	p := w.pal
 	m := w.m
 	user := m.s.Prefs
-	eff, changed := user, !user.IsDefaultKey(f.Key)
+	eff, changed := user, prefChanged(user, scope, f.Key)
 	if scope != nil {
-		eff, changed = scope.f.Apply(user), scope.f.Has(f.Key)
+		eff = scope.f.Apply(user)
 	}
 	raw := eff.Raw(f.Key)
-	row := ui.Column(c.Key("prefs-row-"+f.Key)).Padding(14, 16).Gap(10).Transition(ui.ElementTransition{
+	if f.Key == "editorMode" {
+		raw, _ = json.Marshal(editorMode(&eff))
+	}
+	row := ui.Column(c.Key("prefs-row-"+f.Key)).Padding(13, 21).MinHeight(71).Justify(ui.Center).Gap(10).Transition(ui.ElementTransition{
 		Colors: true, Duration: motionShow, Enter: &ui.Motion{Y: 4},
 	})
+	chatSetting := f.Category == settings.CatAgent && agentSettingsSection(f.Key) != "agentProviders"
+	if chatSetting {
+		row.Padding(11, 16).Gap(6)
+	}
 	if micaParameter(f.Key) {
 		row.Disabled(!eff.MicaEnabled)
+	}
+	if f.Key == w.jump && f.Category == settings.CatBots {
+		w.jump = ""
 	}
 	if f.Key == w.jump {
 		row.ScrollIntoView()
@@ -1098,16 +1369,28 @@ func (w *prefsWindow) row(c *ui.Context, f settings.Field, scope *prefFolder) {
 		}
 	}
 	agentList := f.Key == "agentRolePresets" || f.Key == "agentServers"
-	wide := f.Kind == settings.KindList || f.Kind == settings.KindStyles || f.Key == "theme" || f.Key == "iconTheme" || f.Key == "copilot" || agentList
+	wide := f.Kind == settings.KindList || f.Kind == settings.KindStyles || f.Key == "theme" || f.Key == "iconTheme" || f.Key == "copilot" || f.Key == "formatters" || agentList
 	width, _ := c.Size()
-	if width-prefsSidebarW < 560 && f.Kind != settings.KindBool {
+	if width-prefsSidebarW < 560 && (f.Kind != settings.KindBool || f.Key == "projectTabs") {
 		wide = true
 	}
 	row.Children(func() {
 		ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
 			ui.Column(c).Gap(3).Grow(1).Shrink(1).MinWidth(0).Children(func() {
 				ui.Row(c).Gap(7).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, prefTitle(f.Key)).FontSize(13).FontWeight(500).TextColor(p.text).Shrink(1)
+					if f.Key == "agentRolePresets" && w.query == "" {
+						if draft := w.roleDraft; draft == nil {
+							w.botFilters(c)
+						} else {
+							title := locales.PrefsRoleEdit()
+							if draft.named != nil && draft.named.originalName == "" {
+								title = strings.TrimSuffix(locales.PrefsRoleAdd(), "…")
+							}
+							ui.Text(c, title).FontSize(14).FontWeight(600).TextColor(p.text)
+						}
+					} else {
+						ui.Text(c, prefTitle(f.Key)).FontSize(15).FontWeight(500).TextColor(p.text).Shrink(1).Tooltip(f.Key)
+					}
 					if changed || f.Key == "agentRolePresets" && len(user.AgentRoles) > 0 {
 						ui.Box(c.Key("changed")).Size(6, 6).Radius(3).Shrink(0).Background(p.accent).Transition(dotPop)
 					}
@@ -1115,18 +1398,31 @@ func (w *prefsWindow) row(c *ui.Context, f settings.Field, scope *prefFolder) {
 				if agentList {
 					return
 				}
-				ui.Text(c, prefDesc(f.Key)).FontSize(12).LineHeight(1.4).TextColor(p.muted)
+				ui.Text(c, prefDesc(f.Key)).FontSize(13).LineHeight(1.4).TextColor(p.muted)
+				if scope == nil && w.query == "" {
+					return
+				}
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, f.Key).Font(w.monoFont()).FontSize(10.5).TextColor(p.faint).SingleLine().Shrink(1)
-					if scope != nil && !changed {
-						ui.Text(c, "·").FontSize(11).TextColor(p.faint)
-						ui.Text(c, locales.PrefsInherited()).FontSize(11).TextColor(p.faint).SingleLine().Shrink(1)
+					if w.query != "" {
+						ui.Text(c, f.Key).Font(w.monoFont()).FontSize(11).TextColor(p.muted).SingleLine().Shrink(1)
+					}
+					if scope != nil {
+						status, ink := locales.PrefsInherited(), p.muted
+						if changed {
+							status, ink = locales.PrefsOverridden(), p.accent
+						}
+						ui.Text(c, status).FontSize(12).TextColor(ink).SingleLine().Shrink(1)
+						if changed {
+							w.resetButton(c, f, scope, true)
+						}
 					}
 				})
 			})
-			w.resetButton(c, f, scope, changed)
+			if changed && scope == nil {
+				ui.Box(c.Key("reset-space")).Size(26, 26).Shrink(0).Children(func() { w.resetButton(c, f, scope, changed, row.Hovered()) })
+			}
 			if f.Key == "agentRolePresets" && w.roleDraft == nil {
-				if accentActionButton(c.Key("add-role"), locales.PrefsRoleAdd(), iconPlus, p.accent).Disabled(w.agentConfigurationEditing() || w.agentIOBusy).Clicked() {
+				if settingsButton(accentActionButton(c.Key("add-role"), locales.PrefsRoleAdd(), iconPlus, p.accent)).Disabled(w.agentConfigurationEditing() || w.agentIOBusy).Clicked() {
 					w.openNamedRole("", settings.AgentRole{}, false)
 				}
 			}
@@ -1148,7 +1444,7 @@ func (w *prefsWindow) monoFont() string { return w.m.s.FontFamily }
 
 // resetButton takes the preference back to its default, or the folder's
 // choice of it away: it shows while there is something to take back.
-func (w *prefsWindow) resetButton(c *ui.Context, f settings.Field, scope *prefFolder, changed bool) {
+func (w *prefsWindow) resetButton(c *ui.Context, f settings.Field, scope *prefFolder, changed bool, hovered ...bool) {
 	if !changed {
 		return
 	}
@@ -1156,6 +1452,15 @@ func (w *prefsWindow) resetButton(c *ui.Context, f settings.Field, scope *prefFo
 	label := locales.PrefsReset()
 	if scope != nil {
 		label = locales.PrefsInherit()
+		button := ui.ButtonBase(c.Key("prefs-reset-"+f.Key)).Label(label).Cursor(ui.CursorPointer).Shrink(0).Padding(3, 5).Radius(5)
+		if button.Hovered() || button.FocusVisible() {
+			button.Background(p.active)
+		}
+		button.Children(func() { ui.Text(c, label).SingleLine().FontSize(12).FontWeight(600).TextColor(p.accent) })
+		if button.Clicked() {
+			w.reset(f.Key, scope)
+		}
+		return
 	} else if f.Key == "agentRolePresets" {
 		label = locales.PrefsRoleRestoreAll()
 	}
@@ -1172,6 +1477,9 @@ func (w *prefsWindow) resetButton(c *ui.Context, f settings.Field, scope *prefFo
 	b.Transition(revealFade)
 	pressPose(b)
 	b.Children(func() {
+		if len(hovered) > 0 && !hovered[0] && !b.Hovered() && !b.FocusVisible() {
+			return
+		}
 		ui.Icon(c, iconUndo).FontSize(13).TextColor(col)
 	})
 	if b.Clicked() {
@@ -1184,6 +1492,9 @@ func (w *prefsWindow) resetButton(c *ui.Context, f settings.Field, scope *prefFo
 func (w *prefsWindow) reset(key string, scope *prefFolder) {
 	name := prefTitle(key)
 	if scope != nil {
+		if key == "editorMode" && !scope.f.Has(key) && scope.f.Has("vim") {
+			key = "vim"
+		}
 		dir, was := scope.dir, scope.f.Raw(key)
 		w.setFolder(scope, key, nil)
 		w.undoable("reset:"+key, locales.PrefsWasInherited(name), func() {
@@ -1204,6 +1515,9 @@ func (w *prefsWindow) reset(key string, scope *prefFolder) {
 		return
 	}
 	was := w.m.s.Prefs.Raw(key)
+	if key == "editorMode" {
+		was, _ = json.Marshal(editorMode(&w.m.s.Prefs))
+	}
 	d := settings.Default().Prefs
 	w.set(key, d.Raw(key))
 	w.undoable("reset:"+key, locales.PrefsWasReset(name), func() { w.set(key, was) })
@@ -1227,6 +1541,20 @@ func (w *prefsWindow) control(c *ui.Context, f settings.Field, raw json.RawMessa
 		w.keymapControl(k, apply)
 		return
 	}
+	if f.Key == "formatters" {
+		var choices map[string]string
+		json.Unmarshal(raw, &choices)
+		w.formatterControls(k, choices, nil, apply)
+		ui.Row(k.Key("actions")).Gap(8).Wrap().Children(func() {
+			if settingsAction(k.Key("manage"), locales.FormatterManage(), iconPlug).Disabled(plugins == nil).Clicked() {
+				w.openFormatterPlugins()
+			}
+			if settingsAction(k.Key("json"), locales.PrefsEditInJSON(), iconPencil).Clicked() {
+				w.editSettingsJSON(scope)
+			}
+		})
+		return
+	}
 	if f.Key == "formatOnSave" {
 		var rules map[string]bool
 		json.Unmarshal(raw, &rules)
@@ -1243,7 +1571,7 @@ func (w *prefsWindow) control(c *ui.Context, f settings.Field, raw json.RawMessa
 				}
 				apply(rules)
 			}
-			if actionButton(k.Key("json"), locales.PrefsEditInJSON(), iconPencil).Clicked() {
+			if w.query != "" && settingsAction(k.Key("json"), locales.PrefsEditInJSON(), iconPencil).Clicked() {
 				w.editSettingsJSON(scope)
 			}
 		})
@@ -1277,6 +1605,17 @@ func (w *prefsWindow) control(c *ui.Context, f settings.Field, raw json.RawMessa
 	case settings.KindBool:
 		var on bool
 		json.Unmarshal(raw, &on)
+		if f.Key == "projectTabs" {
+			labels := []string{prefOption(f.Key, ""), prefOption(f.Key, "same")}
+			chosen := 0
+			if on {
+				chosen = 1
+			}
+			if selected, changed := w.segmented(c, "prefs-control-"+f.Key, chosen, labels, prefTitle(f.Key), false); changed {
+				apply(selected == 1)
+			}
+			return
+		}
 		if w.first(w.toggle(k, &on).Label(prefTitle(f.Key))).Changed() {
 			apply(on)
 		}
@@ -1297,13 +1636,17 @@ func (w *prefsWindow) control(c *ui.Context, f settings.Field, raw json.RawMessa
 			labels = append(labels, v)
 		}
 		disabled := f.Key == "appearance" && alwaysDark(w.m.s.Theme)
-		if segmentedFits(labels) {
+		if f.Category == settings.CatAgent {
+			w.agentSettingPicker(k, f, labels, chosen, apply)
+			return
+		}
+		if segmentedFits(labels) && f.Category != settings.CatGeneral && f.Category != settings.CatTerminal && f.Category != settings.CatDiff {
 			if i, ok := w.segmented(c, "prefs-control-"+f.Key, slices.Index(labels, chosen), labels, prefTitle(f.Key), disabled); ok && i < len(f.Options) {
 				apply(f.Options[i])
 			}
 			return
 		}
-		sel := w.first(ui.Select(k, &chosen, labels).Label(prefTitle(f.Key)).MinWidth(180))
+		sel := w.first(w.settingsField(ui.Select(k, &chosen, labels).Label(prefTitle(f.Key))).Width(198).MinWidth(0))
 		if disabled {
 			sel.Disabled(true)
 		}
@@ -1315,6 +1658,20 @@ func (w *prefsWindow) control(c *ui.Context, f settings.Field, raw json.RawMessa
 	case settings.KindNumber:
 		var v float64
 		json.Unmarshal(raw, &v)
+		if w.botPage() && scope == nil && f.Key == "roundtableAutoRoundLimit" {
+			options := []string{locales.BotAppDefault()}
+			for limit := 1; limit <= int(f.Max); limit++ {
+				options = append(options, fmt.Sprint(limit))
+			}
+			chosen := options[min(max(0, int(v)), len(options)-1)]
+			ui.Spacer(c)
+			if w.first(w.settingsField(ui.Select(k, &chosen, options)).Label(prefTitle(f.Key)).Width(178).Height(34).Shrink(1)).Changed() {
+				if index := slices.Index(options, chosen); index >= 0 {
+					apply(index)
+				}
+			}
+			return
+		}
 		if prefSliders[f.Key] {
 			w.sliderControl(c, f, v, apply)
 			return
@@ -1327,7 +1684,7 @@ func (w *prefsWindow) control(c *ui.Context, f settings.Field, raw json.RawMessa
 		if !w.editing[f.Key] {
 			*buf = v
 		}
-		in := w.first(ui.NumberInput(k, buf, f.Min, f.Max, f.Step).Label(prefTitle(f.Key)).Width(132))
+		in := w.first(w.settingsField(ui.NumberInput(k, buf, f.Min, f.Max, f.Step)).Label(prefTitle(f.Key)).Width(132))
 		w.editing[f.Key] = in.Focused()
 		if in.Changed() && *buf != v {
 			apply(*buf)
@@ -1335,12 +1692,25 @@ func (w *prefsWindow) control(c *ui.Context, f settings.Field, raw json.RawMessa
 	case settings.KindText:
 		var v string
 		json.Unmarshal(raw, &v)
+		if f.Key == "roundtableChairBot" {
+			labels, ids, selected := chairBotOptions((&app{settings: w.m.s}).meetingInvitations(), v)
+			if w.first(w.settingsField(ui.Select(k, &selected, labels)).Label(prefTitle(f.Key)).Width(178).MinWidth(0).Shrink(1)).Changed() {
+				if index := slices.Index(labels, selected); index >= 0 {
+					apply(ids[index])
+				}
+			}
+			return
+		}
 		buf := w.textBuffer(f.Key, v)
 		if prefFonts[f.Key] {
 			w.fontPicker(c, f, v, buf, apply)
 			return
 		}
-		in := w.first(ui.TextInput(k, buf).Label(prefTitle(f.Key)).Width(240))
+		in := w.first(w.settingsField(ui.TextInput(k, buf).Label(prefTitle(f.Key))).Width(240))
+		if w.botPage() && scope == nil && f.Key == "roundtableAnnouncement" {
+			in.Grow(1).Basis(0).MinWidth(0).Height(38).Background(w.pal.text.Alpha(.04)).Radius(8)
+			ui.Icon(c, iconPencil).FontSize(14).TextColor(w.pal.muted)
+		}
 		if ph := prefText("prefHint", f.Key); ph != prefKey("prefHint", f.Key) {
 			in.Placeholder(ph)
 		}
@@ -1357,7 +1727,7 @@ func (w *prefsWindow) control(c *ui.Context, f settings.Field, raw json.RawMessa
 	case settings.KindStyles:
 		w.stylesControl(c, raw)
 	case settings.KindJSON:
-		if actionButton(k, locales.PrefsEditInJSON(), iconPencil).AlignSelf(ui.Start).Clicked() {
+		if settingsAction(k, locales.PrefsEditInJSON(), iconPencil).AlignSelf(ui.Start).Clicked() {
 			w.editSettingsJSON(scope)
 		}
 	}
@@ -1461,7 +1831,7 @@ func (w *prefsWindow) stylesControl(c *ui.Context, raw json.RawMessage) {
 				if !w.editing["style:"+dir] {
 					*buf = st.Label
 				}
-				in := ui.TextInput(c.Key("prefs-style-label-"+dir), buf).Label(locales.PrefsStyleLabel()).
+				in := w.settingsField(ui.TextInput(c.Key("prefs-style-label-"+dir), buf)).Label(locales.PrefsStyleLabel()).
 					Placeholder(locales.PrefsStyleLabel()).Width(72)
 				w.editing["style:"+dir] = in.Focused()
 				if in.Changed() {
@@ -1472,7 +1842,7 @@ func (w *prefsWindow) stylesControl(c *ui.Context, raw json.RawMessage) {
 				if i := slices.Index(colors, st.Color); i >= 0 {
 					chosen = colorLabels[i]
 				}
-				if ui.Select(c.Key("prefs-style-color-"+dir), &chosen, colorLabels).Label(locales.PrefsStyleColor()).Width(130).Changed() {
+				if w.settingsField(ui.Select(c.Key("prefs-style-color-"+dir), &chosen, colorLabels)).Label(locales.PrefsStyleColor()).Width(130).Changed() {
 					if i := slices.Index(colorLabels, chosen); i >= 0 {
 						st.Color = colors[i]
 						w.setTabStyle(dir, st)
@@ -1514,6 +1884,12 @@ func (w *prefsWindow) set(key string, raw json.RawMessage) {
 	if err := p.Set(key, raw); err != nil {
 		w.errors = append(w.errors, err.Error())
 		return
+	}
+	if key == "editorMode" {
+		p.Vim = false
+	}
+	if key == "appearance" || key == "theme" {
+		w.fade.snap = true
 	}
 	w.m.reload(p)
 	w.m.s.Changed()

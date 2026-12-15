@@ -92,9 +92,10 @@ type viewer struct {
 	markdown *markdownPreview
 	// diagram is a Mermaid preview's diagram, drawn in style, while
 	// drawing draws it again.
-	diagram *mermaidDiagram
-	style   mermaidStyle
-	drawing bool
+	diagram  *mermaidDiagram
+	style    mermaidStyle
+	drawing  bool
+	enlarged bool
 	// plugin is the preview a plugin renders, of a file it declares.
 	plugin *pluginPreview
 }
@@ -316,14 +317,15 @@ func (v *viewer) stop() {
 // that has room for it.
 const fitMargin = 24
 
-// fitScale is the scale that fits the picture in a pane w×h, never above
-// its own size, with fitMargin around it.
 func (v *viewer) fitScale(w, h float32) float32 {
 	if v.w <= 0 || v.h <= 0 || w <= 0 || h <= 0 {
 		return 1
 	}
 	if w > 8*fitMargin && h > 8*fitMargin {
 		w, h = w-2*fitMargin, h-2*fitMargin
+	}
+	if v.enlarged {
+		return min(2, v.maxScale(), w/v.w, h/v.h)
 	}
 	return min(1, w/v.w, h/v.h)
 }
@@ -409,6 +411,11 @@ func (a *app) viewerInput(v *viewer, ev ui.InputEvent) bool {
 	if v.src == nil {
 		return false
 	}
+	overlay := a.diagram
+	enlarged := overlay != nil && overlay.view == v
+	const clickSlop = 4
+	deltaX, deltaY := ev.X-v.grabX, ev.Y-v.grabY
+	withinClick := deltaX*deltaX+deltaY*deltaY <= clickSlop*clickSlop
 	switch ev.Kind {
 	case ui.InputZoom:
 		v.zoomAt(v.scaleIn(w, h)*ev.Scale, ev.X, ev.Y, w, h)
@@ -432,7 +439,9 @@ func (a *app) viewerInput(v *viewer, ev ui.InputEvent) bool {
 		if ev.Button != 0 {
 			return false
 		}
-		if ev.Clicks == 2 {
+		if enlarged {
+			overlay.dragged = false
+		} else if ev.Clicks == 2 {
 			if v.zoom == 0 && v.fitScale(w, h) < 1 {
 				v.zoomAt(1, ev.X, ev.Y, w, h)
 			} else {
@@ -444,14 +453,23 @@ func (a *app) viewerInput(v *viewer, ev ui.InputEvent) bool {
 		return true
 	case ui.InputPointerMove:
 		if v.grab && ev.Button == 0 {
-			v.panX += ev.X - v.grabX
-			v.panY += ev.Y - v.grabY
+			if enlarged && !overlay.dragged {
+				if withinClick {
+					return true
+				}
+				overlay.dragged = true
+			}
+			v.panX += deltaX
+			v.panY += deltaY
 			v.grabX, v.grabY = ev.X, ev.Y
 			return true
 		}
 	case ui.InputPointerUp:
 		if v.grab {
 			v.grab = false
+			if enlarged && !overlay.dragged && ev.Button == 0 && withinClick {
+				a.diagram = nil
+			}
 			return true
 		}
 	}
@@ -492,6 +510,8 @@ func (a *app) viewerView(c *ui.Context, v *viewer, name string) {
 	case v.src != nil:
 		if r := v.place(b.W, b.H); r.W > b.W+0.5 || r.H > b.H+0.5 {
 			pane.Cursor(ui.CursorGrab)
+		} else if v.enlarged {
+			pane.Cursor(ui.CursorPointer)
 		}
 	}
 	pane.Draw(func(pt *ui.Painter, r ui.Rect) {

@@ -52,12 +52,18 @@ func (a *app) pickerDialog(c *ui.Context, prompt pickerPrompt, keys func(ui.Elem
 	dismiss := prompt.close
 	panel := ui.DialogBase(c, &open, func(back, panel ui.Element) {
 		back.Justify(ui.Start)
-		panel.Column().Width(576).MaxWidthPercent(92).MaxHeight(max(0, height-top-metrics.inset)).
+		panel.Column().Width(640).MaxWidthPercent(92).MaxHeight(max(0, height-top-metrics.inset)).
 			Margin(top, 0, 0, 0).Gap(metrics.pad).Label(prompt.label)
 		a.dialogEntrance(c, panel)
 		shake(c, panel, prompt.shook)
 		if panel.Dismissed() && prompt.escape != nil && !back.Clicked() {
 			dismiss = prompt.escape
+		}
+		if prompt.prefix == ">" {
+			a.floating(c, panel.Gap(0).Radius(metrics.radiusCard), false).Clip()
+			a.pickerSearch(c, prompt, keys)
+			ui.Column(c.Key("quick-menu")).MinHeight(0).Clip().Children(results)
+			return
 		}
 		a.pickerSearch(c, prompt, keys)
 		menu := a.floating(c, ui.Column(c.Key("quick-menu")).MinHeight(0).Radius(metrics.radiusCard), false).Clip()
@@ -72,14 +78,22 @@ func (a *app) pickerDialog(c *ui.Context, prompt pickerPrompt, keys func(ui.Elem
 func (a *app) pickerSearch(c *ui.Context, prompt pickerPrompt, keys func(ui.Element)) {
 	metrics, theme := a.pal.metricsOr(), c.Theme()
 	size := metrics.textBody + 3
-	header := a.floating(c, ui.Row(c), false).Height(metrics.control + 2*metrics.inset).Shrink(0).
-		PaddingX(metrics.inset + metrics.pad).Gap(metrics.inset).AlignItems(ui.Center).Radius(metrics.radiusCard).Transition(fieldFocus)
+	header := ui.Row(c).Height(metrics.control + 2*metrics.inset).Shrink(0).
+		PaddingX(metrics.inset + metrics.pad).Gap(metrics.inset).AlignItems(ui.Center).Transition(fieldFocus)
+	if prompt.prefix == ">" {
+		header.BorderWidth(0, 0, 1, 0).BorderColor(a.pal.border)
+	} else {
+		a.floating(c, header, false).Radius(metrics.radiusCard)
+	}
 	header.Children(func() {
+		if prompt.prefix == ">" {
+			ui.Icon(c, iconSearch).FontSize(17).TextColor(a.pal.muted).Shrink(0)
+		}
 		if prompt.value != nil {
 			ui.Box(c).Grow(1).MinWidth(0).FillHeight().Clip().Children(func() {
 				field := input.Input(c.Key("quick-input"), input.Props{Value: prompt.value, Placeholder: prompt.prompt, Disabled: prompt.disabled}).Fill().Padding(0).Border(0, theme.Border)
 				field = a.textKeys(field).Font(a.font.family).FontSize(size).AutoFocus().Label(prompt.label).Description(prompt.prompt)
-				if field.Focused() {
+				if field.Focused() && prompt.prefix != ">" {
 					header.BorderColor(theme.Accent)
 				}
 				// A tool's "$" is its mode, not a word to search by; a
@@ -166,7 +180,7 @@ func (a *app) quickPicker(c *ui.Context, mode quickMode, results func()) {
 		bar := pickerBar{action: mode.action, enabled: mode.enabled, hideNav: mode.prefix == ":", choose: choose, close: a.closeQuick}
 		if mode.openSide != nil {
 			if strings.TrimSpace(quick.query) == "" && a.root != "" {
-				bar.hints = []pickerHint{{">", locales.QuickCommands()}, {":", locales.QuickLine()}, {"@", locales.QuickSymbol()}, {"$", locales.ToolboxTitle()}}
+				bar.hints = []pickerHint{{">", locales.QuickCommands()}, {":", locales.QuickLine()}, {"@", locales.QuickSymbol()}}
 			} else if mode.enabled {
 				bar.hints = []pickerHint{{keyText("CmdOrCtrl+Enter"), locales.QuickOpenToSide()}}
 			}
@@ -225,7 +239,7 @@ func (a *app) pickerHighlight(c *ui.Context, row ui.Element, selected bool, mark
 	metrics := a.pal.metricsOr()
 	row.Radius(metrics.radius).Selected(selected)
 	if selected {
-		row.Background(a.pal.active)
+		row.Background(a.pal.accent.Alpha(0.12))
 		row.Children(func() {
 			ui.Box(c.Key("selection-marker")).Absolute().Left(2).Width(3).Top(metrics.pad).Bottom(metrics.pad).Radius(metrics.radiusFull).Background(mark).PassThrough()
 		})

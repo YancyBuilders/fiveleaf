@@ -24,6 +24,30 @@ type meetingSpeaker struct {
 	adapter  *speakerAdapter
 }
 
+const (
+	inviteChair = iota
+	inviteCustom
+	inviteCore
+	inviteSpecialists
+	inviteDirect
+)
+
+func invitationSection(choice meetingSpeaker) int {
+	switch {
+	case choice.ID == roundtable.ModeratorID:
+		return inviteChair
+	case strings.HasPrefix(choice.ID, "agent:"):
+		return inviteDirect
+	case strings.HasPrefix(choice.ID, "preset:"), choice.ID == "roundtable:role_risk_gate_guardrail_v1":
+		return inviteSpecialists
+	case strings.HasPrefix(choice.ID, "roundtable:"):
+		if _, ok := presetForRoundtableRole(strings.TrimPrefix(choice.ID, "roundtable:")); ok {
+			return inviteCore
+		}
+	}
+	return inviteCustom
+}
+
 func (a *app) meetingInvitations() []meetingSpeaker {
 	providers := a.agentProviders()
 	var choices []meetingSpeaker
@@ -57,7 +81,7 @@ func (a *app) meetingInvitations() []meetingSpeaker {
 		if ok {
 			binding := a.settings.AgentRolePresets[preset.id]
 			provider := agentPresetProvider(providers, binding.Agent, binding.Model)
-			add("roundtable:"+role.ID, role.Name, provider.id)
+			add("roundtable:"+role.ID, collaborationPreset(preset).name(), provider.id)
 		} else {
 			// Installed templates have no built-in preset, but must still be
 			// selectable so a new template can be bound to an Agent.
@@ -69,6 +93,9 @@ func (a *app) meetingInvitations() []meetingSpeaker {
 	for _, provider := range providers {
 		add("agent:"+provider.id, provider.name, provider.id)
 	}
+	slices.SortStableFunc(choices, func(left, right meetingSpeaker) int {
+		return invitationSection(left) - invitationSection(right)
+	})
 	return choices
 }
 
@@ -151,14 +178,14 @@ func (a *app) resolveSpeaker(ref roundtable.Participant, providers []agentProvid
 		} else {
 			preset := agentRolePresets[index]
 			speaker.icon = preset.icon
-			speaker.role = binding.Resolve(ref.Provider, preset.prompt())
+			speaker.role = binding.Resolve(ref.Provider, botPresetPrompt(preset))
 			err = binding.Validate()
 		}
 	case "roundtable":
 		preset, ok := presetForRoundtableRole(name)
 		if ok {
 			speaker.icon = preset.icon
-			speaker.role = roleForSeat(a.settings.AgentRolePresets[preset.id], ref.Provider, preset.prompt())
+			speaker.role = roleForSeat(a.settings.AgentRolePresets[preset.id], ref.Provider, botPresetPrompt(preset))
 			err = speaker.role.Validate()
 			break
 		}
@@ -218,7 +245,10 @@ func (a *app) resolveMeetingSpeaker(ref roundtable.Participant, binding *roundta
 	snapshot := ref
 	snapshot.Provider = binding.AgentID
 	speaker := meetingSpeaker{Participant: snapshot, provider: findChatProvider(binding.AgentID, providers), icon: iconComment}
-	role := settings.AgentRole{Agent: binding.AgentID, Model: binding.Model, Prompt: binding.Prompt}
+	role := settings.AgentRole{Agent: binding.AgentID, Model: binding.Model, Prompt: binding.Prompt, Thinking: binding.Thinking, ReadOnly: binding.ReadOnly}
+	if current := a.resolveSpeaker(snapshot, providers); current.role.ReadOnly {
+		role.ReadOnly = true
+	}
 	if role.Prompt == "" {
 		role.Prompt = ref.Name
 	}
@@ -246,9 +276,6 @@ func (a *app) resolveMeetingSpeaker(ref roundtable.Participant, binding *roundta
 // override stays empty until the chair is assigned, which surfaces the normal
 // "needs an Agent" state instead of an internal empty-Agent validation error.
 func roleForSeat(binding settings.AgentRoleOverride, provider, prompt string) settings.AgentRole {
-	if binding.Agent == "" && binding.Prompt == nil && binding.Model == "" {
-		return settings.AgentRole{Agent: provider, Prompt: prompt}
-	}
 	return binding.Resolve(provider, prompt)
 }
 
@@ -291,7 +318,7 @@ func (a *app) meetingMembers(meeting *agentMeeting, providers []agentProvider) [
 				speaker.adapter = old[index].adapter
 			} else {
 				header := fmt.Sprintf("Roundtable topic: %q\nYour role: %q (@%s). Follow the current assignment.\n%s", meeting.group.Topic, ref.Name, ref.ID, speaker.role.Prompt)
-				speaker.adapter = &speakerAdapter{backend: a.adapterFor(speaker.provider, meeting, speaker.role.Model), header: header, roster: group}
+				speaker.adapter = &speakerAdapter{backend: a.adapterFor(speaker.provider, meeting, speaker.role), header: header, roster: group}
 			}
 		}
 		meeting.speakers = append(meeting.speakers, speaker)

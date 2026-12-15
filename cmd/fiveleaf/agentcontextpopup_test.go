@@ -9,6 +9,7 @@ import (
 	"fiveleaf/internal/acp"
 	"fiveleaf/internal/settings"
 	"fiveleaf/locales"
+	sdk "github.com/coder/acp-go-sdk"
 	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
 )
@@ -92,17 +93,13 @@ func TestAgentContextPopupLayout(t *testing.T) {
 func TestAgentContextPopupUnknownAndDisabled(t *testing.T) {
 	snapshot := agentContextSnapshot{model: "Demo"}
 	tt, _ := agentContextPopupTester(true, 360, 520, &snapshot)
-	if !tt.HasText(locales.AgentContextCompactionUnavailable()) || tt.HasText("0%") || tt.HasText("0 ·") || tt.HasText(locales.AgentContextEstimated()) {
+	if !tt.HasText(locales.AgentContextUnavailable()) || tt.HasText("0%") || tt.HasText("0 ·") || tt.HasText(locales.AgentContextEstimated()) {
 		t.Fatal("unknown context invents usage, a compaction threshold or an estimate")
 	}
-	unknown := 0
-	for _, text := range tt.Texts() {
-		if text == locales.AgentContextUnreported() {
-			unknown++
+	for _, label := range []string{locales.AgentContextCompactionUnavailable(), locales.AgentContextUnreported(), locales.AgentContextCompactBuffer(), locales.AgentContextFreeSpace(), locales.AgentContextComposition()} {
+		if tt.HasText(label) {
+			t.Fatalf("empty context contains a placeholder for %q", label)
 		}
-	}
-	if unknown < 12 {
-		t.Fatalf("unknown categories, buffer and free space are not explicit: %d unreported rows", unknown)
 	}
 	snapshot = agentContextPopupFixture()
 	snapshot.compactionEnabled = false
@@ -130,12 +127,12 @@ func TestAgentContextPopupCodexCompaction(t *testing.T) {
 		t.Helper()
 		snapshot = application.contextSnapshot(chat)
 		step(tester)
-		for _, text := range []string{locales.AgentContextCompactionStatus(), label, locales.AgentContextCompactionUnavailable()} {
+		for _, text := range []string{locales.AgentContextCompactionStatus(), label} {
 			if !tester.HasText(text) {
 				t.Errorf("context details lost %q", text)
 			}
 		}
-		if _, threshold := agentContextCompactionFraction(snapshot); threshold || tester.HasText(locales.AgentContextCompactionDisabled()) {
+		if _, threshold := agentContextCompactionFraction(snapshot); threshold || tester.HasText(locales.AgentContextCompactionDisabled()) || tester.HasText(locales.AgentContextCompactionUnavailable()) {
 			t.Fatal("Codex reported no compaction threshold or disabled status")
 		}
 	}
@@ -167,6 +164,36 @@ func TestAgentContextPopupCodexCompaction(t *testing.T) {
 	step(tester)
 	if tester.HasText(locales.AgentContextCompactionStatus()) {
 		t.Fatal("another provider inherited Codex's compaction status")
+	}
+}
+
+func TestAgentContextPopupReportedFields(test *testing.T) {
+	previous := i18n.Locale()
+	i18n.SetLocaleFunc(func() string { return "zh-Hans" })
+	test.Cleanup(func() { i18n.SetLocaleFunc(func() string { return previous }) })
+	for _, dark := range []bool{false, true} {
+		for _, width := range []int{360, 900} {
+			snapshot := agentContextSnapshot{}
+			tester, chat := agentContextPopupTester(dark, width, 780, &snapshot)
+			chat.currentModel = "Hy4 flash"
+			chat.usage.record(acp.PromptResult{Usage: &sdk.Usage{InputTokens: 200, OutputTokens: 94, TotalTokens: 1094, CachedReadTokens: new(700), CachedWriteTokens: new(100), ThoughtTokens: new(50)}}, time.Second, 0)
+			step(tester)
+			if !tester.HasText("1,094 tok") || !tester.HasText(locales.AgentCacheHit("70")) || tester.HasText(locales.AgentContextFreeSpace()) {
+				test.Fatalf("usage without capacity = %v", tester.Texts())
+			}
+			chat.acceptContextUsage(acp.UsageState{Used: 6982, Size: 960000, Cost: sdk.Cost{Amount: 0.01, Currency: "USD"}, Breakdown: acp.ContextBreakdown{System: 3300, Tools: 3400, Messages: 330}})
+			snapshot = (&app{}).contextSnapshot(chat)
+			step(tester)
+			for _, label := range []string{"6,982", "≈3,300 tok", "≈3,400 tok", "≈330 tok", "1,094 tok", "USD 0.01", locales.AgentContextProjection(), locales.AgentUsageThought(), locales.AgentUsageCacheWrite(), locales.AgentCacheHit("70")} {
+				if !tester.HasText(label) {
+					test.Fatalf("missing %q in %v", label, tester.Texts())
+				}
+			}
+			if tester.HasText(locales.AgentContextUnreported()) || tester.HasText(locales.AgentContextInstructions()) || tester.HasText(locales.AgentContextEstimated()) {
+				test.Fatalf("mixed local and reported categories: %v", tester.Texts())
+			}
+			(&harness{t: test, tt: tester}).shot(fmt.Sprintf("agent-insights-%v-%d", dark, width))
+		}
 	}
 }
 

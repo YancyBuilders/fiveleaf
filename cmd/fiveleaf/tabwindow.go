@@ -204,7 +204,7 @@ func (a *app) canDetachTab(t *colTab) bool {
 	}
 	var doc *document
 	switch {
-	case t.tool != nil && (t.tool.meeting != nil || t.tool.toolbox != nil):
+	case t.tool != nil && (t.tool.meeting != nil || t.tool.toolbox != nil || t.tool.source != nil):
 		return false
 	case t.ed != nil:
 		doc = t.ed.document

@@ -9,6 +9,49 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+func TestDebugConsoleDock(t *testing.T) {
+	harness := newHarness(t, true)
+	app := harness.a
+	app.showDebug()
+	position := func() ui.Rect {
+		harness.settle()
+		bounds, found := harness.tt.Find(locales.DebugOutput())
+		if !found {
+			t.Fatal("missing debug console")
+		}
+		return bounds
+	}
+	click := func(label string) {
+		if err := harness.tt.Click(label); err != nil {
+			t.Fatal(err)
+		}
+		harness.settle()
+	}
+	before := position()
+	click(app.pal.title(locales.DebugCallStack()))
+	if position().Y != before.Y {
+		t.Fatal("expanding the stack moved the console")
+	}
+	harness.drag(before.X+40, before.Y-7, before.X+40, before.Y-57)
+	resized := position()
+	if resized.Y >= before.Y || app.window.ConsoleHeight == 0 {
+		t.Fatal("dragging did not resize the console")
+	}
+	click(locales.PanelMaximize())
+	if position().Y >= resized.Y {
+		t.Fatal("maximize did not expand the console")
+	}
+	click(locales.PanelRestore())
+	click(locales.DebugOutput())
+	if position().Y <= before.Y {
+		t.Fatal("collapse did not dock the header")
+	}
+	click(locales.DebugOutput())
+	if position().Y != resized.Y {
+		t.Fatal("console forgot the resized height")
+	}
+}
+
 func TestDebugPanelKeepsItsLayoutThroughSteps(t *testing.T) {
 	h := newHarness(t, true)
 	a := h.a

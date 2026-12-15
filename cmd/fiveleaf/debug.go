@@ -67,6 +67,12 @@ type debugState struct {
 	variableLevel    uint64
 	variableScroll   ui.ScrollState
 	output           string
+	started, ended   time.Time
+	launchFile       string
+	consoleMax       bool
+	consoleClosed    bool
+	consoleScroll    ui.ScrollState
+	consoleTick      time.Time
 	thread           *int
 	frame            int
 
@@ -359,6 +365,7 @@ func (a *app) startDebugAdapter(choice debugAdapterChoice, file string) {
 	session.delve = isDelveAdapter(choice.provider, choice.adapter)
 	session.xmakeStarting = isXMakeAdapter(choice.provider, choice.adapter)
 	debug.session, debug.target, debug.status, debug.output = session, session, locales.DebugStarting(), ""
+	debug.beginConsole(file)
 	debug.mu.Unlock()
 	a.showDebug()
 	a.invalidate()
@@ -528,6 +535,9 @@ func envList(env map[string]string) []string {
 func (d *debugState) stop() {
 	d.mu.Lock()
 	s, program := d.session, d.program
+	if s != nil || program != nil {
+		d.ended = time.Now()
+	}
 	d.session, d.status, d.stopped = nil, locales.DebugStopped(), nil
 	d.program = nil
 	d.target, d.sessions, d.shown = nil, nil, nil
@@ -1281,13 +1291,16 @@ func (a *app) debugStop() {
 }
 
 // debugView shows the session status and the four debugging cards.
-func (a *app) debugView(c *ui.Context) {
-	p, m := a.pal, a.pal.metricsOr()
+func (a *app) debugView(c *ui.Context, available float32) {
+	m := a.pal.metricsOr()
 	d := &a.debug
 	d.mu.Lock()
 	stopped, frames, scopes, output := d.stopped, slices.Clone(d.frames), slices.Clone(d.scopes), d.output
 	active := d.session != nil
 	frame := d.frame
+	idle := !active && d.program == nil
+	status, started, ended, file := d.status, d.started, d.ended, d.launchFile
+	canContinue := stopped != nil && d.thread != nil && d.target != nil && !d.target.finishing
 	canInspect := stopped != nil && d.framesFor == stopped
 	canExpand := canInspect && d.variablesFor == (debugFrameKey{stopped, frame})
 	var vars []dapVariable
@@ -1314,10 +1327,15 @@ func (a *app) debugView(c *ui.Context) {
 		}
 	}
 	d.mu.Unlock()
+	if d.consoleMax {
+		a.debugConsole(c, available, output, status, started, ended)
+		return
+	}
+	a.debugLaunchBar(c, file, idle, active, canContinue, status)
 	ui.Scroll(c.Key("debug-scroll")).Grow(1).MinHeight(0).TrackScroll(&d.scroll).Children(func() {
 		ui.Column(c).Padding(m.pad, m.pad, m.pad, m.pad).Gap(m.pad).Children(func() {
 			groups := groupDebugFrames(frames)
-			a.debugSection(c, "debug-frames", locales.DebugCallStack(), iconListTree, len(frames), 6, func() {
+			a.debugSection(c, "debug-frames", locales.DebugCallStack(), iconListTree, len(frames), 3, func() {
 				if len(frames) == 0 {
 					a.debugSectionEmpty(c, "debug-no-frames", locales.DebugNoFrames())
 					return
@@ -1376,20 +1394,9 @@ func (a *app) debugView(c *ui.Context) {
 					a.debugBreakpointRow(c, bp.path, bp.breakpoint, active)
 				}
 			})
-			lines := 0
-			if output != "" {
-				lines = strings.Count(output, "\n") + 1
-			}
-			a.debugSection(c, "debug-output", locales.DebugOutput(), iconTerminal, lines, 0, func() {
-				if output == "" {
-					a.debugSectionEmpty(c, "debug-no-output", locales.DebugNoOutput())
-					return
-				}
-				ui.Text(c, output).Font(a.settings.FontFamily).FontSize(m.textSmall).TextColor(p.text).Selectable().
-					Padding(0, m.pad, m.pad, m.pad)
-			})
 		})
 	})
+	a.debugConsole(c, available, output, status, started, ended)
 }
 
 const (
@@ -1485,33 +1492,36 @@ func (a *app) debugSection(c *ui.Context, key, title string, icon *ui.SVG, count
 func (a *app) debugSectionWithHeader(c *ui.Context, key, title string, icon *ui.SVG, count, rows int, body, header func()) {
 	p, m := a.pal, a.pal.metricsOr()
 	label := p.title(title)
-	card := ui.Column(c.Key(key)).FillWidth().MinWidth(0).Radius(m.radiusCard).Background(p.surface).Border(1, p.border).Clip()
+	card := ui.Column(c.Key(key)).FillWidth().MinWidth(0).Radius(10).Border(1, p.border).Background(p.surface).Clip()
 	card.Children(func() {
-		open := !a.debug.closed[key]
-		head := ui.ButtonBase(c.Key("head")).Row().FillWidth().MinWidth(0).Height(scmRowHeight+m.gap).Padding(0, m.pad, 0, m.pad).Gap(m.gap).
+		closed, explicit := a.debug.closed[key]
+		open := !closed && (explicit || rows == 0 || count > 0 || a.debug.active())
+		head := ui.ButtonBase(c.Key("head")).Row().FillWidth().MinWidth(0).Height(32).Padding(0, 9, 0, 9).Gap(7).
 			AlignItems(ui.Center).Label(label).Expanded(open).Cursor(ui.CursorPointer)
 		if head.Hovered() || head.FocusVisible() {
-			head.Background(p.hover.Over(p.surface))
+			head.Background(p.hover)
 		}
 		if head.Clicked() || head.Shortcut(0, ui.KeyEnter) {
 			if a.debug.closed == nil {
 				a.debug.closed = make(map[string]bool)
 			}
-			a.debug.closed[key] = !a.debug.closed[key]
+			a.debug.closed[key] = open
 		}
 		head.Children(func() {
-			chevron(c, open).FontSize(11).TextColor(p.faint).Shrink(0)
-			ui.Icon(c, icon).FontSize(13).TextColor(p.accent).Shrink(0)
-			ui.Text(c, label).FontSize(m.textSmall).FontWeight(m.weightBold).TextColor(p.text).SingleLine().Grow(1).MinWidth(0)
-			ui.Box(c.Key("count")).Radius(m.radiusFull).Background(p.accentDim.Alpha(0.45)).Padding(1, 6).Children(func() {
-				ui.Text(c, strconv.Itoa(count)).FontSize(m.textMicro).FontFeatures("tnum").TextColor(p.text).SingleLine()
-			})
+			ui.Icon(c, icon).FontSize(14).TextColor(p.muted).Shrink(0)
+			ui.Text(c, label).FontSize(12).FontWeight(600).TextColor(p.text).SingleLine().Grow(1).MinWidth(0).Ellipsis("…")
+			if count > 0 {
+				ui.Box(c).Padding(1, 5, 1, 5).Radius(5).Background(p.text.Alpha(0.06)).Shrink(0).Children(func() {
+					ui.Text(c, strconv.Itoa(count)).FontSize(m.textMicro).FontFeatures("tnum").TextColor(p.muted).SingleLine()
+				})
+			}
+			chevron(c, open).FontSize(12).TextColor(p.muted).Shrink(0)
 		})
 		if open {
 			if header != nil {
 				header()
 			}
-			if rows > 0 {
+			if rows > 0 && (count > 0 || a.debug.busy()) {
 				if a.debug.sectionScroll == nil {
 					a.debug.sectionScroll = make(map[string]*ui.ScrollState)
 				}
@@ -1548,10 +1558,10 @@ func (a *app) debugSectionWithHeader(c *ui.Context, key, title string, icon *ui.
 					})
 				}
 				scroll.Children(func() {
-					ui.Column(c).FillWidth().MinWidth(0).Children(body)
+					ui.Column(c).FillWidth().MinWidth(0).Padding(0, 6, 0, 3).Children(body)
 				})
 			} else {
-				ui.Column(c.Key("body")).FillWidth().MinWidth(0).Children(body)
+				ui.Column(c.Key("body")).FillWidth().MinWidth(0).Padding(0, 4, 5, 4).Children(body)
 			}
 		}
 	})
@@ -1559,8 +1569,7 @@ func (a *app) debugSectionWithHeader(c *ui.Context, key, title string, icon *ui.
 
 func (a *app) debugSectionEmpty(c *ui.Context, key, text string) {
 	p, m := a.pal, a.pal.metricsOr()
-	ui.Row(c.Key(key)).FillWidth().MinWidth(0).Padding(m.gap, m.pad, m.pad, m.pad).Gap(m.gap).AlignItems(ui.Start).Children(func() {
-		ui.Icon(c, iconSparkles).FontSize(12).TextColor(p.faint).Shrink(0)
+	ui.Row(c.Key(key)).FillWidth().MinWidth(0).Padding(0, 10, 10, 30).Children(func() {
 		ui.Text(c, text).FontSize(m.textSmall).LineHeight(1.4).TextColor(p.muted).Grow(1).MinWidth(0)
 	})
 }
@@ -1571,7 +1580,7 @@ func (a *app) debugFrameRow(c *ui.Context, name, location string, selected, open
 	p, m := a.pal, a.pal.metricsOr()
 	row := ui.Row(c).Height(scmRowHeight+m.gap).Gap(m.gap).AlignItems(ui.Center).Padding(0, m.pad).Label(name).Tooltip(location)
 	if selected {
-		row.Background(p.accentDim.Alpha(0.35))
+		row.Background(p.accent.Alpha(0.12)).Radius(m.radiusField)
 	} else if row.Hovered() {
 		row.Background(p.hover)
 	}
@@ -1586,7 +1595,11 @@ func (a *app) debugFrameRow(c *ui.Context, name, location string, selected, open
 		if selected {
 			mark.Background(p.accent)
 		}
-		ui.Text(c, name).FontSize(m.textSmall).TextColor(p.text).SingleLine().Grow(1).Shrink(1).MinWidth(0)
+		tint := p.text
+		if selected {
+			tint = p.accent
+		}
+		ui.Text(c, name).FontSize(m.textSmall).TextColor(tint).SingleLine().Grow(1).Shrink(1).MinWidth(0).Ellipsis("…")
 		if location != "" {
 			ui.Text(c, location).FontSize(m.textMicro).TextColor(p.muted).SingleLine().Shrink(1).MinWidth(0)
 		}
@@ -1676,13 +1689,16 @@ func (a *app) debugVariableRow(c *ui.Context, key string, v dapVariable, run fun
 	}
 	row.Children(func() {
 		ui.Text(c, v.Name).FontSize(m.textSmall).TextColor(p.text).SingleLine().Shrink(1).MinWidth(0).Basis(0).Grow(1)
-		ui.Text(c, "=").FontSize(m.textMicro).TextColor(p.faint).Shrink(0)
-		ui.Text(c, v.Value).FontSize(m.textSmall).Font(a.settings.FontFamily).TextColor(p.added).SingleLine().Shrink(1).MinWidth(0).Basis(0).Grow(1.2)
-		if v.Type != "" {
-			ui.Box(c.Key("type")).Radius(m.radius).Border(1, p.border).Padding(1, 5).Children(func() {
-				ui.Text(c, v.Type).FontSize(m.textMicro).TextColor(p.faint).SingleLine()
-			})
+		tint := p.text
+		switch {
+		case v.Value == "true" || v.Value == "false":
+			tint = p.accent
+		case strings.HasPrefix(v.Value, `"`) || v.Type == "string":
+			tint = p.addedFg
+		case len(v.Value) > 0 && strings.IndexByte("0123456789-", v.Value[0]) >= 0:
+			tint = p.accent.Mix(p.text, 0.25)
 		}
+		ui.Text(c, v.Value).FontSize(m.textSmall).Font(a.settings.FontFamily).TextColor(tint).SingleLine().MinWidth(0).Basis(0).Grow(1.2).Ellipsis("…").Tooltip(strings.TrimSpace(v.Type + " " + v.Value))
 	})
 	if row.Clicked() {
 		run()
@@ -1697,7 +1713,7 @@ func (a *app) debugBreakpointRow(c *ui.Context, path string, bp breakpoint, acti
 	line := strconv.Itoa(bp.line + 1)
 	label := name + ":" + line
 	row := ui.Row(c.Key(path).Key(bp.line)).Height(scmRowHeight+m.gap).Gap(m.gap).AlignItems(ui.Center).
-		Padding(0, m.pad).Label(label).Tooltip(cmp.Or(bp.message, path)).Radius(m.radius).Border(1, p.border)
+		Padding(0, m.pad).Label(label).Tooltip(cmp.Or(bp.message, path)).Radius(m.radius)
 	if row.Hovered() {
 		row.Background(p.hover)
 	}
@@ -1707,9 +1723,7 @@ func (a *app) debugBreakpointRow(c *ui.Context, path string, bp breakpoint, acti
 			dot.Background(p.dangerFg)
 		}
 		ui.Text(c, name).FontSize(m.textSmall).TextColor(p.text).SingleLine().Grow(1).Shrink(1).MinWidth(0)
-		ui.Box(c.Key("line")).Radius(m.radius).Background(p.accentDim.Alpha(0.5)).Padding(1, 5).Children(func() {
-			ui.Text(c, ":"+line).FontSize(m.textMicro).Font(a.settings.FontFamily).TextColor(p.accent).SingleLine()
-		})
+		ui.Text(c, ":"+line).FontSize(m.textSmall).FontFeatures("tnum").TextColor(p.muted).SingleLine().Shrink(0)
 		if row.Hovered() {
 			if a.iconButton(c, iconX, locales.DebugRemoveBreakpoint(), false).Clicked() {
 				a.removeDebugBreakpoint(path, bp.line)

@@ -23,7 +23,7 @@ func (a *app) sessionsVisible() bool {
 
 func (a *app) sessionsActions(c *ui.Context) {
 	pal, metrics := a.pal, a.pal.metricsOr()
-	const iconSize = 14
+	const iconSize = 16
 	labelWidth := func(text string) float32 {
 		width, _ := c.MeasureText(0, ui.Span{Text: text, Size: metrics.textSmall, Weight: metrics.weightMedium})
 		return width + iconSize + metrics.gap + 2*metrics.pad
@@ -37,8 +37,8 @@ func (a *app) sessionsActions(c *ui.Context) {
 		})
 	}
 	button := func(key, label string, surface ui.Color, enabled bool) ui.Element {
-		control := ui.ButtonBase(c.Key(key)).Height(metrics.control).Center().Gap(metrics.gap).Padding(0, metrics.pad).
-			Label(label).Tooltip(label).Disabled(!enabled).Radius(metrics.radiusField).Background(surface).Transition(hoverFade)
+		control := ui.ButtonBase(c.Key(key)).Height(32).Center().Gap(metrics.gap).Padding(0, metrics.pad).
+			Label(label).Tooltip(label).Disabled(!enabled).Radius(7).Background(surface).Transition(hoverFade)
 		if enabled {
 			control.Cursor(ui.CursorPointer)
 			if control.Hovered() || control.FocusVisible() {
@@ -47,41 +47,80 @@ func (a *app) sessionsActions(c *ui.Context) {
 		}
 		return control
 	}
-	labelButton := func(control ui.Element, icon *ui.SVG, text string, width float32, ink ui.Color) {
+	labelButton := func(control ui.Element, icon *ui.SVG, text string, show bool, ink ui.Color) {
+		if !show {
+			control.Padding(0)
+		}
 		control.Children(func() {
-			if room := control.LayoutBounds().W; room == 0 || room+1 >= width {
-				ui.Icon(c, icon).FontSize(iconSize).Shrink(0).TextColor(ink)
+			ui.Icon(c, icon).FontSize(iconSize).Shrink(0).TextColor(ink)
+			if show {
+				ui.Text(c, text).FontSize(metrics.textSmall).FontWeight(metrics.weightMedium).TextColor(ink).SingleLine().Shrink(1).MinWidth(0)
 			}
-			ui.Text(c, text).FontSize(metrics.textSmall).FontWeight(metrics.weightMedium).TextColor(ink).SingleLine().Shrink(1).MinWidth(0)
 		})
 	}
-	ui.Row(c.Key("session-actions")).FillWidth().Gap(metrics.gap).Wrap().Children(func() {
+	row := ui.Row(c.Key("session-actions")).FillWidth().Gap(metrics.gap).Wrap()
+	row.Children(func() {
 		if !agentCapabilityEnabled {
 			return
 		}
-		tint := pal.accent.Alpha(0.14)
-		newLabel, meetingLabel := locales.AgentNewSession(), locales.SessionsRoundtable()
-		newWidth, meetingWidth := labelWidth(newLabel), labelWidth(meetingLabel)
-		ui.Row(c.Key("start-chat")).Basis(newWidth + metrics.control + 1).Grow(1).Shrink(1).MinWidth(0).Gap(1).Children(func() {
+		tint := pal.accent.Alpha(0.16)
+		secondary := pal.muted.Mix(pal.text, 0.18)
+		primary := legible(pal.accent.Mix(pal.text, 0.18), pal.dark, tint.Over(pal.chrome), pal.chrome)
+		width := row.LayoutBounds().W
+		control := min(metrics.control, max(float32(22), (width-3*metrics.gap-2)/5))
+		wrap := width > 0 && width < 5*control+3*metrics.gap+1
+		if wrap {
+			control = metrics.control
+		}
+		remaining := width - 5*control - 3*metrics.gap - 1
+		fit := func(label string) (float32, bool) {
+			width := max(control, labelWidth(label))
+			remaining -= width - control
+			if remaining < 0 {
+				return control, false
+			}
+			return width, true
+		}
+		newLabel, meetingLabel := locales.AgentNewSession(), locales.SessionsRoomShort()
+		newWidth, showNew := fit(newLabel)
+		if wrap {
+			newWidth = width - metrics.control - 1
+			showNew = newWidth >= labelWidth(newLabel)
+			remaining = width - 3*metrics.control - 2*metrics.gap
+		}
+		meetingWidth, showMeeting := fit(meetingLabel)
+		insightWidth, showInsight := fit(locales.InsightTitle())
+		botsWidth, showBots := fit(locales.PrefTitleAgentRolePresets())
+		ui.Row(c.Key("start-chat")).Basis(newWidth + control + 1).Grow(1).Shrink(1).MinWidth(0).Gap(1).Children(func() {
 			start := button("new", locales.SessionsStartChat(), tint, true).Grow(1).MinWidth(0).Radius(metrics.radiusField, 0, 0, metrics.radiusField)
-			labelButton(start, iconPlus, newLabel, newWidth, pal.text)
+			labelButton(start, iconPlus, newLabel, showNew, primary)
 			if start.Clicked() {
 				post(a.newChatPage)
 			}
-			more := button("agent-menu", locales.AgentRoster(), tint, true).Width(metrics.control).Shrink(0).Padding(0).Radius(0, metrics.radiusField, metrics.radiusField, 0)
-			more.Children(func() { ui.Icon(c, iconChevronDown).FontSize(12).TextColor(pal.muted) })
+			more := button("agent-menu", locales.AgentRoster(), tint, true).Width(control).Shrink(0).Padding(0).Radius(0, metrics.radiusField, metrics.radiusField, 0)
+			more.Children(func() { ui.Icon(c, iconChevronDown).FontSize(12).TextColor(primary) })
 			a.agentMenuButton(c, more, a.agent, true)
 		})
+		bots := button("bots", locales.PrefTitleAgentRolePresets(), ui.Transparent, true).Basis(botsWidth).MinWidth(0)
+		labelButton(bots, uiicons.Bot(), locales.PrefTitleAgentRolePresets(), showBots, secondary)
+		if bots.Clicked() {
+			post(func() { a.showTool(newToolView(toolBotGallery)) })
+		}
 		enabled := a.root != "" && !remote.Is(a.root)
-		meeting := button("roundtable", locales.RoundtableOpen(), pal.text.Alpha(0.06), enabled).Basis(meetingWidth).Grow(1).Shrink(1).MinWidth(0)
-		ink := pal.text
+		meeting := button("roundtable", locales.RoundtableOpen(), ui.Transparent, enabled).Basis(meetingWidth).MinWidth(0).Grow(1).Shrink(1)
+		ink := secondary
 		if !enabled {
 			ink = pal.muted
 			meeting.Description(locales.SessionsRoundtableNeedsFolder()).Tooltip(locales.SessionsRoundtableNeedsFolder())
 		}
-		labelButton(meeting, uiicons.UsersRound(), meetingLabel, meetingWidth, ink)
+		labelButton(meeting, uiicons.UsersRound(), meetingLabel, showMeeting, ink)
 		if enabled && meeting.Clicked() {
 			post(a.openRoundtable)
+		}
+		insights := button("insights", locales.InsightTitle(), ui.Transparent, true).Basis(insightWidth).MinWidth(0)
+		labelButton(insights, uiicons.ChartNoAxesCombined(), locales.InsightTitle(), showInsight, secondary)
+		if insights.Clicked() {
+			post(a.openInsights)
 		}
 	})
 }
@@ -158,16 +197,17 @@ func (a *app) sessionsScope(c *ui.Context) {
 	inset := metrics.gap / 2
 	labels := [...]string{locales.SessionsThisProject(), locales.SessionsAllProjects()}
 	parts := ui.SegmentedBase(c, &a.sessions.all, len(labels))
-	parts.Track.FillWidth().MinWidth(0).Height(metrics.control + inset).Padding(inset).Gap(inset).
-		AlignItems(ui.Stretch).Radius(metrics.radiusField).Background(palette.text.Alpha(0.05)).Label(locales.ProjectPickerTitle()).Children(func() {
+	parts.Track.FillWidth().MinWidth(0).Height(32).Padding(inset).Gap(inset).
+		AlignItems(ui.Stretch).Radius(9).Background(palette.text.Alpha(0.045)).Label(locales.ProjectPickerTitle()).Children(func() {
 		for index, label := range labels {
-			button := parts.Segment(index).Basis(0).Grow(1).MinWidth(0).Radius(metrics.radiusField-inset).
+			button := parts.Segment(index).Basis(0).Grow(1).MinWidth(0).Radius(9-inset).
 				Border(1, ui.Color{}).Label(label).Tooltip(label).Cursor(ui.CursorPointer).Transition(hoverFade)
 			ink := palette.muted
 			switch {
 			case index == a.sessions.all:
-				button.Background(palette.active).BorderColor(palette.accent.Alpha(0.35))
-				ink = palette.text
+				face, selected := palette.sidebarSelection()
+				button.Background(face).BorderColor(palette.accent.Alpha(0.14))
+				ink = selected
 			case button.Hovered():
 				button.Background(palette.hover)
 				ink = palette.text
@@ -191,12 +231,12 @@ func (a *app) sessionsFilters(c *ui.Context) {
 	}
 	ui.Row(c.Key("sessions-filters")).Gap(6).AlignItems(ui.Center).Children(func() {
 		pick := ui.ButtonBase(c.Key("sessions-agent-filter")).Label(locales.SessionsFilterAgent()).Tooltip(name).
-			Height(26).Padding(0, 6).Radius(5).Gap(5).AlignItems(ui.Center).Shrink(1).MinWidth(0)
+			Height(28).Padding(0, 6).Radius(7).Gap(5).AlignItems(ui.Center).Shrink(1).MinWidth(0)
 		if pick.Hovered() {
 			pick.Background(palette.hover)
 		}
 		pick.Children(func() {
-			ui.Icon(c, icon).FontSize(12).TextColor(palette.muted).Shrink(0)
+			ui.Icon(c, icon).FontSize(14).TextColor(palette.muted).Shrink(0)
 			ui.Text(c, name).FontSize(11).TextColor(palette.text).SingleLine().Shrink(1).MinWidth(0)
 			ui.Icon(c, iconChevronDown).FontSize(10).TextColor(palette.faint).Shrink(0)
 		})
@@ -222,7 +262,7 @@ func (a *app) sessionsFilters(c *ui.Context) {
 			}
 			ui.Text(c, count).FontSize(10.5).FontFeatures("tnum").TextColor(palette.faint).SingleLine().Shrink(0)
 		}
-		if a.iconButton(c, iconRefresh, locales.Refresh(), false).Size(24, 26).Shrink(0).Clicked() {
+		if a.iconButton(c, iconRefresh, locales.Refresh(), false).Size(28, 28).Shrink(0).Clicked() {
 			a.post(a.readSessionsNow)
 		}
 	})

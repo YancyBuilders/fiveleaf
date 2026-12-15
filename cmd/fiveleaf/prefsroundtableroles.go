@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"maps"
 	"slices"
@@ -14,17 +15,59 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+type botSeatLayout struct {
+	role          string
+	width, height float32
+}
+
 // roundtableRolesControl lists the seats: each role template bound to one
 // Agent and model. The template itself lives in the roundtable role catalog.
 func (w *prefsWindow) roundtableRolesControl(c *ui.Context) {
 	p := w.pal
 	roles := newestRoundtableRoles(roundtable.RolesIncludingDrafts())
 	providers := (&app{settings: w.m.s}).agentProviders()
-	width, _ := c.Size()
+	width, height := c.Size()
+	layout := botSeatLayout{role: w.botSeat, width: width, height: height}
+	reveal := layout != w.seatLayout
+	w.seatLayout = layout
 	wide := width-prefsSidebarW >= 560
 	ui.Column(c.Key("roundtable-roles")).FillWidth().Gap(7).Padding(0, 2, 0, 2).Children(func() {
-		ui.Text(c, locales.PrefsRoundtableSeats()).FontSize(12.5).FontWeight(600).TextColor(p.text)
-		ui.Text(c, locales.PrefsRoundtableSeatsHint()).FontSize(11.5).TextColor(p.muted).LineHeight(1.4)
+		ui.Row(c.Key("members-header")).FillWidth().AlignItems(ui.Center).Gap(8).Wrap().Children(func() {
+			ui.Text(c, locales.PrefsRoundtableSeats()).FontSize(16).FontWeight(600).TextColor(p.text).Tooltip(locales.PrefsRoundtableSeatsHint())
+			ui.Text(c, strconv.Itoa(len(roles))).FontSize(13).TextColor(p.muted)
+			ui.Spacer(c)
+			if w.query == "" && !w.templatesOpen {
+				manage := ui.ButtonBase(c.Key("manage-templates")).Label(locales.BotManage()).Padding(8, 14).Radius(8).Cursor(ui.CursorPointer)
+				if manage.Hovered() || manage.FocusVisible() {
+					manage.Background(p.hover)
+				}
+				manage.Children(func() { ui.Text(c, locales.BotManage()).FontSize(14).FontWeight(600).TextColor(p.accent) })
+				if manage.Clicked() {
+					w.templatesOpen, w.seatsOpen = true, 0
+				}
+				w.botPrimary(c.Key("new-template"), locales.BotAddMember()).Menu(func(menu *ui.Menu) {
+					create := func(name string, role settings.AgentRole) {
+						w.templateDraft = &settings.RoleTemplate{Name: name, Norms: role.Prompt, Version: 1, Status: "draft", Phase: "review", Modes: []string{"serial"}}
+						w.memberDraft = &prefRoleDraft{agent: role.Agent, model: role.Model}
+						w.templateDraft.Forbidden = []string{locales.BotMemberDefaultRule()}
+						w.templateSource = nil
+					}
+					if menu.Item(locales.PrefsRoundtableTemplateNew()).Chosen() {
+						create("", settings.AgentRole{})
+					}
+					for _, name := range slices.Sorted(maps.Keys(w.m.s.AgentRoles)) {
+						if menu.Item(locales.PrefTitleAgentRoles() + " · " + name).Chosen() {
+							create(name, w.m.s.AgentRoles[name])
+						}
+					}
+					for _, preset := range agentRolePresets {
+						if menu.Item(locales.AgentBuiltinRoles() + " · " + preset.name()).Chosen() {
+							create(preset.name(), w.m.s.AgentRolePresets[preset.id].Resolve("", preset.prompt()))
+						}
+					}
+				})
+			}
+		})
 		if w.templatesOpen {
 			segment := ui.Segmented(c.Key("role-sections"), &w.seatsOpen, locales.PrefsRoundtableTemplates(), locales.PrefsRoundtableSeats()).FontSize(11)
 			segment.FillWidth().MaxWidth(320)
@@ -34,11 +77,57 @@ func (w *prefsWindow) roundtableRolesControl(c *ui.Context) {
 			}
 			ui.Text(c, locales.PrefsRoundtableRolesOrder()).FontSize(11).TextColor(p.faint).Padding(0, 0, 0, 2)
 		}
-		if !w.templatesOpen {
+		if !w.templatesOpen && w.query != "" {
 			ui.Text(c, locales.PrefsRoundtableRolesOrder()).FontSize(11).TextColor(p.faint).Padding(0, 0, 0, 2)
+		}
+		if w.query == "" {
+			ui.Box(c).Height(6)
 		}
 		for _, role := range roles {
 			preset, ok := presetForRoundtableRole(role.ID)
+			if w.query == "" {
+				card := ui.Column(c.Key("seat:"+role.ID)).FillWidth().MinWidth(0).Radius(12).Border(1, ui.Transparent)
+				if layout.role == role.ID {
+					card.Background(p.accent.Alpha(.035)).BorderColor(p.accent.Alpha(.35))
+					if reveal {
+						card.ScrollIntoView()
+					}
+				} else {
+					card.BorderWidth(0, 0, 1, 0).BorderColor(p.border)
+				}
+				card.Children(func() {
+					if !w.memberSummary(c, role, preset, ok, providers, wide) {
+						return
+					}
+					if !ok {
+						w.unboundRoundtableRole(c, role, providers, wide)
+						return
+					}
+					binding := w.m.s.AgentRolePresets[preset.id]
+					inset := float32(16)
+					if wide {
+						inset = 76
+					}
+					ui.Column(c).FillWidth().Padding(2, 18, 28, inset).Gap(8).Children(func() {
+						if wide {
+							ui.Row(c).Gap(16).Children(func() {
+								ui.Text(c, locales.PrefsRoleAgent()).Grow(1).Basis(0).TextColor(p.muted).FontSize(13)
+								ui.Text(c, locales.AgentRoleModel()).Grow(1).Basis(0).TextColor(p.muted).FontSize(13)
+								ui.Box(c).Width(102)
+							})
+							ui.Row(c.Key("actor")).FillWidth().Gap(16).AlignItems(ui.Center).Children(func() {
+								w.roundtableRoleActor(c, preset, binding, providers, true)
+								version, _, _ := strings.Cut(locales.PrefsRoundtableSeatVersion(strconv.Itoa(role.Version), strconv.Itoa(binding.Version)), " · ")
+								ui.Text(c, version).Width(102).SingleLine().Ellipsis("…").TextColor(p.accent).FontSize(13).Tooltip(role.ID)
+							})
+						} else {
+							w.roundtableRoleActor(c, preset, binding, providers, false)
+						}
+						ui.Text(c, locales.BotBindingHint()).FontSize(12).TextColor(p.muted)
+					})
+				})
+				continue
+			}
 			if !ok {
 				w.unboundRoundtableRole(c, role, providers, wide)
 				continue
@@ -48,6 +137,100 @@ func (w *prefsWindow) roundtableRolesControl(c *ui.Context) {
 	})
 }
 
+func (w *prefsWindow) memberSummary(c *ui.Context, role roundtable.Role, preset agentRolePreset, builtIn bool, providers []agentProvider, wide bool) bool {
+	pal := w.pal
+	key, name, icon := role.ID, role.Name, iconAgent
+	if builtIn {
+		key, name, icon = preset.id, collaborationPreset(preset).name(), preset.icon
+	}
+	binding := w.m.s.AgentRolePresets[key]
+	open := w.botSeat == role.ID
+	ui.Row(c.Key("header")).FillWidth().Height(63).Padding(0, 18).Gap(14).AlignItems(ui.Center).Children(func() {
+		row := ui.ButtonBase(c.Key("member:" + role.ID)).Label(name).Expanded(open).Grow(1).MinWidth(0).Height(60).Gap(16).Radius(10).AlignItems(ui.Center).Cursor(ui.CursorPointer)
+		if row.Hovered() || row.FocusVisible() {
+			row.Background(pal.hover)
+		}
+		row.Children(func() {
+			botPortrait(c, pal, icon, portraitKeyForRole(role.ID), 38)
+			ui.Text(c, name).FontSize(16).FontWeight(600).TextColor(pal.text).Grow(1).Basis(0).MinWidth(0).SingleLine().Ellipsis("…").Tooltip(role.Norms)
+			if wide {
+				stage, _, _ := strings.Cut(roleTags(role), " · ")
+				switch preset.id {
+				case "plan":
+					stage = locales.BotDraftStage()
+				case "explore":
+					stage = locales.BotAnalyzeStage()
+				case "implement":
+					stage = locales.BotBuildStage()
+				case "review":
+					stage = locales.BotReviewStage()
+				}
+				ui.Text(c, stage).WidthPercent(16).FontSize(14).SingleLine().Ellipsis("…").TextColor(pal.muted)
+			}
+			label, available := roleAgentLabel(providers, binding.Agent)
+			if binding.Agent == "" || !available {
+				if wide {
+					ui.Box(c).WidthPercent(46)
+				}
+				if binding.Agent == "" {
+					label = locales.BotPending()
+				} else {
+					label = locales.AgentRoleUnavailable()
+				}
+				ui.Text(c, label).FontSize(12).TextColor(pal.modifiedFg).SingleLine()
+			} else {
+				ui.Text(c, label).WidthPercent(24).FontSize(14).TextColor(pal.text).SingleLine().Ellipsis("…")
+				if wide {
+					model := binding.Model
+					if model == "" {
+						model = locales.AgentDefaultModel()
+					}
+					ui.Text(c, model).WidthPercent(24).FontSize(14).TextColor(pal.muted).SingleLine().Ellipsis("…").Tooltip(model)
+				}
+			}
+		})
+		if builtIn {
+			w.botMore(c.Key("actions"), name).Menu(func(menu *ui.Menu) {
+				if menu.Item(locales.PrefsRoleEdit()).Chosen() {
+					w.editPresetRole(&preset)
+				}
+				if menu.Item(locales.PrefsRoleCopy()).Chosen() {
+					w.copyRole(preset.name(), binding.Resolve("", preset.prompt()))
+				}
+				if binding.Version < role.Version {
+					if menu.Item(locales.PrefsRoundtableSeatUpdate()).Chosen() {
+						w.updateRoundtableSeatVersion(preset, role.Version)
+					}
+					if menu.Item(locales.PrefsRoundtableSeatTry()).Chosen() {
+						w.tryRoundtableSeatVersion(preset, role.Version)
+					}
+				}
+				if len(binding.VersionLog) > 0 && menu.Item(locales.PrefsRoundtableSeatRollback()).Chosen() {
+					w.rollbackRoundtableSeat(preset)
+				}
+				if _, changed := w.m.s.AgentRolePresets[key]; changed && menu.Item(locales.PrefsRoleRestore()).Chosen() {
+					w.resetRolePresets(&preset)
+				}
+			})
+		}
+		toggle := ui.ButtonBase(c.Key("expand")).Size(26, 30).Center().Label(locales.PrefsRoundtableRoleBind() + ": " + name).Expanded(open).Cursor(ui.CursorPointer)
+		toggle.Children(func() {
+			angle := float32(90)
+			if open {
+				angle = -90
+			}
+			ui.Icon(c, iconChevronRight).AnimatePose(ui.Pose{Rotate: angle}, ui.Snappy).FontSize(13).TextColor(pal.muted)
+		})
+		if row.Clicked() || toggle.Clicked() {
+			w.botSeat = role.ID
+			if open {
+				w.botSeat = ""
+			}
+		}
+	})
+	return open
+}
+
 func (w *prefsWindow) boundRoundtableRole(c *ui.Context, preset agentRolePreset, role roundtable.Role, providers []agentProvider, wide bool) {
 	p := w.pal
 	line := ui.Column(c.Key("role:"+role.ID)).FillWidth().MinWidth(0).Gap(4).Padding(5, 6).Radius(6)
@@ -55,15 +238,20 @@ func (w *prefsWindow) boundRoundtableRole(c *ui.Context, preset agentRolePreset,
 	line.Children(func() {
 		head := ui.Row(c.Key("head")).FillWidth().MinWidth(0).Gap(6).AlignItems(ui.Center)
 		head.Children(func() {
-			w.roundtableRoleIdentity(c, preset, role)
+			if w.query != "" {
+				w.roundtableRoleIdentity(c, preset, role)
+			} else {
+				ui.Text(c, roleTags(role)).FontSize(12).TextColor(p.muted).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
+			}
 			binding := w.m.s.AgentRolePresets[preset.id]
-			ui.Text(c, locales.PrefsRoundtableSeatVersion(strconv.Itoa(role.Version), strconv.Itoa(binding.Version))).
-				FontSize(9.5).TextColor(p.faint).Shrink(0).Tooltip(role.ID)
+			if binding.Version >= role.Version {
+				ui.Text(c, locales.PrefsRoundtableSeatVersion(strconv.Itoa(role.Version), strconv.Itoa(binding.Version))).FontSize(11).TextColor(p.muted).Tooltip(role.ID)
+			}
 			if binding.Version < role.Version {
 				ui.Text(c, locales.PrefsRoundtableSeatStale(strconv.Itoa(binding.Version), strconv.Itoa(role.Version))).FontSize(9.5).TextColor(p.modifiedFg).Shrink(0)
 			}
 			if (binding.Version < role.Version || len(binding.VersionLog) != 0) && wide {
-				seatVersions := actionButton(c.Key("seat-versions"), locales.PrefsRoundtableSeatVersions(), iconUndo).Shrink(0)
+				seatVersions := settingsAction(c.Key("seat-versions"), locales.PrefsRoundtableSeatVersions(), iconUndo).Shrink(0)
 				seatVersions.Menu(func(menu *ui.Menu) {
 					if binding.Version < role.Version {
 						if menu.Item(locales.PrefsRoundtableSeatUpdate()).Chosen() {
@@ -92,7 +280,7 @@ func (w *prefsWindow) boundRoundtableRole(c *ui.Context, preset agentRolePreset,
 		ui.Row(c.Key("actor")).FillWidth().MinWidth(0).Gap(6).AlignItems(ui.Center).Children(func() {
 			w.roundtableRoleActor(c, preset, binding, providers, wide)
 			if !wide && (binding.Version < role.Version || len(binding.VersionLog) != 0) {
-				seatVersions := actionButton(c.Key("seat-versions-compact"), locales.PrefsRoundtableSeatVersions(), iconUndo).Shrink(0)
+				seatVersions := settingsAction(c.Key("seat-versions-compact"), locales.PrefsRoundtableSeatVersions(), iconUndo).Shrink(0)
 				seatVersions.Menu(func(menu *ui.Menu) {
 					if binding.Version < role.Version {
 						if menu.Item(locales.PrefsRoundtableSeatUpdate()).Chosen() {
@@ -120,7 +308,11 @@ func (w *prefsWindow) unboundRoundtableRole(c *ui.Context, role roundtable.Role,
 	w.rowHover(line, false)
 	line.Children(func() {
 		ui.Row(c.Key("head")).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-			meetingDot(c, p, meetingSpeaker{Participant: roundtable.Participant{ID: role.ID, Name: role.Name}})
+			if preset, ok := presetForRoundtableRole(role.ID); ok {
+				botPortrait(c, p, preset.icon, portraitKeyForRole(role.ID), 24)
+			} else {
+				meetingDot(c, p, meetingSpeaker{Participant: roundtable.Participant{ID: role.ID, Name: role.Name}})
+			}
 			ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(2).Children(func() {
 				ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
 					ui.Text(c, role.Name).FontSize(12.5).TextColor(p.text).SingleLine().MinWidth(0)
@@ -143,7 +335,7 @@ func (w *prefsWindow) unboundRoundtableRole(c *ui.Context, role roundtable.Role,
 					chosen = agent.name
 				}
 			}
-			picker := ui.Combobox(c.Key("agent:"+role.ID), &chosen, labels).FillWidth().FontSize(11).
+			picker := w.settingsField(ui.Combobox(c.Key("agent:"+role.ID), &chosen, labels)).FillWidth().
 				Label(locales.PrefsRoleAgent()).Tooltip(locales.PrefsRoundtableRoleBind())
 			if picker.Changed() {
 				if index := slices.Index(labels, chosen); index >= 0 {
@@ -299,7 +491,32 @@ func (w *prefsWindow) roundtableTemplatesControl(c *ui.Context) {
 	for _, stat := range stats {
 		statByRole[stat.RoleID] = stat
 	}
-	ui.Column(c.Key("roundtable-templates")).FillWidth().Gap(6).Padding(0, 2).Children(func() {
+	ui.Column(c.Key("roundtable-templates")).FillWidth().Gap(14).Padding(0, 2).Children(func() {
+		if w.query == "" && w.section == settings.CatBotGroup && w.templatesOpen {
+			ui.Row(c.Key("template-header")).FillWidth().AlignItems(ui.Center).Gap(14).Wrap().Children(func() {
+				if w.botBackTitle(c.Key("back"), locales.PrefsRoundtableTemplates()).Clicked() {
+					w.templatesOpen = false
+				}
+				ui.Spacer(c)
+				importLabel := ui.ButtonBase(c.Key("import")).Label(locales.PrefsRoundtableTemplateInstall()).Height(36).Padding(0, 12).Radius(8).Gap(6).AlignItems(ui.Center).Background(ui.Transparent).Cursor(ui.CursorPointer).Disabled(w.agentIOBusy)
+				if importLabel.Hovered() || importLabel.FocusVisible() {
+					importLabel.Background(p.hover)
+				}
+				importLabel.Children(func() {
+					ui.Text(c, locales.PrefsRoundtableTemplateInstall()).FontSize(14).FontWeight(600).TextColor(p.accent)
+				})
+				if importLabel.Clicked() && !w.agentIOBusy {
+					w.importAgentConfiguration(roleTemplateFile)
+				}
+				if w.botPrimary(c.Key("new"), locales.PrefsRoundtableTemplateNew()).Clicked() {
+					w.templateDraft = &settings.RoleTemplate{Version: 1, Status: "draft", Phase: "review", Modes: []string{"serial"}}
+					w.templateSource = nil
+				}
+			})
+			ui.Text(c, locales.PrefsRoundtableTemplatesHint()).FontSize(14).TextColor(p.muted)
+			w.templateBrowser(c, statByRole)
+			return
+		}
 		ui.Text(c, locales.PrefsRoundtableTemplates()).FontSize(12.5).FontWeight(600).TextColor(p.text)
 		ui.Text(c, locales.PrefsRoundtableTemplatesHint()).FontSize(11.5).TextColor(p.muted).LineHeight(1.4)
 		catalog, installed := strconv.Itoa(len(currentRoundtableRoles())), strconv.Itoa(len(w.m.s.CurrentRoleTemplates()))
@@ -318,14 +535,14 @@ func (w *prefsWindow) roundtableTemplatesControl(c *ui.Context) {
 		}
 		if !w.templatesOpen {
 			compactActionRow(c, ui.Start).Padding(6, 0, 0, 0).Children(func() {
-				if actionButton(c.Key("install-role-template"), locales.PrefsRoundtableTemplateInstall(), iconDownload).Disabled(w.agentConfigurationEditing() || w.agentIOBusy).Clicked() {
+				if settingsAction(c.Key("install-role-template"), locales.PrefsRoundtableTemplateInstall(), iconDownload).Disabled(w.agentConfigurationEditing() || w.agentIOBusy).Clicked() {
 					w.importAgentConfiguration(roleTemplateFile)
 				}
-				if actionButton(c.Key("new-role-template"), locales.PrefsRoundtableTemplateNew(), iconPlus).Disabled(w.agentConfigurationEditing() || w.agentIOBusy).Clicked() {
+				if settingsAction(c.Key("new-role-template"), locales.PrefsRoundtableTemplateNew(), iconPlus).Disabled(w.agentConfigurationEditing() || w.agentIOBusy).Clicked() {
 					w.templateDraft = &settings.RoleTemplate{Version: 1, Status: "draft", Phase: "review", Modes: []string{"serial"}}
 					w.templateSource = nil
 				}
-				if actionButton(c.Key("export-role-template"), locales.PrefsRoundtableTemplateExport(), iconPush).Disabled(w.agentConfigurationEditing() || w.agentIOBusy).Clicked() {
+				if settingsAction(c.Key("export-role-template"), locales.PrefsRoundtableTemplateExport(), iconPush).Disabled(w.agentConfigurationEditing() || w.agentIOBusy).Clicked() {
 					w.exportAgentConfiguration(roleTemplateFile)
 				}
 			})
@@ -342,15 +559,90 @@ func (w *prefsWindow) roundtableTemplatesControl(c *ui.Context) {
 			return
 		}
 		compactActionRow(c, ui.Start).Padding(6, 0, 0, 0).Children(func() {
-			if actionButton(c.Key("install-role-template"), locales.PrefsRoundtableTemplateInstall(), iconDownload).Disabled(w.agentConfigurationEditing() || w.agentIOBusy).Clicked() {
+			if settingsAction(c.Key("install-role-template"), locales.PrefsRoundtableTemplateInstall(), iconDownload).Disabled(w.agentConfigurationEditing() || w.agentIOBusy).Clicked() {
 				w.importAgentConfiguration(roleTemplateFile)
 			}
-			if actionButton(c.Key("new-role-template"), locales.PrefsRoundtableTemplateNew(), iconPlus).Disabled(w.agentConfigurationEditing() || w.agentIOBusy).Clicked() {
+			if settingsAction(c.Key("new-role-template"), locales.PrefsRoundtableTemplateNew(), iconPlus).Disabled(w.agentConfigurationEditing() || w.agentIOBusy).Clicked() {
 				w.templateDraft = &settings.RoleTemplate{Version: 1, Status: "draft", Phase: "review", Modes: []string{"serial"}}
 				w.templateSource = nil
 			}
-			if actionButton(c.Key("export-role-template"), locales.PrefsRoundtableTemplateExport(), iconPush).Disabled(w.agentConfigurationEditing() || w.agentIOBusy).Clicked() {
+			if settingsAction(c.Key("export-role-template"), locales.PrefsRoundtableTemplateExport(), iconPush).Disabled(w.agentConfigurationEditing() || w.agentIOBusy).Clicked() {
 				w.exportAgentConfiguration(roleTemplateFile)
+			}
+		})
+	})
+}
+
+func (w *prefsWindow) templateBrowser(c *ui.Context, stats map[string]roundtable.RoleStats) {
+	pal := w.pal
+	query := strings.ToLower(strings.TrimSpace(w.templateQuery))
+	roles := slices.DeleteFunc(slices.Clone(currentRoundtableRoles()), func(role roundtable.Role) bool {
+		return !strings.Contains(strings.ToLower(role.Name+" "+role.ID+" "+role.Identity), query)
+	})
+	width, _ := c.Size()
+	panel := ui.Row(c.Key("templates-browser")).FillWidth().Gap(28)
+	listHeight := min(float32(380), width/3)
+	if width < 930 {
+		panel.Column().Gap(16)
+		listHeight = 126
+	}
+	choose := func(id string) {
+		if id != w.templateKey {
+			w.templateKey = id
+			w.templateHistoryOpen, w.templateAdvancedOpen = false, false
+		}
+	}
+	if len(roles) > 0 && !slices.ContainsFunc(roles, func(role roundtable.Role) bool { return role.ID == w.templateKey }) {
+		choose(roles[0].ID)
+	}
+	panel.Children(func() {
+		list := ui.Column(c.Key("templates-list")).Padding(14).Gap(8).Radius(12).Background(pal.text.Alpha(.035))
+		if width >= 930 {
+			list.Width(235).Shrink(0).AlignSelf(ui.Start)
+		} else {
+			list.FillWidth().Padding(10)
+		}
+		list.Children(func() {
+			w.settingsField(ui.SearchField(c.Key("search-template"), &w.templateQuery)).FillWidth().Label(locales.BotSearch()).Placeholder(locales.BotSearch())
+			ui.Scroll(c.Key("template-items")).MaxHeight(listHeight).Children(func() {
+				ui.Column(c).FillWidth().Children(func() {
+					for _, role := range roles {
+						item := ui.ButtonBase(c.Key(role.ID)).FillWidth().Height(42).Radius(8).Padding(0, 12).Gap(10).Justify(ui.Start).AlignItems(ui.Center).Label(role.Name).Cursor(ui.CursorPointer)
+						if item.Clicked() {
+							choose(role.ID)
+						}
+						if w.templateKey == role.ID {
+							item.Selected(true)
+							item.Background(pal.active)
+						} else if item.Hovered() || item.FocusVisible() {
+							item.Background(pal.hover)
+						}
+						item.Children(func() {
+							icon := iconAgent
+							if preset, ok := presetForRoundtableRole(role.ID); ok && preset.icon != nil {
+								icon = preset.icon
+							}
+							botPortrait(c, pal, icon, portraitKeyForRole(role.ID), 28)
+							nameColor := pal.text
+							weight := 400
+							if w.templateKey == role.ID {
+								nameColor = pal.accent
+								weight = 600
+							}
+							ui.Text(c, role.Name).FontSize(15).FontWeight(weight).TextColor(nameColor).SingleLine().Ellipsis("…").MinWidth(0)
+						})
+					}
+				})
+			})
+		})
+		ui.Column(c).Grow(1).MinWidth(0).Gap(18).Children(func() {
+			if len(roles) == 0 {
+				w.noneFound(c, locales.SearchNoResults())
+			}
+			for _, role := range roles {
+				if role.ID == w.templateKey {
+					w.roleTemplateRow(c, role, stats[role.ID])
+				}
 			}
 		})
 	})
@@ -362,9 +654,130 @@ func (w *prefsWindow) roleTemplateRow(c *ui.Context, role roundtable.Role, stat 
 	if installed.ID == "" {
 		installed, _ = w.m.s.CurrentRoleVersion(role.ID)
 	}
-	ui.Column(c.Key("template:"+role.ID)).FillWidth().MinWidth(0).Gap(3).Padding(6, 7).Radius(6).
-		Border(1, p.border).Children(func() {
+	if w.templatesOpen && w.botPage() {
+		icon := iconAgent
+		if preset, ok := presetForRoundtableRole(role.ID); ok && preset.icon != nil {
+			icon = preset.icon
+		}
+		ui.Row(c.Key("detail-title")).FillWidth().AlignItems(ui.Center).Gap(14).Children(func() {
+			botPortrait(c, p, icon, portraitKeyForRole(role.ID), 44)
+			ui.Text(c, role.Name).FontSize(20).FontWeight(600).TextColor(p.text).MinWidth(0).SingleLine().Ellipsis("…")
+			ui.Text(c, fmt.Sprintf("v%d", role.Version)).FontSize(14).TextColor(p.muted)
+			ui.Spacer(c)
+			if w.iconButton(c, "export-template", iconPush, locales.PrefsRoundtableTemplateExport(), p.accent, w.agentIOBusy) {
+				w.exportAgentConfiguration(roleTemplateFile)
+			}
+			if installed.ID != "" {
+				if w.iconButton(c, "edit-template", iconPencil, locales.PrefsRoleEdit()+": "+role.Name+" · "+role.ID, p.accent, w.agentConfigurationEditing() || w.agentIOBusy) {
+					draft := installed.Clone()
+					w.templateDraft, w.templateSource = &draft, &installed
+				}
+				if w.iconButton(c, "remove-template", iconTrash, locales.PrefsRoundtableTemplateRemove()+": "+role.Name+" · "+role.ID, p.dangerFg, w.agentConfigurationEditing() || w.agentIOBusy) {
+					w.removeRoleTemplate(installed)
+				}
+			}
+		})
+		ui.Text(c, roleTags(role)).FontSize(14).TextColor(p.muted)
+		ui.Box(c).FillWidth().Height(1).Background(p.border)
+		section := func(label, text string) {
+			if text != "" {
+				ui.Column(c.Key(label)).FillWidth().Gap(6).Padding(10, 0).Children(func() {
+					ui.Text(c, label).FontSize(15).FontWeight(600)
+					ui.Text(c, text).FontSize(14).LineHeight(1.6).TextColor(p.muted).Selectable()
+				})
+			}
+		}
+		section(locales.BotDescription(), role.Identity)
+		section(locales.BotNorms(), role.Norms)
+		section(locales.BotForbidden(), strings.Join(role.Forbidden, "\n"))
+		ui.Box(c).FillWidth().Height(1).Background(p.border)
+		if history := w.m.s.RoleTemplateHistoryFor(role.ID); len(history) > 1 {
+			ui.Column(c.Key("template-history")).FillWidth().Gap(8).Children(func() {
+				label := ui.ButtonBase(c.Key("toggle-history")).FillWidth().MinHeight(40).Gap(8).AlignItems(ui.Center).Radius(8).Cursor(ui.CursorPointer).Label(locales.PrefsRoundtableTemplateHistoryFor(role.Name)).Expanded(w.templateHistoryOpen)
+				if label.Hovered() || label.FocusVisible() {
+					label.Background(p.hover)
+				}
+				label.Children(func() {
+					chevron(c, w.templateHistoryOpen).FontSize(13).TextColor(p.muted)
+					ui.Text(c, locales.PrefsRoundtableTemplateHistory()).FontSize(14).FontWeight(500).TextColor(p.text)
+					ui.Spacer(c)
+					ui.Text(c, strconv.Itoa(len(history))).FontSize(13).TextColor(p.muted)
+				})
+				if label.Clicked() {
+					w.templateHistoryOpen = !w.templateHistoryOpen
+				}
+				if w.templateHistoryOpen {
+					for _, previous := range history {
+						ui.Row(c.Key(fmt.Sprintf("version-%d", previous.Version))).FillWidth().MinHeight(36).Padding(0, 26).Gap(10).AlignItems(ui.Center).Children(func() {
+							ui.Text(c, fmt.Sprintf("v%d", previous.Version)).FontSize(13).FontWeight(500).TextColor(p.text)
+							ui.Text(c, previous.Status).FontSize(13).TextColor(p.muted)
+							ui.Spacer(c)
+							if previous.ID != installed.ID {
+								if settingsAction(c.Key("restore"), locales.PrefsRoundtableTemplateHistory(), iconUndo).Clicked() {
+									w.restoreRoleTemplateVersion(previous)
+								}
+							}
+						})
+					}
+				}
+			})
+			ui.Box(c).FillWidth().Height(1).Background(p.border)
+		}
+		ui.Column(c.Key("template-details")).FillWidth().Gap(4).Children(func() {
+			if stat.Runs+stat.Retries+stat.Rejected+stat.Rewrites+stat.Violations != 0 {
+				ui.Text(c, locales.PrefsRoundtableTemplateSignals(strconv.Itoa(stat.Runs), strconv.Itoa(stat.Retries), strconv.Itoa(stat.Rejected), strconv.Itoa(stat.Rewrites), strconv.Itoa(stat.Violations))).FontSize(12).TextColor(p.faint).Padding(0, 0, 6, 0)
+				ui.Box(c).FillWidth().Height(1).Background(p.border)
+			}
+			label := ui.ButtonBase(c.Key("toggle-advanced")).FillWidth().MinHeight(40).Gap(8).AlignItems(ui.Center).Radius(8).Cursor(ui.CursorPointer).Label(locales.PrefsRoundtableTemplateCaps()).Expanded(w.templateAdvancedOpen)
+			if label.Hovered() || label.FocusVisible() {
+				label.Background(p.hover)
+			}
+			label.Children(func() {
+				chevron(c, w.templateAdvancedOpen).FontSize(13).TextColor(p.muted)
+				ui.Text(c, locales.PrefsRoundtableTemplateCaps()).FontSize(14).FontWeight(500).TextColor(p.text)
+				ui.Spacer(c)
+				ui.Text(c, strings.Join(role.Capabilities, ", ")).FontSize(13).TextColor(p.muted).SingleLine().Ellipsis("…")
+			})
+			if label.Clicked() {
+				w.templateAdvancedOpen = !w.templateAdvancedOpen
+			}
+			if w.templateAdvancedOpen {
+				ui.Column(c.Key("advanced-body")).FillWidth().Gap(7).Padding(12, 18).Children(func() {
+					detail := func(label, text string) {
+						if text != "" {
+							ui.Row(c.Key(label)).FillWidth().Gap(12).Children(func() {
+								ui.Text(c, label).FontSize(12.5).TextColor(p.muted).Width(164).Shrink(0)
+								ui.Text(c, text).FontSize(12.5).TextColor(p.text).Selectable().Grow(1).MinWidth(0)
+							})
+						}
+					}
+					detail(locales.PrefsRoundtableTemplatePhase(), role.Phase)
+					detail(locales.PrefsRoundtableTemplateStatus(), role.Status)
+					detail(locales.PrefsRoundtableTemplateModes(), strings.Join(role.Modes, ", "))
+					detail(locales.PrefsRoundtableTemplateCaps(), strings.Join(role.Capabilities, ", "))
+					detail(locales.PrefsRoundtableTemplateInjectedInputs(), strings.Join(role.Expects, ", "))
+					detail(locales.PrefsRoundtableTemplateValidatedInputs(), strings.Join(role.Requires, ", "))
+					detail(locales.PrefsRoundtableTemplateOutputFields(), strings.Join(role.Output, ", "))
+					if len(role.Examples) > 0 {
+						detail(locales.PrefsRoundtableTemplateExamples(), locales.PrefsRoundtableTemplateExamplesCount(len(role.Examples)))
+					}
+					if len(role.Limits) > 0 {
+						detail(locales.PrefsRoundtableTemplateLimits(), strings.Join(role.Limits, "\n"))
+					}
+				})
+			}
+		})
+		return
+	}
+	width, _ := c.Size()
+	narrow := width-prefsSidebarW < 520
+	ui.Column(c.Key("template:" + role.ID)).FillWidth().MinWidth(0).Gap(7).Children(func() {
 		ui.Row(c).FillWidth().MinWidth(0).Gap(6).AlignItems(ui.Center).Children(func() {
+			icon := iconAgent
+			if preset, ok := presetForRoundtableRole(role.ID); ok && preset.icon != nil {
+				icon = preset.icon
+			}
+			botPortrait(c, p, icon, portraitKeyForRole(role.ID), 24)
 			ui.Text(c, role.Name).FontSize(11.5).FontWeight(600).TextColor(p.text).SingleLine().MinWidth(0)
 			ui.Text(c, fmt.Sprintf("v%d", role.Version)).FontSize(9.5).TextColor(p.faint).Shrink(0)
 			if role.Status != "" {
@@ -372,23 +785,25 @@ func (w *prefsWindow) roleTemplateRow(c *ui.Context, role roundtable.Role, stat 
 			}
 			ui.Text(c, role.Phase).FontSize(9.5).TextColor(p.muted).Shrink(0)
 		})
-		ui.Text(c, role.ID).FontSize(9.5).TextColor(p.faint).SingleLine().Selectable()
-		if len(role.Expects) != 0 {
-			ui.Text(c, locales.PrefsRoundtableTemplateExpects(strings.Join(role.Expects, ", "))).FontSize(10).TextColor(p.muted).SingleLine()
+		if !narrow {
+			ui.Text(c, role.ID).FontSize(12).TextColor(p.faint).SingleLine().Selectable()
+			if len(role.Expects) != 0 {
+				ui.Text(c, locales.PrefsRoundtableTemplateExpects(strings.Join(role.Expects, ", "))).FontSize(10).TextColor(p.muted).SingleLine()
+			}
 		}
 		if len(role.Forbidden) != 0 {
 			ui.Text(c, locales.PrefsRoundtableTemplateForbidden(strings.Join(role.Forbidden, "；"))).FontSize(10).TextColor(p.muted).MaxLines(2)
 		}
-		if len(role.Output) != 0 {
+		if len(role.Output) != 0 && !narrow {
 			ui.Text(c, "JSON: "+strings.Join(role.Output, ", ")).FontSize(10).TextColor(p.muted).SingleLine()
 		}
-		if len(role.Requires) != 0 {
+		if len(role.Requires) != 0 && !narrow {
 			ui.Text(c, locales.PrefsRoundtableTemplateRequiresValue(strings.Join(role.Requires, ", "))).FontSize(10).TextColor(p.muted).SingleLine()
 		}
-		if len(role.Examples) != 0 {
+		if len(role.Examples) != 0 && !narrow {
 			ui.Text(c, locales.PrefsRoundtableTemplateExamplesCount(len(role.Examples))).FontSize(10).TextColor(p.muted).SingleLine()
 		}
-		if stat.Runs+stat.Retries+stat.Rejected+stat.Rewrites+stat.Violations != 0 {
+		if stat.Runs+stat.Retries+stat.Rejected+stat.Rewrites+stat.Violations != 0 && !narrow {
 			ui.Text(c, locales.PrefsRoundtableTemplateSignals(
 				strconv.Itoa(stat.Runs), strconv.Itoa(stat.Retries), strconv.Itoa(stat.Rejected), strconv.Itoa(stat.Rewrites), strconv.Itoa(stat.Violations))).
 				FontSize(10).TextColor(p.faint).SingleLine()
@@ -396,13 +811,13 @@ func (w *prefsWindow) roleTemplateRow(c *ui.Context, role roundtable.Role, stat 
 		if installed.ID != "" {
 			ui.Row(c).FillWidth().Gap(6).Children(func() {
 				label := locales.PrefsRoleEdit() + ": " + role.Name + " · " + role.ID
-				if edit := actionButton(c.Key("edit-template"), locales.PrefsRoleEdit(), iconPencil); edit.Label(label).Clicked() {
+				if edit := settingsAction(c.Key("edit-template"), locales.PrefsRoleEdit(), iconPencil); edit.Label(label).Clicked() {
 					draft := installed.Clone()
 					w.templateDraft = &draft
 					w.templateSource = &installed
 				}
 				if history := w.m.s.RoleTemplateHistoryFor(role.ID); len(history) > 1 {
-					versions := actionButton(c.Key("template-history"), locales.PrefsRoundtableTemplateHistory(), iconUndo).Shrink(0)
+					versions := settingsAction(c.Key("template-history"), locales.PrefsRoundtableTemplateHistory(), iconUndo).Shrink(0)
 					versions.Label(locales.PrefsRoundtableTemplateHistoryFor(role.Name))
 					versions.Menu(func(menu *ui.Menu) {
 						for _, previous := range history {
@@ -416,7 +831,7 @@ func (w *prefsWindow) roleTemplateRow(c *ui.Context, role roundtable.Role, stat 
 					})
 				}
 				remove := locales.PrefsRoundtableTemplateRemove() + ": " + role.Name + " · " + role.ID
-				if button := actionButton(c.Key("remove-template"), locales.PrefsRoundtableTemplateRemove(), iconTrash); button.Label(remove).Clicked() {
+				if button := settingsAction(c.Key("remove-template"), locales.PrefsRoundtableTemplateRemove(), iconTrash); button.Label(remove).Clicked() {
 					w.removeRoleTemplate(installed)
 				}
 			})
@@ -457,15 +872,22 @@ func (w *prefsWindow) roleTemplateEditor(c *ui.Context) {
 	draft := w.templateDraft
 	ui.Column(c.Key("role-template-editor")).FillWidth().Grow(1).MinHeight(0).Gap(6).Padding(8, 9).Radius(7).Border(1, p.border).
 		Background(materialOf(c).insetColor(p.panel)).Children(func() {
-		ui.Text(c, locales.PrefsRoundtableTemplateNew()).FontSize(12.5).FontWeight(600).TextColor(p.text)
-		idText := ui.TextInput(c.Key("template-id"), &draft.ID).FillWidth().FontSize(11).Label("ID")
+		title := locales.PrefsRoundtableTemplateNew()
+		if w.memberDraft != nil {
+			title = locales.BotAddMember()
+		}
+		ui.Text(c, title).FontSize(17).FontWeight(600).TextColor(p.text)
+		idText := w.settingsField(ui.TextInput(c.Key("template-id"), &draft.ID)).FillWidth().Label("ID")
 		if w.templateSource != nil {
 			idText.Disabled(true)
 		}
-		ui.TextInput(c.Key("template-name"), &draft.Name).FillWidth().FontSize(11).Label(locales.PrefsRoleName())
+		w.settingsField(ui.TextInput(c.Key("template-name"), &draft.Name)).FillWidth().Label(locales.PrefsRoleName())
 		ui.Scroll(c.Key("template-fields")).Grow(1).MinHeight(180).Children(func() {
 			ui.Column(c.Key("template-fields-body")).FillWidth().Gap(6).Children(func() {
-				ui.TextArea(c.Key("template-identity"), &draft.Identity).FillWidth().Height(44).FontSize(11).Label(locales.PrefsRoundtableTemplateIdentity())
+				if w.memberDraft != nil {
+					w.agentModelFields(c.Key("member"), w.memberDraft, locales.PrefsRoundtableRoleAuto())
+				}
+				w.settingsFrame(ui.TextArea(c.Key("template-identity"), &draft.Identity)).FillWidth().Height(44).Label(locales.PrefsRoundtableTemplateIdentity())
 				ui.Row(c).FillWidth().Gap(6).AlignItems(ui.End).Children(func() {
 					version := float64(draft.Version)
 					if ui.Stepper(c, &version, 1, 1_000_000, 1).Label(locales.PrefsRoundtableTemplateVersion()).Changed() {
@@ -473,24 +895,24 @@ func (w *prefsWindow) roleTemplateEditor(c *ui.Context) {
 					}
 					phase := draft.Phase
 					phases := []string{roundtable.PhaseDraft, roundtable.PhaseAnalyze, roundtable.PhaseReview, roundtable.PhaseGate, roundtable.PhaseClose}
-					if ui.Select(c.Key("template-phase"), &phase, phases).Label(locales.PrefsRoundtableTemplatePhase()).Changed() {
+					if w.settingsField(ui.Select(c.Key("template-phase"), &phase, phases)).Label(locales.PrefsRoundtableTemplatePhase()).Changed() {
 						draft.Phase = phase
 					}
 					status := draft.Status
 					statuses := []string{roundtable.RoleDraft, roundtable.RoleActive, roundtable.RoleDeprecated, roundtable.RoleArchived}
-					if ui.Select(c.Key("template-status"), &status, statuses).Label(locales.PrefsRoundtableTemplateStatus()).Changed() {
+					if w.settingsField(ui.Select(c.Key("template-status"), &status, statuses)).Label(locales.PrefsRoundtableTemplateStatus()).Changed() {
 						draft.Status = status
 					}
 				})
 				caps := strings.Join(draft.Capabilities, ", ")
-				ui.TextInput(c.Key("template-caps"), &caps).FillWidth().FontSize(11).Label(locales.PrefsRoundtableTemplateCaps())
+				w.settingsField(ui.TextInput(c.Key("template-caps"), &caps)).FillWidth().Label(locales.PrefsRoundtableTemplateCaps())
 				draft.Capabilities = splitPlanKeys(caps)
 				modes := strings.Join(draft.Modes, ", ")
-				ui.TextInput(c.Key("template-modes"), &modes).FillWidth().FontSize(11).Label(locales.PrefsRoundtableTemplateModes())
+				w.settingsField(ui.TextInput(c.Key("template-modes"), &modes)).FillWidth().Label(locales.PrefsRoundtableTemplateModes())
 				draft.Modes = splitPlanKeys(modes)
 				ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Children(func() {
-					ui.Switch(c, &draft.MultiSeat).Label(locales.PrefsRoundtableTemplateMultiSeat())
-					ui.Switch(c, &draft.ClosesTurn).Label(locales.PrefsRoundtableTemplateClosesTurn())
+					w.toggle(c, &draft.MultiSeat).Label(locales.PrefsRoundtableTemplateMultiSeat())
+					w.toggle(c, &draft.ClosesTurn).Label(locales.PrefsRoundtableTemplateClosesTurn())
 				})
 				stance := draft.Stance
 				stances := []string{roundtable.StanceNeutral, roundtable.StanceConservative, roundtable.StanceContrarian, roundtable.StanceGuardrail}
@@ -498,18 +920,18 @@ func (w *prefsWindow) roleTemplateEditor(c *ui.Context) {
 					stance = roundtable.StanceNeutral
 				}
 				ui.Row(c).FillWidth().Gap(6).Children(func() {
-					if ui.Select(c.Key("template-stance"), &stance, stances).Label(locales.PrefsRoundtableStanceNeutral()).Changed() {
+					if w.settingsField(ui.Select(c.Key("template-stance"), &stance, stances)).Label(locales.PrefsRoundtableStanceNeutral()).Changed() {
 						draft.Stance = stance
 					}
 					choices := strings.Join(draft.StanceChoices, ", ")
-					ui.TextInput(c.Key("template-stance-choices"), &choices).FillWidth().FontSize(11).Label(locales.PrefsRoundtableTemplateStanceChoices())
+					w.settingsField(ui.TextInput(c.Key("template-stance-choices"), &choices)).FillWidth().Label(locales.PrefsRoundtableTemplateStanceChoices())
 					draft.StanceChoices = splitPlanKeys(choices)
 				})
 				expects := strings.Join(draft.Expects, ", ")
-				ui.TextInput(c.Key("template-expects"), &expects).FillWidth().FontSize(11).Label(locales.PrefsRoundtableTemplateInjectedInputs())
+				w.settingsField(ui.TextInput(c.Key("template-expects"), &expects)).FillWidth().Label(locales.PrefsRoundtableTemplateInjectedInputs())
 				draft.Expects = splitPlanKeys(expects)
 				requires := strings.Join(draft.Requires, ", ")
-				ui.TextInput(c.Key("template-requires"), &requires).FillWidth().FontSize(11).Label(locales.PrefsRoundtableTemplateRequires())
+				w.settingsField(ui.TextInput(c.Key("template-requires"), &requires)).FillWidth().Label(locales.PrefsRoundtableTemplateRequires())
 				draft.Requires = splitPlanKeys(requires)
 				maxInput := float64(draft.MaxInput)
 				if ui.Stepper(c, &maxInput, 0, 256<<10, 1024).Label(locales.PrefsRoundtableTemplateMaxInput()).Changed() {
@@ -524,40 +946,40 @@ func (w *prefsWindow) roleTemplateEditor(c *ui.Context) {
 					if format == "" {
 						format = "json"
 					}
-					if ui.Select(c.Key("template-output-format"), &format, []string{"json"}).Label(locales.PrefsRoundtableTemplateOutputFormat()).Changed() {
+					if w.settingsField(ui.Select(c.Key("template-output-format"), &format, []string{"json"})).Label(locales.PrefsRoundtableTemplateOutputFormat()).Changed() {
 						draft.OutputFormat = format
 					}
 					output := strings.Join(draft.Output, ", ")
-					ui.TextInput(c.Key("template-output"), &output).FillWidth().FontSize(11).Label(locales.PrefsRoundtableTemplateOutputFields())
+					w.settingsField(ui.TextInput(c.Key("template-output"), &output)).FillWidth().Label(locales.PrefsRoundtableTemplateOutputFields())
 					draft.Output = splitPlanKeys(output)
 				})
-				ui.TextArea(c.Key("template-output-schema"), &draft.OutputSchema).FillWidth().Height(56).FontSize(11).Label(locales.PrefsRoundtableTemplateOutputSchema())
+				w.settingsFrame(ui.TextArea(c.Key("template-output-schema"), &draft.OutputSchema)).FillWidth().Height(56).Label(locales.PrefsRoundtableTemplateOutputSchema())
 				details := ui.Column(c.Key("template-contracts")).FillWidth().Gap(6)
 				details.Children(func() {
 					for index := range draft.Examples {
 						example := &draft.Examples[index]
 						ui.Row(c.Key(fmt.Sprintf("template-example-head-%d", index))).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
 							ui.Text(c, fmt.Sprintf("Example %d", index+1)).FontSize(10.5).TextColor(p.muted).Grow(1)
-							if actionButton(c.Key(fmt.Sprintf("remove-example-%d", index)), locales.ButtonDelete(), iconTrash).Shrink(0).Clicked() {
+							if settingsAction(c.Key(fmt.Sprintf("remove-example-%d", index)), locales.ButtonDelete(), iconTrash).Shrink(0).Clicked() {
 								draft.Examples = slices.Delete(draft.Examples, index, index+1)
 							}
 						})
-						ui.TextArea(c.Key(fmt.Sprintf("template-example-input-%d", index)), &example.Input).FillWidth().Height(40).FontSize(11).
+						w.settingsFrame(ui.TextArea(c.Key(fmt.Sprintf("template-example-input-%d", index)), &example.Input)).FillWidth().Height(40).
 							Label(locales.PrefsRoundtableTemplateExampleInput())
-						ui.TextArea(c.Key(fmt.Sprintf("template-example-output-%d", index)), &example.Output).FillWidth().Height(40).FontSize(11).
+						w.settingsFrame(ui.TextArea(c.Key(fmt.Sprintf("template-example-output-%d", index)), &example.Output)).FillWidth().Height(40).
 							Label(locales.PrefsRoundtableTemplateExampleOutput())
 					}
 					if len(draft.Examples) < settings.MaxRoleExamples &&
-						actionButton(c.Key("add-example"), locales.PrefsRoundtableTemplateExampleAdd(), iconPlus).Clicked() {
+						settingsAction(c.Key("add-example"), locales.PrefsRoundtableTemplateExampleAdd(), iconPlus).Clicked() {
 						draft.Examples = append(draft.Examples, settings.RoleExample{})
 					}
 					forbidden := strings.Join(draft.Forbidden, "\n")
-					ui.TextArea(c.Key("template-forbidden"), &forbidden).FillWidth().Height(40).FontSize(11).Label(locales.PrefsRoundtableTemplateForbidden(""))
+					w.settingsFrame(ui.TextArea(c.Key("template-forbidden"), &forbidden)).FillWidth().Height(40).Label(locales.PrefsRoundtableTemplateForbidden(""))
 					draft.Forbidden = splitPlanLines(forbidden)
 					limits := strings.Join(draft.Limits, "\n")
-					ui.TextArea(c.Key("template-limits"), &limits).FillWidth().Height(36).FontSize(11).Label(locales.PrefsRoundtableTemplateLimits())
+					w.settingsFrame(ui.TextArea(c.Key("template-limits"), &limits)).FillWidth().Height(36).Label(locales.PrefsRoundtableTemplateLimits())
 					draft.Limits = splitPlanLines(limits)
-					ui.TextArea(c.Key("template-norms"), &draft.Norms).FillWidth().Height(56).FontSize(11).Label(locales.PrefsRolePrompt())
+					w.settingsFrame(ui.TextArea(c.Key("template-norms"), &draft.Norms)).FillWidth().Height(56).Label(locales.PrefsRolePrompt())
 					ui.Text(c, locales.PrefsRoundtableTemplatePromptPreview()).FontSize(10.5).FontWeight(600).TextColor(p.muted)
 					preview := roleTemplatePromptPreview(*draft)
 					ui.Text(c, preview).FillWidth().MinWidth(0).FontSize(10).TextColor(p.faint).MaxLines(6).Tooltip(preview)
@@ -565,7 +987,8 @@ func (w *prefsWindow) roleTemplateEditor(c *ui.Context) {
 			})
 		})
 		compactActionRow(c, ui.End).Children(func() {
-			if actionButton(c.Key("cancel-template"), locales.ButtonCancel(), nil).Clicked() {
+			if settingsAction(c.Key("cancel-template"), locales.ButtonCancel(), nil).Clicked() {
+				w.clearMemberDraft()
 				w.templateDraft = nil
 				w.templateSource = nil
 			}
@@ -594,6 +1017,13 @@ func roleTemplatePromptPreview(template settings.RoleTemplate) string {
 		return "尚未填写提示词"
 	}
 	return strings.Join(parts, "\n")
+}
+
+func (w *prefsWindow) clearMemberDraft() {
+	if w.memberDraft != nil {
+		w.memberDraft.models.clear()
+		w.memberDraft = nil
+	}
 }
 
 func (w *prefsWindow) saveRoleTemplateDraft() {
@@ -626,7 +1056,32 @@ func (w *prefsWindow) saveRoleTemplateDraft() {
 		return
 	}
 	templates[template.ID] = template
-	if !w.applyRoleSetting("roleTemplates", templates) {
+	if member := w.memberDraft; member != nil {
+		prefs := w.m.s.Prefs
+		bindings := maps.Clone(prefs.AgentRolePresets)
+		if _, exists := bindings[template.ID]; exists {
+			w.errors = append(w.errors, locales.PrefsRoleNameConflict())
+			return
+		}
+		if bindings == nil {
+			bindings = make(map[string]settings.AgentRoleOverride)
+		}
+		bindings[template.ID] = settings.AgentRoleOverride{Agent: member.agent, Model: strings.TrimSpace(member.model), Version: template.Version}
+		for key, value := range map[string]any{"roleTemplates": templates, "agentRolePresets": bindings} {
+			raw, err := json.Marshal(value)
+			if err == nil {
+				err = prefs.Set(key, raw)
+			}
+			if err != nil {
+				w.errors = append(w.errors, err.Error())
+				return
+			}
+		}
+		w.m.reload(prefs)
+		w.m.s.Changed()
+		w.botSeat = template.ID
+		w.clearMemberDraft()
+	} else if !w.applyRoleSetting("roleTemplates", templates) {
 		return
 	}
 	w.templateDraft = nil
@@ -713,8 +1168,9 @@ func (w *prefsWindow) removeRoleTemplate(template settings.RoleTemplate) {
 }
 
 func (w *prefsWindow) roundtableRoleIdentity(c *ui.Context, preset agentRolePreset, role roundtable.Role) {
+	role.Name = collaborationPreset(preset).name()
 	p := w.pal
-	meetingDot(c, p, meetingSpeaker{Participant: roundtable.Participant{ID: role.ID, Name: role.Name}})
+	botPortrait(c, p, preset.icon, portraitKeyForRole(role.ID), 24)
 	ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(2).Children(func() {
 		ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, role.Name).FontSize(12.5).TextColor(p.text).SingleLine().MinWidth(0)
@@ -766,15 +1222,24 @@ func (w *prefsWindow) roundtableRoleActor(c *ui.Context, preset agentRolePreset,
 	if !available && binding.Agent != "" {
 		agentLabels = append(agentLabels, chosen)
 	}
-	picker := ui.Combobox(c.Key("agent:"+preset.id), &chosen, agentLabels).FontSize(11).Shrink(0)
+	if !wide {
+		ui.Text(c, locales.PrefsRoleAgent()).FontSize(13).TextColor(p.muted)
+	}
+	picker := w.settingsField(ui.Combobox(c.Key("agent:"+preset.id), &chosen, agentLabels)).Shrink(0)
 	if wide {
 		picker.Width(190)
 	} else {
-		picker.Grow(1).MinWidth(0)
+		picker.FillWidth()
 	}
 	picker.
 		Label(locales.PrefsRoleAgent()).Tooltip(label)
-	if binding.Agent == "" {
+	if w.botPage() {
+		if wide {
+			picker.Width(0).Grow(1).Basis(0).MinWidth(0).Height(34).FontSize(13)
+		} else {
+			picker.Height(34).FontSize(13)
+		}
+	} else if binding.Agent == "" {
 		picker.BorderColor(p.modifiedFg)
 	}
 	if picker.Changed() {
@@ -819,12 +1284,22 @@ func (w *prefsWindow) roundtableRoleModelPicker(c *ui.Context, key string, draft
 		}
 		modelLabels = []string{modelChosen}
 	}
-	model := ui.Combobox(c.Key("model:"+key), &modelChosen, modelLabels).FontSize(11).
+	if w.botPage() && !wide {
+		ui.Text(c, locales.AgentRoleModel()).FontSize(13).TextColor(w.pal.muted)
+	}
+	model := w.settingsField(ui.Combobox(c.Key("model:"+key), &modelChosen, modelLabels)).
 		Label(locales.PrefsRoleModel()).Shrink(0)
 	if wide {
 		model.Grow(1).MinWidth(150)
 	} else {
 		model.Grow(1).MinWidth(0)
+	}
+	if w.botPage() {
+		if wide {
+			model.Grow(1).Basis(0).MinWidth(0).Height(34).FontSize(13)
+		} else {
+			model.FillWidth().Height(34).FontSize(13)
+		}
 	}
 	if model.Changed() {
 		next := ""
@@ -877,6 +1352,8 @@ func (w *prefsWindow) saveRoundtableRoleModel(preset agentRolePreset, binding se
 
 func roundtableCapabilityLabel(capability string) string {
 	switch capability {
+	case roundtable.CapDeploy:
+		return locales.RoomDeploy()
 	case roundtable.CapDiverge:
 		return locales.PrefsRoundtableCapabilityDiverge()
 	case roundtable.CapResearch:

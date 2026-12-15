@@ -73,6 +73,38 @@ func TestRoundtableFlowShowsSenderAboveMessage(t *testing.T) {
 	}
 }
 
+func TestRoundtableFlowKeepsAssignmentWithReply(test *testing.T) {
+	start := time.Now().Add(-time.Minute)
+	request := roundtable.Message{ID: "request", Role: "user", Time: start, Text: "Check the release"}
+	assignment := "Measure the first frame"
+	send := flowTaskRecord("dispatch", roundtable.ModeratorID, request.ID, roundtable.Coordinate, 1, start.Add(time.Second))
+	send.Name, send.Text = "Chair", "@preset:test "+assignment+"\nReport the slowest frame."
+	worker := flowTaskRecord("worker", "preset:test", request.ID, roundtable.Work, 2, start.Add(2*time.Second))
+	worker.Name, worker.Role, worker.Text = "Tester", "task", ""
+	worker.Task.Status, worker.Task.Finished, worker.Task.Assignment = roundtable.Running, time.Time{}, assignment+"\nReport the slowest frame."
+	snapshot := roundtable.Snapshot{Messages: []roundtable.Message{request, send}, Busy: true, ActiveTask: worker}
+	graph, latest := roundtable.BuildInteractionGraph(snapshot), true
+	window, tester := flowTester(test, nil, &snapshot, &graph, &latest)
+	label := locales.RoundtableDispatchTarget("Chair", "Tester")
+	before, found := tester.Find(assignment)
+	if !found || !tester.HasText(label) || !tester.HasText(locales.RoundtableInProgress()) || tester.HasText("@preset:test "+assignment) {
+		test.Fatalf("expected one live assignment with the sender and owner: %v", tester.Texts())
+	}
+	worker.Task.Status, worker.Task.Finished = roundtable.Completed, start.Add(7*time.Second)
+	worker.Role, worker.Text = "assistant", "The first frame took 525 ms."
+	snapshot.ActiveTask, snapshot.Busy = roundtable.Message{}, false
+	snapshot.Messages = append(snapshot.Messages, worker)
+	graph = roundtable.BuildInteractionGraph(snapshot)
+	step(tester)
+	tester.Advance(motionMove)
+	after, found := tester.Find(assignment)
+	answer, replied := tester.Find(worker.Text)
+	if !found || !replied || before.Y != after.Y || answer.Y <= after.Y || !tester.HasText(locales.RoundtableDone()) || tester.HasText(locales.RoundtableInProgress()) {
+		test.Fatalf("the answer should appear below the same assignment: %+v %+v %+v %v", before, after, answer, tester.Texts())
+	}
+	checkFlowDispatch(test, window, tester, worker.ID)
+}
+
 func TestRoundtableFlowRuntimeDiscussion(t *testing.T) {
 	const assignment = "Read **both** records"
 	const result = "## Decision\n\nKeep **both** records and ask @review for a follow-up.\n\n```go\nlookup()\n```"

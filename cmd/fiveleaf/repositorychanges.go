@@ -2,6 +2,7 @@ package main
 
 import (
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"fiveleaf/internal/git"
@@ -93,7 +94,7 @@ func (a *app) scmView(c *ui.Context) {
 			changes.MaxHeight(height / 2)
 		}
 		changes.Children(func() {
-			ctx.scmChangesHeading(c)
+			ctx.scmChangesHeading(c, contexts...)
 			a.repositoryChanges(c, contexts)
 		})
 		panel := ui.Column(c.Key("panel:"+ctx.git.repo.Root)).MinHeight(0).BorderWidth(1, 0, 0, 0).BorderColor(a.pal.border)
@@ -114,15 +115,31 @@ func (a *app) scmView(c *ui.Context) {
 	})
 }
 
-func (ctx *gitContext) scmChangesHeading(c *ui.Context) {
+func (ctx *gitContext) scmChangesHeading(c *ui.Context, repositories ...*gitContext) {
 	a := ctx.app
-	heading := ui.Row(c).Height(26).Padding(0, 6, 0, 10).AlignItems(ui.Center).Gap(4).Shrink(0)
+	count := 0
+	for _, repo := range repositories {
+		if status := repo.git.status; status != nil {
+			count += len(status.Entries)
+		}
+	}
+	heading := ui.Row(c).Height(40).AlignItems(ui.Center).Shrink(0)
+	if heading.Bounds().W < 180 {
+		heading.Padding(0, 1, 0, 5).Gap(2)
+	} else {
+		heading.Padding(0, 4, 0, 10).Gap(5)
+	}
 	heading.Children(func() {
-		ui.Text(c, strings.ToUpper(locales.GroupChanges())).FontSize(11).FontWeight(600).
-			LetterSpacing(0.4).TextColor(a.pal.muted).SingleLine().Grow(1).MinWidth(0)
-		ctx.scmLayoutActions(c, heading.Bounds().W >= 215)
+		ui.Text(c, locales.GroupChanges()).FontSize(13).FontWeight(600).TextColor(a.pal.text).SingleLine().MinWidth(0)
+		if count > 0 {
+			ui.Text(c, strconv.Itoa(count)).FontSize(12).FontFeatures("tnum").TextColor(a.pal.muted).Shrink(0)
+		}
+		ui.Spacer(c)
+		ctx.scmLayoutActions(c, heading.Bounds().W >= 210+float32(len(strconv.Itoa(count))-1)*7)
 	})
 }
+
+var iconScmHistory = lucide(`<path d="M3 12a9 9 0 1 1 3 6.7M3 6v6h6M12 7v5l3 2"/>`)
 
 func (ctx *gitContext) scmLayoutActions(c *ui.Context, showLabel bool) {
 	a := ctx.app
@@ -130,9 +147,9 @@ func (ctx *gitContext) scmLayoutActions(c *ui.Context, showLabel bool) {
 	label := locales.CmdGitOpenGraph()
 	var button ui.Element
 	if showLabel {
-		button = a.toolButton(c, "open-graph", iconGitGraph, locales.CommitGraphTitle()).Label(label)
+		button = a.toolButton(c, "open-graph", iconScmHistory, locales.CommitGraphTitle()).Label(label)
 	} else {
-		button = a.iconButton(c.Key("open-graph"), iconGitGraph, label, false)
+		button = a.iconButton(c.Key("open-graph"), iconScmHistory, label, false)
 	}
 	if button.Clicked() {
 		a.post(ctx.openCommitGraph)
@@ -184,7 +201,7 @@ func (a *app) repositoryChanges(c *ui.Context, contexts []*gitContext) {
 	}
 	base := c.Theme()
 	quiet := *base
-	quiet.Accent, quiet.AccentText, quiet.SurfaceHover = a.pal.chrome, a.pal.text, a.pal.hover
+	quiet.Accent, quiet.AccentText, quiet.SurfaceHover = materialOf(c).canvasColor(a.pal.chrome), a.pal.text, a.pal.hover
 	c.SetTheme(&quiet)
 	headers := make(map[int]ui.Rect)
 	entries := make(map[int]ui.Rect)
@@ -342,12 +359,14 @@ func (a *gitContext) repositoryHeader(c *ui.Context) {
 	name := a.label()
 	selected := a.app.repositories.selected == root
 	head := ui.Row(c.Key("repository-header")).FillWidth().Height(repositoryHeaderHeight).Padding(0, 6).Gap(2).
-		AlignItems(ui.Center).Background(p.chrome)
+		AlignItems(ui.Center)
+	overlay := ui.Transparent
 	if selected {
-		head.Background(p.accent.Alpha(0.05).Over(p.chrome))
+		overlay = p.accent.Alpha(0.05)
 	} else if head.Hovered() {
-		head.Background(p.hover)
+		overlay = p.hover
 	}
+	sidebarGroupSurface(c, head, p, overlay)
 	head.Transition(hoverFade)
 	clicked := head.Clicked()
 	toggle := func() {

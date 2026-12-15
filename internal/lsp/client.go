@@ -105,6 +105,7 @@ type Client struct {
 	h    Handlers
 	caps struct {
 		Hover, Definition, Completion, Formatting bool
+		DocumentSymbols                           bool
 		CompletionTriggers                        []string
 		// Sync is the text document sync kind: 1 full, 2 incremental.
 		Sync int
@@ -197,6 +198,7 @@ func Start(ctx context.Context, opts Options) (*Client, error) {
 				"synchronization":    map[string]any{"didSave": true},
 				"hover":              map[string]any{"contentFormat": []string{"markdown", "plaintext"}},
 				"definition":         map[string]any{"linkSupport": false},
+				"documentSymbol":     map[string]any{"hierarchicalDocumentSymbolSupport": true},
 				"completion":         map[string]any{"contextSupport": true, "completionItem": map[string]any{"snippetSupport": true}},
 				"formatting":         map[string]any{},
 				"publishDiagnostics": map[string]any{"relatedInformation": false},
@@ -214,6 +216,7 @@ func Start(ctx context.Context, opts Options) (*Client, error) {
 		Capabilities struct {
 			HoverProvider              json.RawMessage `json:"hoverProvider"`
 			DefinitionProvider         json.RawMessage `json:"definitionProvider"`
+			DocumentSymbolProvider     json.RawMessage `json:"documentSymbolProvider"`
 			CompletionProvider         json.RawMessage `json:"completionProvider"`
 			DocumentFormattingProvider json.RawMessage `json:"documentFormattingProvider"`
 			TextDocumentSync           json.RawMessage `json:"textDocumentSync"`
@@ -222,6 +225,7 @@ func Start(ctx context.Context, opts Options) (*Client, error) {
 	json.Unmarshal(res, &init)
 	on := func(raw json.RawMessage) bool { return len(raw) > 0 && string(raw) != "false" && string(raw) != "null" }
 	cp := init.Capabilities
+	c.caps.DocumentSymbols = on(cp.DocumentSymbolProvider)
 	c.caps.Hover, c.caps.Definition, c.caps.Completion, c.caps.Formatting =
 		on(cp.HoverProvider), on(cp.DefinitionProvider), on(cp.CompletionProvider), on(cp.DocumentFormattingProvider)
 	var completion struct {
@@ -253,6 +257,29 @@ func (c *Client) TriggersCompletion(char string) bool {
 	return slices.Contains(c.caps.CompletionTriggers, char)
 }
 func (c *Client) Formatting() bool { return c.caps.Formatting }
+
+func (c *Client) SupportsDocumentSymbols() bool { return c.caps.DocumentSymbols }
+
+type DocumentSymbol struct {
+	Name           string           `json:"name"`
+	Kind           int              `json:"kind"`
+	Detail         string           `json:"detail"`
+	Range          Range            `json:"range"`
+	SelectionRange *Range           `json:"selectionRange"`
+	Children       []DocumentSymbol `json:"children"`
+	Location       *Location        `json:"location"`
+	ContainerName  string           `json:"containerName"`
+}
+
+func (c *Client) DocumentSymbols(ctx context.Context, uri string) ([]DocumentSymbol, error) {
+	result, err := c.Call(ctx, "textDocument/documentSymbol", map[string]any{"textDocument": map[string]any{"uri": uri}})
+	if err != nil || len(result) == 0 {
+		return nil, err
+	}
+	var items []DocumentSymbol
+	err = json.Unmarshal(result, &items)
+	return items, err
+}
 
 // Done is closed once the server stopped.
 func (c *Client) Done() <-chan struct{} { return c.done }

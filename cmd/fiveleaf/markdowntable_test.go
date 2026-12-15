@@ -11,6 +11,49 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+func TestLiveTableWideNavigation(test *testing.T) {
+	const source = "前言\n\n| 模块 | 责任人 | 实验组 | 取样环境 | 目标耗时 | 当前耗时 | 后续跟进 |\n|---|---|---|---|---:|---:|---|\n| 工作区恢复 | 交互组 | restore-active-document-before-indexing | macOS Apple Silicon | 600 ms | 525 ms | 覆盖外接显示器和多窗口组合 |\n\n后记"
+	fixture, doc := editHarness(test, "table.md", source)
+	fixture.tt.SetSize(690, 780)
+	fixture.a.setMarkdownMode("live")
+	fixture.until("table", func() bool { return fixture.tt.HasText("目标耗时") })
+	fixture.settle()
+	before, _ := fixture.tt.Find("模块")
+	second, _ := fixture.tt.Find("责任人")
+	fixture.tt.Scroll(before.X+4, before.Y+4, 80, 0)
+	fixture.settle()
+	header, _ := fixture.tt.Find("责任人")
+	if !near(header.X, second.X-80) {
+		test.Fatalf("trackpad did not pan the table: %v → %v", second, header)
+	}
+	fixture.tt.Scroll(before.X+4, before.Y+4, -80, 0)
+	fixture.settle()
+	if err := fixture.tt.Click("工作区恢复"); err != nil {
+		test.Fatal(err)
+	}
+	fixture.settle()
+	for range 6 {
+		fixture.key(0, ui.KeyTab)
+		fixture.settle()
+	}
+	input, ok := fixture.tt.Find(locales.MarkdownTableCell("2", "7"))
+	after, _ := fixture.tt.Find("模块")
+	if !ok || input.W == 0 || input.X+input.W > doc.lastView.X+doc.lastView.W+1 || after.X >= before.X || doc.hscroll.X != 0 {
+		test.Fatalf("cell %+v, viewport %+v, header x %v → %v", input, doc.lastView, before.X, after.X)
+	}
+	value, found := fixture.tt.Find("600 ms")
+	if !found || value.W == 0 || value.H > 2*fixture.a.settings.FontSize {
+		test.Errorf("numeric cell wraps: %+v", value)
+	}
+	for range 6 {
+		fixture.key(ui.Shift, ui.KeyTab)
+		fixture.settle()
+	}
+	if header, ok := fixture.tt.Find("模块"); !ok || !near(header.X, before.X) {
+		test.Fatalf("header did not return with the first column: %v", header)
+	}
+}
+
 func TestLiveTableEditClickedCell(t *testing.T) {
 	const source = "---\ntitle: 草稿\n---\n\n# 笔记\n\n项目 | 状态\n--- | ---:\n左\\|列 | **待校对📖**\n\n完\n"
 	hs, d := editHarness(t, "notes.md", source)

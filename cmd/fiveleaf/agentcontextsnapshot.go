@@ -10,6 +10,7 @@ type agentContextSnapshot struct {
 	compactAt                          int
 	compactionStatus                   agentCompactionStatus
 	estimated                          bool
+	projected                          bool
 	categories                         []agentContextCategory
 }
 

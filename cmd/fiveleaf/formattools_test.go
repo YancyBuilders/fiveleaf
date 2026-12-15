@@ -28,6 +28,7 @@ func enableMarketplacePlugins(hs *harness, names ...string) *pluginHost {
 func TestMarketplaceFormatterRouting(t *testing.T) {
 	hs := newHarness(t, false)
 	enableMarketplacePlugins(hs, "format-prettier", "format-ruff", "format-clang")
+	hs.a.settings.Formatters = map[string]string{"*": "format-prettier"}
 	for _, sample := range []struct{ path, language, tool string }{
 		{"App.tsx", "typescriptreact", "format-prettier"}, {"View.jsx", "javascriptreact", "format-prettier"},
 		{"esm.mts", "typescript", "format-prettier"}, {"worker.cjs", "javascript", "format-prettier"},

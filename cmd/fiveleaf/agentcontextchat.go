@@ -18,7 +18,13 @@ type agentContextSource struct {
 }
 
 func (a *app) rememberAgentContextSource(t *colTab) {
-	if t != nil && (t.ed != nil || t.diff != nil || t.view != nil) {
+	if t != nil && (t.ed != nil || t.diff != nil || t.view != nil || t.tool != nil && t.tool.source != nil) {
+		if chat := a.agent; chat != nil && chat.turn != 0 && (chat.busy || chat.preview.turn == chat.turn) {
+			chat.preview.paused = chat.turn
+		}
+		if t.tool != nil {
+			return
+		}
 		a.agentContextSource = agentContextSource{tab: t, root: a.root}
 	}
 }

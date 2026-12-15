@@ -473,7 +473,8 @@ const scmPanelHeaderHeight = 26
 
 func (a *gitContext) scmPanelTabsView(c *ui.Context, r scmRow, action *func()) {
 	p := a.app.pal
-	row := ui.Row(c).Grow(1).Height(scmPanelHeaderHeight).Gap(4).Padding(0, 4, 0, 0).AlignItems(ui.Center).Background(p.chrome)
+	row := ui.Row(c).Grow(1).Height(scmPanelHeaderHeight).Gap(4).Padding(0, 4, 0, 0).AlignItems(ui.Center)
+	sidebarGroupSurface(c, row, p, ui.Transparent)
 	clicked := row.Clicked()
 	row.Children(func() {
 		chevron(c, a.app.settings.ScmRepositoryOpen).FontSize(12).TextColor(p.muted)
@@ -543,7 +544,7 @@ func (a *gitContext) scmPanelRowView(c *ui.Context, r scmRow, action *func()) {
 		row.Background(p.hover)
 	}
 	if r.header {
-		row.Background(p.chrome)
+		sidebarGroupSurface(c, row, p, ui.Transparent)
 	}
 	row.ContextMenu(func(m *ui.Menu) { a.scmPanelMenu(m, r, action) })
 	row.Transition(hoverFade)

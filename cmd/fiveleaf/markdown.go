@@ -37,14 +37,17 @@ import (
 
 // markdownPreview keeps parsed blocks and the pane's place between edits.
 type markdownPreview struct {
-	stale  bool
-	blocks []markdownBlock
+	liveKey   string
+	liveStart int
+	stale     bool
+	blocks    []markdownBlock
 	// slugs are the blocks of the headings, by their anchors, which a
 	// link to #slug scrolls to.
 	slugs map[string]int
 	// tables are the widths of the columns of the tables, by their first
 	// rows, as measured in font.
 	tables    map[int][]float32
+	tablePans map[int]*tablePan
 	tableFont ui.Font
 	// words are the words of the text, outside its code, and minutes how
 	// long it takes to read, which the status bar shows.
@@ -2254,74 +2257,73 @@ func (a *app) markdownCodeCard(c *ui.Context, m *markdownPreview, path string, b
 	})
 }
 
-// markdownDiagram is the diagram a block of Mermaid draws, at its size
-// or as wide as the column, with its source and its copy on hover. It
-// opens over the window from its button, or by a double click.
 func (a *app) markdownDiagram(c *ui.Context, v *viewer, b markdownBlock, size, width float32) {
 	m, p, d := v.markdown, a.pal, b.diagram
 	pad := size
 	w := min(d.w, max(1, width-2*pad-2))
 	h := w * d.h / d.w
-	card := ui.Column(c.Key("diagram")).WidthPercent(100).Padding(pad).Background(p.editor).Border(1, p.border).Radius(8).AlignItems(ui.Center)
-	over := card.Hovered() && !m.stale
+	card := ui.Column(c.Key("diagram")).WidthPercent(100).Background(p.editor).Border(1, p.border).Radius(8).Unselectable()
+	over := card.Hovered() || card.FocusWithin()
 	card.Children(func() {
-		// Unselectable, so that a double click opens it rather than
-		// selecting the text around it. It opens as the second click is
-		// released, as the overlay would take its press as one outside it.
-		ui.Box(c).Width(w).Height(h).Label(b.language).Draw(d.draw).Unselectable().HandleInput(func(ev ui.InputEvent) bool {
-			if m.stale || ev.Button != 0 || ev.Clicks != 2 {
-				return false
-			}
-			switch ev.Kind {
-			case ui.InputPointerDown:
-				return true // to have the release
-			case ui.InputPointerUp:
-				a.openDiagram(v, b)
-				return true
-			}
-			return false
-		})
-		if !over {
+		picture := ui.ButtonBase(c.Key("picture")).WidthPercent(100).Padding(pad).Radius(8).Label(b.language).Disabled(m.stale)
+		picture.Children(func() { ui.Box(c).Width(w).Height(h).Draw(d.draw) })
+		if m.stale || a.diagram != nil {
 			return
 		}
-		ui.Row(c).Absolute().Top(size * 0.4).Right(size * 0.4).Gap(2).Background(p.editor).Radius(4).Children(func() {
-			if a.smallButton(c, iconMaximize, locales.OpenDiagram()) {
-				a.openDiagram(v, b)
-			}
-			if a.smallButton(c, iconFileCode, locales.ShowSource()) {
-				if m.sources == nil {
-					m.sources = map[int]bool{}
-				}
-				m.sources[b.line] = true
-			}
-			if a.smallButton(c, iconCopy, locales.CopyCode()) {
-				a.services.WriteClipboard(markdownRunsText(b.runs))
-				a.tell(note{message: locales.CopiedCode()})
-			}
-			a.diagramButtons(c, d, v.doc, a.diagramNumber(v, b.line))
-		})
+		if picture.Cursor(ui.CursorPointer).Clicked() {
+			a.openDiagram(v, b)
+			return
+		}
+		actions := ui.Row(c).Absolute().Top(size * 0.4).Right(size * 0.4).Background(p.editor).Radius(5)
+		if !over {
+			actions.Opacity(0)
+		}
+		actions.Children(func() { a.diagramActions(c, v, b) })
 	})
 }
 
 // markdownTableRow is a row of a table, its columns as wide as their
 // text asks, its body's rows striped.
 func (a *app) markdownTableRow(c *ui.Context, m *markdownPreview, path string, i int, size, width float32, font ui.Font, setupCell func(int, int, ui.Element) func()) {
+	block := m.blocks[i]
+	cols := a.markdownTableColumns(m, block.table, font)
+	width = max(1, width-(block.offset+block.markerWidth)*size-float32(block.quote)*size)
+	pan := m.tablePan(block.table)
+	pan.fit(cols, size, width)
+	row := func() { a.markdownTableCells(c, m, path, i, size, pan, setupCell) }
+	if pan.total <= width {
+		row()
+		return
+	}
+	ui.Column(c).WidthPercent(100).ClipX().HandleInput(pan.scroll).Children(func() {
+		row()
+		if block.last {
+			track := ui.Box(c).Height(8).WidthPercent(100).Cursor(ui.CursorPointer)
+			thumb := width * width / pan.total
+			if delta, _, held := track.Dragged(); held {
+				pan.move(delta * pan.total / width)
+			} else if track.Clicked() {
+				pointer, _, _ := track.PointerPosition()
+				pan.move((pointer-thumb/2)*pan.total/width - pan.offset)
+			}
+			track.Children(func() {
+				ui.Box(c).Absolute().Top(2).Left(pan.offset * width / pan.total).Width(thumb).Height(4).Radius(2).Background(a.pal.muted.Alpha(0.4)).PassThrough()
+			})
+		}
+	})
+}
+
+func (a *app) markdownTableCells(c *ui.Context, m *markdownPreview, path string, i int, size float32, pan *tablePan, setupCell func(int, int, ui.Element) func()) {
 	b := m.blocks[i]
 	p := a.pal
-	cols := a.markdownTableColumns(m, b.table, font)
-	total := float32(0)
-	for _, w := range cols {
-		total += w
-	}
-	// As wide as its text asks, as long as there is room.
-	width = min(width, total)
+	cols, width := pan.columns, pan.total
 	largeLiveTable := setupCell != nil && len(m.blocks) >= liveTableWindowRows
 	const r = 6
-	ui.Row(c).Width(width).MaxWidthPercent(100).AlignItems(ui.Stretch).Children(func() {
+	ui.Row(c).Width(width).Margin(0, 0, 0, -pan.offset).AlignItems(ui.Stretch).Children(func() {
 		for k, cell := range b.cells {
 			share := 1 / float32(len(b.cells))
-			if k < len(cols) && total > 0 {
-				share = cols[k] / total
+			if k < len(cols) && width > 0 {
+				share = cols[k] / width
 			}
 			padding := size * 0.75
 			if largeLiveTable {

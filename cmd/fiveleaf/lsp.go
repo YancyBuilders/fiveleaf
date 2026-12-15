@@ -445,7 +445,7 @@ func (s *lspServer) openDocuments() {
 			}
 			for _, d := range a.docs {
 				if d.path != "" && slices.Contains(s.contrib.Languages, languageOf(d)) {
-					c.OpenAsync(context.Background(), serverURI(d.path), languageOf(d), d.buf.String())
+					d.syncLanguageDocument(c)
 				}
 			}
 		}
@@ -490,6 +490,7 @@ func (s *lspServer) live() *lsp.Client {
 // "save" or "close".
 func (a *app) lspDoc(event string, d *document) {
 	if event == "close" {
+		d.cancelSymbols()
 		lspServers.Lock()
 		servers := make([]*lspServer, 0, len(lspServers.m))
 		for _, s := range lspServers.m {
@@ -508,12 +509,11 @@ func (a *app) lspDoc(event string, d *document) {
 	if c == nil {
 		return // the server opens it as it starts
 	}
-	uri := serverURI(d.path)
 	switch event {
 	case "save":
-		c.SavedAsync(context.Background(), uri)
+		c.SavedAsync(context.Background(), serverURI(d.path))
 	default:
-		c.OpenAsync(context.Background(), uri, languageOf(d), d.buf.String())
+		d.syncLanguageDocument(c)
 	}
 }
 

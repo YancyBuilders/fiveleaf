@@ -2,6 +2,7 @@ package settings
 
 import (
 	"encoding/json"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -299,6 +300,52 @@ func TestRailOrder(t *testing.T) {
 	s.SetRail([]*Window{c, a, b})
 	if got := s.InRail(); !slices.Equal(got, []*Window{c, a, b}) || !slices.Equal(s.Rail, []int{2, 0, 1}) {
 		t.Fatalf("rail %v, ids %v", got, s.Rail)
+	}
+}
+
+func TestRailPlacementRoundTrip(test *testing.T) {
+	path := filepath.Join(test.TempDir(), "settings.json")
+	settings := Load(path)
+	if edge, position := settings.RailPlacement(); edge != "" || position != 0 {
+		test.Fatalf("default placement %q %v", edge, position)
+	}
+	settings.SetRail([]*Window{settings.NewWindow(), settings.NewWindow()})
+	for _, edge := range []string{"left", "right", "top", "bottom", ""} {
+		settings.SetRailPlacement(edge, 0.75)
+		settings.Flush()
+		settings = Load(path)
+		want := float32(0.75)
+		if edge == "" {
+			want = 0
+		}
+		if got, position := settings.RailPlacement(); got != edge || position != want || !slices.Equal(settings.Rail, []int{0, 1}) {
+			test.Fatalf("after saving %q, got %q %v with order %v", edge, got, position, settings.Rail)
+		}
+	}
+}
+
+func TestRailPlacementBounds(test *testing.T) {
+	for _, input := range []struct {
+		edge     string
+		position float32
+		wantEdge string
+		wantPos  float32
+	}{
+		{"", 0.6, "", 0},
+		{"unknown", 0.3, "", 0},
+		{"right", -0.1, "right", 0},
+		{"top", 3, "top", 1},
+		{"left", float32(math.NaN()), "left", 0},
+	} {
+		settings := Default()
+		settings.RailEdge, settings.RailPosition = input.edge, input.position
+		if edge, position := settings.RailPlacement(); edge != input.wantEdge || position != input.wantPos {
+			test.Errorf("reading %q %v gave %q %v", input.edge, input.position, edge, position)
+		}
+		settings.SetRailPlacement(input.edge, input.position)
+		if settings.RailEdge != input.wantEdge || settings.RailPosition != input.wantPos {
+			test.Errorf("setting %q %v saved %q %v", input.edge, input.position, settings.RailEdge, settings.RailPosition)
+		}
 	}
 }
 

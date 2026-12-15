@@ -446,9 +446,17 @@ func TestMermaidPreview(t *testing.T) {
 	if hs.tt.HasText("flowchart LR") {
 		t.Error("the source of a diagram shows")
 	}
-	m.sources = map[int]bool{diagrams[0].line: true}
+	box := hs.detailBounds("mermaid")
+	hs.tt.Move(box.X+box.W/2, box.Y+box.H/2)
 	hs.settle()
-	if !hs.tt.HasText("flowchart LR") {
+	if err := hs.tt.Click(locales.DiagramActions()); err != nil {
+		t.Fatal(err)
+	}
+	if err := hs.tt.ChooseMenuItem(locales.ShowSource()); err != nil {
+		t.Fatal(err)
+	}
+	hs.settle()
+	if !m.sources[diagrams[0].line] || !hs.tt.HasText("flowchart LR") || a.diagram != nil {
 		t.Error("the source asked for does not show")
 	}
 
@@ -563,9 +571,6 @@ func TestMermaidExport(t *testing.T) {
 	}
 }
 
-// TestMermaidOverlay: a diagram of a Markdown preview opens over the
-// window from its button or a double click, zooms there, closes with
-// Escape, and closes as its block stops drawing a diagram.
 func TestMermaidOverlay(t *testing.T) {
 	hs := newHarness(t, true)
 	a := hs.a
@@ -583,19 +588,17 @@ func TestMermaidOverlay(t *testing.T) {
 	x, y := box.X+box.W/2, box.Y+box.H/2
 	hs.tt.Move(x, y)
 	hs.settle()
-	if err := hs.tt.Click(locales.OpenDiagram()); err != nil {
-		t.Fatal(err)
-	}
+	hs.tt.ClickAt(x, y)
 	hs.settle()
 	o := a.diagram
 	if o == nil || !hs.tt.HasText(locales.CloseDiagram()) {
 		t.Fatal("the diagram did not open over the window")
 	}
 	hs.shot("mermaid-overlay")
-	if !hs.tt.HasText(locales.ExportDiagram()) {
-		t.Error("the overlay has no export button")
+	if err := hs.tt.Click(locales.DiagramActions()); err != nil {
+		t.Fatal(err)
 	}
-	if err := hs.tt.Click(locales.CopyAsImage()); err != nil {
+	if err := hs.tt.ChooseMenuItem(locales.CopyAsImage()); err != nil {
 		t.Fatal(err)
 	}
 	hs.settle()
@@ -609,6 +612,13 @@ func TestMermaidOverlay(t *testing.T) {
 	if o.view.zoom == 0 {
 		t.Error("zooming in left the diagram fitted")
 	}
+	pane := hs.detailBounds(locales.ImageLabel("mermaid"))
+	centerX, centerY := pane.X+pane.W/2, pane.Y+pane.H/2
+	hs.tt.Pinch(centerX, centerY, 4)
+	hs.drag(centerX, centerY, centerX+55, centerY)
+	if a.diagram != o || o.view.panX <= 0 {
+		t.Fatalf("dragging should pan the open diagram, panX = %v", o.view.panX)
+	}
 	hs.tt.Key(0, ui.KeyEscape)
 	hs.settle()
 	if a.diagram != nil {
@@ -616,11 +626,111 @@ func TestMermaidOverlay(t *testing.T) {
 	}
 
 	hs.tt.ClickAt(x, y)
-	hs.tt.ClickAt(x, y)
 	hs.settle()
 	if a.diagram == nil {
-		t.Fatal("a double click did not open the diagram")
+		t.Fatal("a single click did not reopen the diagram")
 	}
 	a.settings.PreviewMermaid = false
 	hs.until("closed", func() bool { return a.diagram == nil })
+}
+
+func TestMermaidLiveClickAndActions(t *testing.T) {
+	source := "开头\n\n```mermaid\nflowchart LR\nA --> B\n```\n\n结尾\n"
+	hs, left, right := markdownScrollSplit(t, source, "开头")
+	box := hs.detailBounds("mermaid")
+	centerX, centerY := box.X+box.W/2, box.Y+box.H/2
+	selection := right.sel
+	hs.tt.Move(centerX, centerY)
+	hs.settle()
+	hs.tt.ClickAt(centerX, centerY)
+	hs.settle()
+	overlay := hs.a.diagram
+	if overlay == nil || right.sel != selection || right.pending != nil {
+		t.Fatalf("click should enlarge the diagram without editing, open=%t selection=%v → %v", overlay != nil, selection, right.sel)
+	}
+	pane := hs.detailBounds(locales.ImageLabel("mermaid"))
+	if enlarged := overlay.view.place(pane.W, pane.H); enlarged.W <= box.W || enlarged.H <= box.H {
+		t.Fatalf("diagram did not grow: %v → %v", box, enlarged)
+	}
+	hs.tt.ClickAt(pane.X+pane.W/2, pane.Y+pane.H/2)
+	hs.settle()
+	if hs.a.diagram != nil || hs.detailBounds("mermaid") != box || right.sel != selection {
+		t.Fatal("clicking the enlarged diagram did not restore the original view")
+	}
+	hs.tt.Move(centerX, centerY)
+	hs.settle()
+	for _, label := range []string{locales.OpenDiagram(), locales.ShowSource(), locales.CopyCode(), locales.CopyAsImage(), locales.ExportDiagram()} {
+		if button, found := hs.tt.Find(label); found && box.Contains(button.X+button.W/2, button.Y+button.H/2) {
+			t.Errorf("unexpected separate diagram button %q", label)
+		}
+	}
+	if err := hs.tt.Click(locales.DiagramActions()); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{locales.ShowSource(), "-", locales.CopyCode(), locales.CopyAsImage(), "-", locales.ExportPNG(), locales.ExportSVG()}
+	if got := hs.tt.Menu(); !slices.Equal(got, want) {
+		t.Fatalf("diagram actions %q, want %q", got, want)
+	}
+	if err := hs.tt.ChooseMenuItem(locales.CopyCode()); err != nil {
+		t.Fatal(err)
+	}
+	hs.settle()
+	if !strings.Contains(hs.tt.Clipboard(), "A --> B") || hs.a.diagram != nil || right.sel != selection {
+		t.Fatalf("copy should leave the diagram in place, clipboard = %q", hs.tt.Clipboard())
+	}
+	if err := hs.tt.Click(locales.DiagramActions()); err != nil {
+		t.Fatal(err)
+	}
+	if err := hs.tt.ChooseMenuItem(locales.ShowSource()); err != nil {
+		t.Fatal(err)
+	}
+	hs.settle()
+	if hs.a.activeEditor() != right || right.caret != len([]rune("开头\n\n")) || left.caret != 0 || hs.a.diagram != nil {
+		t.Fatalf("show source should edit the clicked block, left=%d right=%d", left.caret, right.caret)
+	}
+	right.selectRange(0, 0, false)
+	hs.settle()
+	if restored := hs.detailBounds("mermaid"); restored != box {
+		t.Fatalf("leaving the source should restore the diagram, got %v, want %v", restored, box)
+	}
+}
+
+func TestMermaidLiveMultipleDiagrams(t *testing.T) {
+	hs := newHarness(t, false)
+	intro := "开头\n\n```mermaid\nflowchart LR\nA --> B\n```\n\n"
+	source := intro + "```mermaid\nflowchart LR\nC[Second] --> D\n```\n\n$$\nx^2\n$$\n\nend\n"
+	ed := openLive(t, hs, "flows.md", source, 3)
+	blocks := ed.document.live.doc.blocks
+	second := ed.liveViews[blocks[1].key]
+	hs.tt.ClickAt(second.at.X+second.at.W/2, second.at.Y+second.at.H/2)
+	hs.settle()
+	if hs.a.diagram == nil || hs.a.diagram.from != second.v || ed.caret != 0 {
+		t.Fatal("the second diagram did not open over the live editor")
+	}
+	choose := func(action string) {
+		t.Helper()
+		if err := hs.tt.Click(locales.DiagramActions()); err != nil {
+			t.Fatal(err)
+		}
+		if err := hs.tt.ChooseMenuItem(action); err != nil {
+			t.Fatal(err)
+		}
+		hs.settle()
+	}
+	hs.h.saveTo = hs.path("second.svg")
+	choose(locales.ExportSVG())
+	data, err := os.ReadFile(hs.h.saveTo)
+	if err != nil || !bytes.Contains(data, []byte(">Second</text>")) || !slices.Contains(hs.h.asked, "export flows-diagram-2.svg") {
+		t.Errorf("expected the second diagram's SVG, got %q, %d bytes, %v", hs.h.asked, len(data), err)
+	}
+	choose(locales.ShowSource())
+	if hs.a.diagram != nil || ed.caret != len([]rune(intro)) {
+		t.Fatalf("source did not open at the second diagram, caret = %d", ed.caret)
+	}
+	formula := ed.liveViews[blocks[2].key].at
+	hs.tt.ClickAt(formula.X+formula.W/2, formula.Y+formula.H/2)
+	hs.settle()
+	if ed.caret != blocks[2].start || hs.a.diagram != nil {
+		t.Fatal("clicking display math should still open its source")
+	}
 }

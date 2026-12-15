@@ -17,7 +17,7 @@ func (w *prefsWindow) copilotControl(c *ui.Context) {
 				ui.Text(c, draft.err).FontSize(12).TextColor(w.pal.dangerFg)
 			}
 			compactActionRow(c, ui.End).Children(func() {
-				if actionButton(c, locales.ButtonCancel(), nil).Clicked() {
+				if settingsAction(c, locales.ButtonCancel(), nil).Clicked() {
 					w.closeRoleDraft()
 				}
 				if w.primaryButton(c, "save", locales.ButtonSave(), false).Clicked() {
@@ -46,7 +46,7 @@ func (w *prefsWindow) copilotControl(c *ui.Context) {
 			}
 		}
 		ui.Text(c, label).FontSize(12).SingleLine().Grow(1).MinWidth(0).TextColor(w.pal.text).Tooltip(label)
-		if actionButton(c, locales.CopilotConfigure(), iconSettings).Disabled(w.agentConfigurationEditing() || w.agentIOBusy).Clicked() {
+		if settingsAction(c, locales.CopilotConfigure(), iconSettings).Disabled(w.agentConfigurationEditing() || w.agentIOBusy).Clicked() {
 			w.roleDraft = &prefRoleDraft{agent: current.Agent, model: current.Model, copilot: &current, focus: true}
 		}
 	})

@@ -19,9 +19,11 @@ func (a *app) chatComposeBox(c *ui.Context) ui.Element {
 	material := materialOf(c)
 	if material.mica() {
 		material.glassCard(box, palette, metrics.radiusCard+2*metrics.pad)
+	} else {
+		box.Radius(18).Shadow(0, 4, 16, 0, black.Alpha(0.08))
 	}
 	if box.FocusWithin() {
-		box.BorderColor(chatComposeInk(palette, palette.accent))
+		box.BorderColor(chatComposeInk(palette, palette.accent).Mix(palette.border, 0.28))
 	}
 	return box
 }

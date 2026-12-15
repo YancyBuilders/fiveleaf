@@ -46,6 +46,18 @@ func TestPathMappings(t *testing.T) {
 	}
 }
 
+func TestDocumentSymbolMapping(test *testing.T) {
+	mappings := []PathMapping{{"file:///workspace", "file:///canonical"}}
+	params := json.RawMessage(`{"textDocument":{"uri":"file:///workspace/reader.go"}}`)
+	if got := mapParams("textDocument/documentSymbol", params, mappings, true); !bytes.Contains(got, []byte("file:///canonical/reader.go")) {
+		test.Fatalf("request URI: %s", got)
+	}
+	result := json.RawMessage(`[{"name":"file:///canonical/literal","location":{"uri":"file:///canonical/reader.go"}}]`)
+	if got := mapResult("textDocument/documentSymbol", result, mappings, false); !bytes.Contains(got, []byte("file:///workspace/reader.go")) || !bytes.Contains(got, []byte("file:///canonical/literal")) {
+		test.Fatalf("response URI: %s", got)
+	}
+}
+
 func TestProtocolMappingPreservesOpaqueJSON(t *testing.T) {
 	mappings := sortedMappings([]PathMapping{{"file:///workspace", "file:///canonical"}}, false)
 	for _, method := range []string{"textDocument/hover", "textDocument/completion", "textDocument/formatting", "extension/result"} {

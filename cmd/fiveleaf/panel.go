@@ -596,17 +596,27 @@ func (a *app) panel(c *ui.Context) {
 	}
 	titled := a.panelSide() == "bottom" || width == 0 || width >= panelTitleW
 	box.Children(func() {
-		head := ui.Row(c).Height(panelHeadH+scrollbarH).Padding(0, 8, 0, 14).Gap(m.gap).AlignItems(ui.Center).
-			Background(windowBackground(c, a.settings.WindowOpacity, p.panel))
-		head.ContextMenu(a.panelMenu)
-		head.Children(func() {
-			if titled {
-				ui.Column(c).Height(panelHeadH).Margin(0, 0, scrollbarH, 0).Justify(ui.Center).Children(func() {
-					size, spacing := p.titleLook(m.textSmall-0.5, 0.7)
-					ui.Text(c, p.title(locales.TabTerminal())).FontSize(size).FontWeight(m.weightBold).LetterSpacing(spacing).TextColor(p.text)
-					ui.Box(c).Absolute().Bottom(0).Left(0).Right(0).Height(1.5).Radius(1).Background(p.accent)
-				})
+		dual := width >= 680 && box.Bounds().H >= 170
+		extra := scrollbarH
+		if dual {
+			extra = 0
+		}
+		folder := func() {
+			source := a.panelTerm
+			if source != nil && width >= 680 {
+				dir := source.dir
+				if source.term != nil && !remote.Is(dir) {
+					if reported := source.term.Dir(); filepath.IsAbs(reported) {
+						dir = reported
+					}
+				}
+				if dir != "" {
+					ui.Icon(c, iconFolder).FontSize(13).TextColor(p.muted)
+					ui.Text(c, shortenHome(dir)).SingleLine().MaxWidth(160).Ellipsis("…").FontSize(m.textSmall).TextColor(p.muted).Tooltip(dir).Margin(0, 8, 0, 3)
+				}
 			}
+		}
+		tabs := func() {
 			// The terminals, as chips: a click shows one, and dragging one
 			// to a column makes a tab of it.
 			// One terminal shows of the panel's: chips in a radio group, as
@@ -616,26 +626,26 @@ func (a *app) panel(c *ui.Context) {
 				ui.Row(c).Gap(2).AlignItems(ui.Center).Role(ui.RoleRadioGroup).Children(func() {
 					for i, s := range terms {
 						on := s == a.panelTerm
-						chip := ui.ButtonBase(c.Key(s.id)).Padding(3, 8).Gap(6).Radius(m.radius).AlignItems(ui.Center).Label(s.label()).
+						chip := ui.ButtonBase(c.Key(s.id)).Padding(5, 12).Gap(6).Radius(m.radius).AlignItems(ui.Center).Label(s.label()).
 							Role(ui.RoleRadio).Selected(on).Drag(dragItem{term: s}).Transition(tabMotion)
 						if chip.Dragging() {
 							a.dragNow = true
 						}
 						under := p.panel
 						if on {
-							chip.Background(p.active)
-							under = p.active.Over(p.panel)
+							chip.Background(p.accent.Alpha(0.12))
+							under = p.accent.Alpha(0.12).Over(p.panel)
 						} else if chip.Hovered() {
 							chip.Background(p.hover)
 							under = p.hover.Over(p.panel)
 						}
 						chip.Children(func() {
-							a.termIcon(c, s, 12, p.muted, under)
 							col := p.muted
 							if on {
-								col = p.text
+								col = p.accent
 							}
-							ui.Text(c, fmt.Sprintf("%d: %s", i+1, s.label())).FontSize(m.textBody).TextColor(col).SingleLine().MaxWidth(180)
+							a.termIcon(c, s, 13, col, under)
+							ui.Text(c, fmt.Sprintf("%d  %s", i+1, s.label())).FontSize(m.textBody).TextColor(col).SingleLine().MaxWidth(180).Ellipsis("…").Tooltip(s.label())
 						})
 						if chip.Clicked() {
 							a.panelTerm = s
@@ -658,8 +668,27 @@ func (a *app) panel(c *ui.Context) {
 					}
 				})
 			})
-			ui.Row(c).Gap(2).AlignItems(ui.Center).Margin(0, 0, scrollbarH, 0).Children(func() {
+		}
+		head := ui.Row(c).Height(panelHeadH+extra).Padding(0, 8, 0, 14).Gap(m.gap).AlignItems(ui.Center).
+			Background(windowBackground(c, a.settings.WindowOpacity, p.panel))
+		head.ContextMenu(a.panelMenu)
+		head.Children(func() {
+			if titled {
+				ui.Column(c).Height(panelHeadH).Margin(0, 0, extra, 0).Justify(ui.Center).BorderWidth(0, 0, 2, 0).BorderColor(p.accent).Children(func() {
+					size, spacing := p.titleLook(m.textBody, 0.2)
+					ui.Text(c, p.title(locales.TabTerminal())).FontSize(size).FontWeight(m.weightBold).LetterSpacing(spacing).TextColor(p.accent)
+				})
+			}
+			if dual {
+				ui.Spacer(c)
+			} else {
+				tabs()
+			}
+			ui.Row(c).Gap(2).AlignItems(ui.Center).Margin(0, 0, extra, 0).Children(func() {
 				source := a.panelTerm
+				if !dual {
+					folder()
+				}
 				if a.iconButton(c, iconPlus, a.withKey(locales.CmdViewNewTerminal(), "view.newTerminal"), false).KeepFocus().Clicked() {
 					if source != nil {
 						a.newTerminalIn(source.nextShellDir())
@@ -678,7 +707,10 @@ func (a *app) panel(c *ui.Context) {
 				}
 			})
 		})
-		body := ui.Box(c).Grow(1).MinHeight(0)
+		if dual {
+			ui.Row(c).Height(panelHeadH+scrollbarH).Padding(0, 12).AlignItems(ui.Center).BorderWidth(1, 0, 0, 0).BorderColor(p.border).Children(func() { tabs(); folder() })
+		}
+		body := ui.Box(c.Key("terminal-body")).Grow(1).MinHeight(0)
 		body.Children(func() {
 			s := a.panelTerm
 			if s == nil {

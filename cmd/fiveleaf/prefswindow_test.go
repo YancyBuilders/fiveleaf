@@ -29,6 +29,26 @@ type prefsHarness struct {
 	c *ui.Context
 }
 
+func TestPrefsStartupDrafts(t *testing.T) {
+	state := settings.Default()
+	dir := t.TempDir()
+	state.Recent = []string{dir}
+	project := &settings.Window{Folder: dir}
+	project.Columns = []settings.Column{{Tabs: []settings.Tab{{File: "main.go"}}}}
+	draft := &settings.Window{}
+	draft.Columns = []settings.Column{{Tabs: []settings.Tab{{Untitled: "draft"}}}}
+	state.Windows = []*settings.Window{project, draft}
+	prepareStartupWindows(state)
+	if len(state.Windows) != 2 || !state.ShowRecent {
+		t.Fatal("default startup lost previous windows or recent projects")
+	}
+	state.RestoreWorkspace = false
+	prepareStartupWindows(state)
+	if !slices.Equal(state.Windows, []*settings.Window{draft}) || state.Sessions[dir] == nil {
+		t.Fatal("fresh startup must preserve drafts and stash project tabs")
+	}
+}
+
 func newPrefsHarness(t *testing.T) *prefsHarness {
 	was := setThemeSource
 	setThemeSource = func(mygo.ThemeSource) {}
@@ -88,6 +108,32 @@ func TestPrefsWindowPosition(t *testing.T) {
 	}
 }
 
+func TestProjectOpenSettingUsesSegmentedSwitch(t *testing.T) {
+	ph := newPrefsHarness(t)
+	ph.w.navigate(settings.CatGeneral, "projectTabs", nil)
+	ph.frames()
+	labels := []string{prefOption("projectTabs", ""), prefOption("projectTabs", "same")}
+	newWindow, _ := ph.pt.Find(labels[0])
+	tabs, tabsFound := ph.pt.Find(labels[1])
+	if !ph.pt.HasText(prefTitle("projectTabs")) || !tabsFound || newWindow.Y+newWindow.H < tabs.Y || tabs.Y+tabs.H < newWindow.Y {
+		t.Fatalf("project open switch did not render both options: new=%v tabs=%v", newWindow, tabs)
+	}
+	if err := ph.pt.Click(labels[1]); err != nil {
+		t.Fatal(err)
+	}
+	ph.frames()
+	if !ph.m.s.ProjectTabs {
+		t.Fatal("choosing Project tabs did not update the setting")
+	}
+	if err := ph.pt.Click(labels[0]); err != nil {
+		t.Fatal(err)
+	}
+	ph.frames()
+	if ph.m.s.ProjectTabs {
+		t.Fatal("choosing New window did not update the setting")
+	}
+}
+
 // Every preference the window shows has its name and what it does, in
 // each language, and every option its name.
 func TestPrefsTexts(t *testing.T) {
@@ -141,7 +187,7 @@ func TestPrefsShowAndSearch(t *testing.T) {
 		}
 		return out
 	}
-	if got := keys(ph.w.shown(false)); !slices.Contains(got, "vim") || !slices.Contains(got, "vimCtrlKeys") {
+	if got := keys(ph.w.shown(false)); slices.Contains(got, "vim") || !slices.Contains(got, "editorMode") || !slices.Contains(got, "vimCtrlKeys") {
 		t.Errorf("found %q", got)
 	}
 	// The windows' memory, as Source Control's panels, is no preference
@@ -162,11 +208,133 @@ func TestPrefsShowAndSearch(t *testing.T) {
 	}
 }
 
+func TestPrefsConditionalSearch(t *testing.T) {
+	ph := newPrefsHarness(t)
+	ph.m.keys, _ = keymap.Parse([]byte(`[
+		{"key":"f8","command":"git.fetch","when":"editorTextFocus && !readOnly"},
+		{"key":"f8","command":"git.pull","when":"!(readOnly || !editorTextFocus)"},
+		{"key":"f8","command":"git.push","when":"terminalFocus"}]`))
+	keys := &ph.w.keys
+	keys.query = "readonly"
+	found := 0
+	for _, row := range keys.rows(ph.a) {
+		if row.cmd.id == "git.push" && len(row.others) != 0 {
+			t.Fatal("unrelated scope marked as conflicting")
+		}
+		if !keys.match(row) || !strings.HasPrefix(row.cmd.id, "git.") {
+			continue
+		}
+		if !keysChanged.shows(row) || keysUnbound.shows(row) || len(row.others) != 1 {
+			t.Fatalf("wrong filters for %s: %v", row.cmd.id, row.others)
+		}
+		found++
+	}
+	if found != 2 {
+		t.Fatalf("found %d conditional commands", found)
+	}
+}
+
+func TestPrefsSearchChoiceAndClear(t *testing.T) {
+	ph := newPrefsHarness(t)
+	ph.w.query = prefOption("diffLayout", "split")
+	if !slices.ContainsFunc(ph.w.shown(false), func(field settings.Field) bool { return field.Key == "diffLayout" }) {
+		t.Fatal("missing translated option")
+	}
+	ph.w.query = "missing-setting-12345"
+	ph.frames()
+	if err := ph.pt.Click(locales.LogClearFilters()); err != nil {
+		t.Fatal(err)
+	}
+	ph.frames()
+	if ph.w.query != "" {
+		t.Fatal("empty state did not clear query")
+	}
+}
+
+func TestPrefsModifiedFilter(t *testing.T) {
+	ph := newPrefsHarness(t)
+	window := ph.w
+	window.set("fontSize", json.RawMessage(`17`))
+	window.query = "font"
+	ph.frames()
+	if err := ph.pt.Click(locales.PrefsModifiedOnly()); err != nil {
+		t.Fatal(err)
+	}
+	ph.frames()
+	if found := window.shown(false); len(found) != 1 || found[0].Key != "fontSize" {
+		t.Fatalf("filtered font settings: %v", found)
+	}
+	if err := ph.pt.Click(locales.PrefsModifiedOnly()); err != nil {
+		t.Fatal(err)
+	}
+	ph.frames()
+	if window.query != "font" {
+		t.Fatalf("lost query %q", window.query)
+	}
+	window.folder, window.query = ph.root, "@modified"
+	scope := window.scope()
+	window.setFolder(scope, "wordWrap", json.RawMessage(`true`))
+	ph.frames()
+	if found := window.shown(true); len(found) != 1 || found[0].Key != "wordWrap" || !ph.pt.HasText(locales.PrefsOverridden()) {
+		t.Fatalf("project filter: %v", found)
+	}
+	window.reset("wordWrap", scope)
+	ph.frames()
+	if len(window.shown(true)) != 0 {
+		t.Fatal("reset left a project override")
+	}
+	if err := ph.pt.Click(prefSection(settings.CatEditor)); err != nil {
+		t.Fatal(err)
+	}
+	ph.frames()
+	if window.query != "" || window.section != settings.CatEditor || !ph.pt.HasText(prefTitle("wordWrap")) {
+		t.Fatal("sidebar navigation kept the modified-only filter")
+	}
+}
+
+func TestPrefsConsolidated(t *testing.T) {
+	t.Setenv("FIVELEAF_MON_URL", "")
+	ph := newPrefsHarness(t)
+	window := ph.w
+	window.query = "crashReports"
+	if len(window.shown(false)) != 0 {
+		t.Fatal("unconfigured crash reporting visible")
+	}
+	t.Setenv("FIVELEAF_MON_URL", "https://example.invalid")
+	if len(window.shown(false)) != 1 {
+		t.Fatal("configured crash reporting missing")
+	}
+	window.query = ""
+	for key, category := range map[string]string{"formatters": settings.CatEditor, "formatOnSave": settings.CatEditor, "terminalButtonRight": settings.CatTerminal, "panelPosition": settings.CatTerminal} {
+		window.navigate("", key, nil)
+		if window.section != category || !slices.ContainsFunc(window.shown(false), func(field settings.Field) bool { return field.Key == key }) {
+			t.Errorf("%s missing from %s", key, category)
+		}
+	}
+	window.set("vim", json.RawMessage(`true`))
+	window.folder = ph.root
+	scope := window.scope()
+	window.setFolder(scope, "vim", json.RawMessage(`true`))
+	window.setFolder(scope, "editorMode", json.RawMessage(`""`))
+	if scope.f.Has("vim") || editorMode(ph.a.prefs()) != "" || !ph.m.s.Vim {
+		t.Fatal("folder default did not override legacy Vim")
+	}
+	ph.a.toggleVim()
+	if editorMode(ph.a.prefs()) != "vim" || !ph.m.s.Vim {
+		t.Fatal("menu failed to update project mode")
+	}
+	window.reset("editorMode", scope)
+	window.set("editorMode", json.RawMessage(`""`))
+	if scope.f.Has("editorMode") || editorMode(ph.a.prefs()) != "" {
+		t.Fatal("reset or default selection kept Vim enabled")
+	}
+}
+
 func TestPrefsGroupsCoverEveryCategory(t *testing.T) {
 	ph := newPrefsHarness(t)
 	seen := map[string]int{}
-	if len(prefsGroups) != 8 {
-		t.Fatalf("%d primary settings groups, want 8", len(prefsGroups))
+	if len(prefsGroups) != 9 {
+		t.Fatalf("%d primary settings groups, want 9", len(prefsGroups))
 	}
 	for _, group := range prefsGroups {
 		if len(group.categories) == 0 {
@@ -208,6 +376,11 @@ func TestPrefsGroupedNavigation(t *testing.T) {
 	}
 	click(prefSection(settings.CatEditor), settings.CatEditor, "autoSave")
 	click(prefTabTitle(settings.CatFonts), settings.CatFonts, "fontSize")
+	ph.pt.Key(0, ui.KeyRight)
+	ph.frames()
+	if w.settingsTab != "formatting" || !ph.pt.HasText(prefTitle("formatters")) {
+		t.Fatal("Right from Fonts did not show formatting")
+	}
 	ph.pt.Key(0, ui.KeyRight)
 	ph.frames()
 	if w.section != settings.CatMarkdown || !ph.pt.HasText(prefTitle("previewMermaid")) {
@@ -913,6 +1086,16 @@ func TestPrefsFontPicker(t *testing.T) {
 		if !ph.pt.HasText(f) {
 			t.Fatalf("no %s in %q", f, ph.pt.Texts())
 		}
+	}
+	bounds, found := ph.pt.Find("Menlo")
+	if !found {
+		t.Fatal("missing font option")
+	}
+	previous := ph.m.s.FontFamily
+	ph.pt.Move(bounds.X+bounds.W/2, bounds.Y+bounds.H/2)
+	ph.frames()
+	if w.peek != "Menlo" || ph.m.s.FontFamily != previous {
+		t.Fatalf("hover preview %q, saved %q", w.peek, ph.m.s.FontFamily)
 	}
 	if err := ph.pt.Click("Menlo"); err != nil {
 		t.Fatal(err)

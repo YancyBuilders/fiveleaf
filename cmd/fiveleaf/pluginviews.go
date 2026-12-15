@@ -251,7 +251,7 @@ func (a *app) pluginSwitches(c *ui.Context) {
 	shown := a.pluginSidebarView()
 	for _, s := range pluginSlots() {
 		id := s.id
-		a.sidebarSwitch(c, namedIcon(s.icon), s.title, "", shown == id, 0, func() { a.showPluginView(id) })
+		a.sidebarSwitch(c, namedIcon(s.icon), s.title, "", shown == id, func() { a.showPluginView(id) })
 	}
 }
 

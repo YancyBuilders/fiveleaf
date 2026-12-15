@@ -186,20 +186,6 @@ func (w *prefsWindow) pluginsPane(c *ui.Context) {
 					})
 				}
 			}
-			w.sectionLabel(c, "plugins-settings-head", locales.PluginsFiveLeafSettings(), 0)
-			w.card(c, "prefs-card-plugins", func() {
-				first := true
-				for _, f := range settings.Schema {
-					if f.Category != settings.CatPlugins || f.Key == "plugins" || f.Memory {
-						continue
-					}
-					if !first {
-						ui.Row(c.Key("prefs-rule-"+f.Key)).Height(1).Margin(0, 16).Background(p.border).Shrink(0)
-					}
-					first = false
-					w.row(c, f, nil)
-				}
-			})
 		})
 	})
 }
@@ -209,7 +195,7 @@ func (w *prefsWindow) pluginsPane(c *ui.Context) {
 func (w *prefsWindow) sectionLabel(c *ui.Context, key, text string, n int) {
 	p := w.pal
 	ui.Row(c.Key(key)).Padding(10, 4, 0, 4).Gap(6).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, strings.ToUpper(text)).FontSize(10.5).FontWeight(600).LetterSpacing(0.7).TextColor(p.faint).SingleLine()
+		ui.Text(c, text).FontSize(17).FontWeight(600).TextColor(p.text).SingleLine()
 		if n > 0 {
 			ui.Text(c.Key("count"), strconv.Itoa(n)).FontSize(10).FontWeight(600).TextColor(p.muted).Padding(0, 6).Radius(8).
 				MinWidth(18).TextAlign(ui.Center).Background(p.text.Alpha(0.07)).ContentTransition(ui.ContentTransition{Numeric: true})
@@ -342,7 +328,7 @@ func (w *prefsWindow) iconButton(c *ui.Context, key string, icon *ui.SVG, label 
 	switch {
 	case disabled:
 		fg = p.faint.Alpha(0.5)
-	case b.Hovered():
+	case b.Hovered() || b.FocusVisible():
 		b.Background(col.Alpha(0.12))
 		fg = col
 	}
@@ -357,7 +343,7 @@ func (w *prefsWindow) iconButton(c *ui.Context, key string, icon *ui.SVG, label 
 // than show it dimmed, which reads as all but enabled on a dark window.
 func (w *prefsWindow) primaryButton(c *ui.Context, key, label string, disabled bool) ui.Element {
 	p := w.pal
-	b := compactActionButton(c.Key(key), label, nil, button.Primary).Disabled(disabled)
+	b := settingsButton(compactActionButton(c.Key(key), label, nil, button.Primary)).Disabled(disabled)
 	if disabled {
 		b.Background(p.text.Alpha(0.06)).TextColor(p.faint).Border(1, p.border)
 	}
@@ -367,7 +353,7 @@ func (w *prefsWindow) primaryButton(c *ui.Context, key, label string, disabled b
 // dangerButton is a button that loses something, as a removal's confirm.
 func (w *prefsWindow) dangerButton(c *ui.Context, key, label string) bool {
 	p := w.pal
-	b := compactActionButton(c.Key(key), label, nil, button.Primary)
+	b := settingsButton(compactActionButton(c.Key(key), label, nil, button.Primary))
 	bg := p.dangerFill
 	switch {
 	case b.Pressed():
@@ -430,12 +416,14 @@ func (w *prefsWindow) pluginRow(c *ui.Context, it *pluginItem, indexed *indexIte
 	st := pl.Stats()
 	on := !st.Disabled
 	busy := pg.busy != ""
-	row := ui.Column(c.Key("plugin-row-"+pl.Name)).Padding(14, 16).Gap(10).Transition(pluginRowMotion)
+	width, _ := c.Size()
+	compact := width < 880
+	row := ui.Column(c.Key("plugin-row-"+pl.Name)).MinHeight(86).Padding(18, 8).Gap(8).Radius(10).Transition(pluginRowMotion)
 	w.rowHover(row, rule)
 	row.Children(func() {
 		// The head of the row opens the plugin's details; its buttons and
 		// switch take their own clicks.
-		head := ui.Row(c.Key("head")).Gap(12).AlignItems(ui.Start).Focusable().Label(locales.PluginsDetails(pl.Title()))
+		head := ui.Row(c.Key("head")).Gap(14).AlignItems(ui.Center).Focusable().Label(locales.PluginsDetails(pl.Title()))
 		if head.Clicked() {
 			w.openDetail(pl.Name)
 		}
@@ -445,26 +433,33 @@ func (w *prefsWindow) pluginRow(c *ui.Context, it *pluginItem, indexed *indexIte
 			if pl.Script {
 				glyph = iconFileCode
 			}
-			w.tile(c, it.initial, glyph, on)
+			if glyph == nil {
+				glyph = iconPlug
+			}
+			if len(pl.Contributes.Formatters) > 0 {
+				glyph = iconBraces
+			}
+			botPortrait(c, p, glyph, pl.Name, 38)
 			ui.Column(c).Gap(3).Grow(1).Shrink(1).MinWidth(0).Children(func() {
 				ui.Row(c).Gap(7).AlignItems(ui.Center).Children(func() {
 					title := p.text
 					if !on {
 						title = p.muted
 					}
-					ui.Text(c.Key("title"), pl.Title()).FontSize(13).FontWeight(600).TextColor(title).Shrink(1).SingleLine().
+					ui.Text(c.Key("title"), pl.Title()).FontSize(16).FontWeight(600).TextColor(title).Shrink(1).SingleLine().Ellipsis("…").Tooltip(pl.Title()).
 						Transition(hoverFade)
-					if pl.Version != "" {
+					if compact && pl.Version != "" {
 						w.pill(c, "version", pl.Version, p.muted, true)
-					}
-					if it.canUpdate && plugins.updateWaits(pl.Name) {
-						w.pill(c, "update-waits", locales.PluginsUpdateWaits(), p.accent, false)
 					}
 				})
 				if pl.Description != "" {
-					ui.Text(c, pl.Description).FontSize(12).LineHeight(1.4).TextColor(p.muted)
+					ui.Text(c, pl.Description).FontSize(13).SingleLine().Ellipsis("…").TextColor(p.muted).Tooltip(pl.Description)
 				}
 				state, dot := w.pluginState(st)
+				if !it.linked && st.Err == "" {
+					head.Tooltip(pl.Name + " · " + it.source + " · " + state)
+					return
+				}
 				ui.Row(c).Gap(6).AlignItems(ui.Center).Padding(1, 0, 0, 0).Children(func() {
 					ui.Box(c.Key("dot")).Size(6, 6).Radius(3).Shrink(0).Background(dot).Transition(hoverFade)
 					ui.Text(c, state).FontSize(11).TextColor(p.muted).SingleLine().Shrink(0)
@@ -482,10 +477,17 @@ func (w *prefsWindow) pluginRow(c *ui.Context, it *pluginItem, indexed *indexIte
 					}
 				})
 			})
-			ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).MinHeight(34).Children(func() {
+			if !compact {
+				ui.Text(c, pl.Version).Width(92).SingleLine().Ellipsis("…").FontSize(14).TextColor(p.muted).Tooltip(pl.Version)
+			}
+			buttons := ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).MinHeight(34)
+			if !compact {
+				buttons.MinWidth(188).Justify(ui.End)
+			}
+			buttons.Children(func() {
 				w.installToolboxRelease(c, it, indexed)
 				if it.canUpdate && !pl.Bundled {
-					if actionButton(c.Key("update"), locales.PluginsUpdate(), nil).Disabled(busy).Clicked() {
+					if settingsAction(c.Key("update"), locales.PluginsUpdate(), nil).Disabled(busy).Clicked() {
 						w.updatePlugin(pl.Name)
 					}
 				}
@@ -506,6 +508,7 @@ func (w *prefsWindow) pluginRow(c *ui.Context, it *pluginItem, indexed *indexIte
 			})
 		})
 		w.agentCommandWarning(c, pl, tileIndent)
+		w.formatterUsage(c, pl, !on || pg.confirm == pl.Name)
 		if st.Err != "" {
 			w.note(c, "plugin-err", iconOctagonAlert, p.dangerFg, firstLine(st.Err), nil).Margin(0, 0, 0, tileIndent)
 		}
@@ -514,16 +517,13 @@ func (w *prefsWindow) pluginRow(c *ui.Context, it *pluginItem, indexed *indexIte
 		if pg.confirm == pl.Name {
 			w.confirmRemove(c, it, tileIndent)
 		}
-		if n := len(pl.Contributes.Settings); n > 0 {
-			w.settingsLink(c, pl, n)
-		}
 	})
 }
 
 func (w *prefsWindow) installToolboxRelease(c *ui.Context, installed *pluginItem, indexed *indexItem) {
 	if indexed.replacesStock(installed) {
 		release, _ := indexed.Newest()
-		if actionButton(c.Key("install-marketplace"), locales.PluginsInstall()+" "+release.Version, iconDownload).
+		if settingsAction(c.Key("install-marketplace"), locales.PluginsInstall()+" "+release.Version, iconDownload).
 			Disabled(w.plugins.busy != "").Clicked() {
 			w.installPlugin(indexed.Name, &indexed.IndexEntry)
 		}
@@ -566,7 +566,7 @@ func (w *prefsWindow) confirmRemove(c *ui.Context, pl *pluginItem, indent float3
 			question = locales.PluginsUnlinkAsk(pl.Title())
 		}
 		ui.Text(c, question).FontSize(12).TextColor(p.text).Grow(1).Shrink(1).MinWidth(0)
-		if actionButton(c.Key("cancel"), locales.ButtonCancel(), nil).Clicked() {
+		if settingsAction(c.Key("cancel"), locales.ButtonCancel(), nil).Clicked() {
 			pg.confirm = ""
 		}
 		if w.dangerButton(c, "remove-yes", locales.PluginsRemove()) {
@@ -614,7 +614,7 @@ func (w *prefsWindow) installCard(c *ui.Context) {
 			})
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 				ready := strings.TrimSpace(pg.source) != "" && pg.busy == ""
-				in := ui.TextInput(c.Key("plugins-source"), &pg.source).AutoFocus().Grow(1).MinWidth(0).FontSize(12.5).
+				in := w.settingsField(ui.TextInput(c.Key("plugins-source"), &pg.source)).AutoFocus().Grow(1).MinWidth(0).
 					Placeholder(locales.PluginsInstallPlaceholder()).Label(locales.PluginsInstallTitle())
 				go_ := w.primaryButton(c, "plugins-install-go", locales.PluginsInstall(), !ready)
 				pressPose(go_)
@@ -773,7 +773,7 @@ func (w *prefsWindow) pluginSettingControl(c *ui.Context, name, key string, def 
 			selected, changed = w.segmented(c, "seg-"+name+"-"+key, selected, labels, key, false)
 		} else {
 			choice := labels[selected]
-			changed = ui.Select(k, &choice, labels).Label(key).Width(200).Changed()
+			changed = w.settingsField(ui.Select(k, &choice, labels)).Label(key).Width(200).Changed()
 			selected = slices.Index(labels, choice)
 		}
 		if changed && selected >= 0 {
@@ -790,7 +790,7 @@ func (w *prefsWindow) pluginSettingControl(c *ui.Context, name, key string, def 
 			s = strings.TrimSpace(string(raw))
 		}
 		buf := w.textBuffer(id, s)
-		in := ui.TextInput(k, buf).Width(200).FontSize(12.5).Label(key)
+		in := w.settingsField(ui.TextInput(k, buf)).Width(200).Label(key)
 		if len(def.Default) == 0 {
 			in.Placeholder(locales.KeysDefault())
 		}
@@ -873,7 +873,7 @@ func (w *prefsWindow) skippedKeyRow(c *ui.Context, i int, k plugin.KeyContrib) {
 	row.Children(func() {
 		ui.Text(c, k.Command).Font(w.monoFont()).FontSize(11.5).TextColor(p.text).Grow(1).Shrink(1).SingleLine()
 		ui.Text(c, k.Key).Font(w.monoFont()).FontSize(11.5).TextColor(p.muted)
-		if actionButton(c.Key("use"), locales.PluginsUseShortcut(), nil).Clicked() {
+		if settingsAction(c.Key("use"), locales.PluginsUseShortcut(), nil).Clicked() {
 			path := keymap.Path(w.m.s.Path())
 			data, _ := os.ReadFile(path)
 			if len(data) == 0 {
@@ -973,7 +973,7 @@ func (w *prefsWindow) indexRow(c *ui.Context, e *indexItem, rule bool) {
 				if pg.busy != "" && pg.target == e.Name {
 					ui.Spinner(c.Key("installing")).Size(13, 13).Margin(0, 8).Label(pg.busy)
 				} else {
-					b := actionButton(c.Key("install"), locales.PluginsInstall(), iconDownload).Disabled(pg.busy != "")
+					b := settingsAction(c.Key("install"), locales.PluginsInstall(), iconDownload).Disabled(pg.busy != "")
 					pressPose(b)
 					if b.Clicked() {
 						w.installPlugin(e.Name, &e.IndexEntry)

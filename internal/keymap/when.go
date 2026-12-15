@@ -2,6 +2,7 @@ package keymap
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"unicode"
 )
@@ -11,6 +12,8 @@ import (
 // "resourceExtname == .go", holds for != only: FiveLeaf's contexts have no
 // values.
 type When struct {
+	source   string
+	scope    string
 	op       string // "name", "!", "&&", "||", "==", "!="
 	name     string
 	children []*When
@@ -57,7 +60,62 @@ func ParseWhen(s string) (*When, error) {
 	if p.i < len(p.toks) {
 		return nil, fmt.Errorf("unexpected %q", p.toks[p.i])
 	}
+	w.source = strings.TrimSpace(s)
+	w.scope = w.canonicalScope()
 	return w, nil
+}
+
+func (w *When) ScopeKey() string {
+	if w == nil {
+		return ""
+	}
+	return w.scope
+}
+
+func (w *When) canonicalScope() string {
+	var names []string
+	var collect func(*When)
+	collect = func(node *When) {
+		if len(names) > 8 {
+			return
+		}
+		if node.op == "name" && !slices.Contains(names, node.name) {
+			names = append(names, node.name)
+		}
+		for _, child := range node.children {
+			collect(child)
+		}
+	}
+	collect(w)
+	if len(names) > 8 {
+		return w.source
+	}
+	slices.Sort(names)
+	var reduce func(int, int) string
+	reduce = func(index, mask int) string {
+		if index == len(names) {
+			if w.Eval(func(name string) bool { return mask&(1<<slices.Index(names, name)) != 0 }) {
+				return ""
+			}
+			return "!"
+		}
+		off, on := reduce(index+1, mask), reduce(index+1, mask|1<<index)
+		if off == on {
+			return on
+		}
+		if off == "!" && on == "" {
+			return names[index]
+		}
+		return fmt.Sprintf("(%q,%d:%s%s)", names[index], len(off), off, on)
+	}
+	return reduce(0, 0)
+}
+
+func (w *When) Source() string {
+	if w == nil {
+		return ""
+	}
+	return w.source
 }
 
 func tokenize(s string) []string {

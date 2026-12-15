@@ -37,8 +37,40 @@ var meetingTemplates = [...]meetingTemplate{
 	},
 }
 
+func teamTemplate(name, brief func() string, presets ...string) meetingTemplate {
+	team := meetingTemplate{label: name, intent: name, brief: brief, announcement: brief, welcome: name}
+	for _, preset := range presets {
+		id, ok := roundtable.LegacyRole(preset)
+		if !ok {
+			panic("unknown team role: " + preset)
+		}
+		member := "roundtable:" + id
+		if !slices.Contains(team.members, member) {
+			team.members = append(team.members, member)
+		}
+		team.playbook = append(team.playbook, id)
+	}
+	if presets[len(presets)-1] != "close" {
+		team.playbook = nil
+	}
+	return team
+}
+
+var collaborationTeams = []meetingTemplate{
+	teamTemplate(locales.TeamDev, locales.TeamDevBrief, "implement", "review", "test"),
+	teamTemplate(locales.TeamDesign, locales.TeamDesignBrief, "plan", "explore", "close"),
+	teamTemplate(locales.TeamDebug, locales.TeamDebugBrief, "explore", "implement", "test"),
+	teamTemplate(locales.TeamReview, locales.TeamReviewBrief, "explore", "review", "risk"),
+	teamTemplate(locales.TeamDelivery, locales.TeamDeliveryBrief, "plan", "implement", "review", "test", "close"),
+}
+
 func (w *roundtableWindow) templatePicker(c *ui.Context, choices []meetingSpeaker) {
 	actionButton(c.Key("meeting-template"), locales.RoundtableTemplate(), iconClipboardList).Shrink(0).Menu(func(menu *ui.Menu) {
+		for _, team := range collaborationTeams {
+			if menu.Item(team.intent()).Chosen() {
+				w.applyMeetingTemplate(team, choices)
+			}
+		}
 		for _, template := range meetingTemplates {
 			if menu.Item(template.intent()).Chosen() {
 				w.applyMeetingTemplate(template, choices)
@@ -61,6 +93,9 @@ func (w *roundtableWindow) generatedAnnouncement() string {
 			continue
 		}
 		phases = append(phases, role.Phase)
+		if preset, ok := presetForRoundtableRole(id); ok {
+			role.Name = collaborationPreset(preset).name()
+		}
 		owners = append(owners, role.Phase+"："+role.Name)
 	}
 	if len(owners) == 0 {
@@ -112,7 +147,8 @@ func (w *roundtableWindow) applyMeetingTemplate(template meetingTemplate, choice
 		w.templateBrief = template.brief()
 		w.brief = w.templateBrief
 	}
-	if strings.TrimSpace(w.welcome) == "" {
-		w.welcome = template.welcome()
+	if strings.TrimSpace(w.welcome) == "" || w.welcome == w.templateWelcome {
+		w.templateWelcome = template.welcome()
+		w.welcome = w.templateWelcome
 	}
 }

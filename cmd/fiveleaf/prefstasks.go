@@ -108,7 +108,7 @@ func (w *prefsWindow) taskSettingsPane(c *ui.Context, scope *prefFolder) {
 			}
 			ui.Row(c).AlignItems(ui.Center).Justify(ui.SpaceBetween).Margin(8, 0, 0, 0).Children(func() {
 				w.sectionLabel(c, "list-heading", locales.PrefsTasksAvailable(), len(catalog.entries))
-				if w.first(actionButton(c.Key("refresh"), locales.Refresh(), iconRefresh)).Clicked() {
+				if w.first(settingsAction(c.Key("refresh"), locales.Refresh(), iconRefresh)).Clicked() {
 					w.taskCatalog = nil
 					w.invalidate()
 				}
@@ -143,7 +143,7 @@ func (w *prefsWindow) taskShortcutButton(c *ui.Context, name string, keys []keym
 		label = strings.Join(chordCaps(keys), " ")
 	}
 	title := locales.KeysRecordTitle(name)
-	button := actionButton(c.Key("shortcut:"+name), label, iconKeyboard).Label(title).Tooltip(title).
+	button := settingsAction(c.Key("shortcut:"+name), label, iconKeyboard).Label(title).Tooltip(title).
 		MaxWidthPercent(45).Disabled(w.m.s.Path() == "")
 	if button.Clicked() {
 		w.keys.record(command{id: "task.spawn", label: name})

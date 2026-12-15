@@ -338,17 +338,24 @@ func (a *gitContext) scmCommitControls(c *ui.Context) {
 		if branch != "" {
 			hint = locales.ScmMessageHintOn(enter, branch)
 		}
-		box := ui.Box(c.Key("commit-box")).FillWidth().Border(1, p.border).Radius(6).Transition(fieldFocus)
+		box := ui.Box(c.Key("commit-box")).FillWidth().Border(1, p.border).Radius(8).Transition(fieldFocus)
 		box.Children(func() {
-			input := a.app.textKeys(ui.TextArea(c.Key("commit-message"), &g.message)).Placeholder(hint).FontSize(12.5).
-				Height(104).MinHeight(104).MaxHeight(104).Padding(8, 10, 46, 10).Label(locales.ScmCommitMessage())
-			if input.Focused() {
+			input := a.app.textKeys(ui.TextArea(c.Key("commit-message"), &g.message)).Placeholder(locales.ScmCommitMessage()).FontSize(13).Radius(8).
+				MinHeight(84).MaxHeight(152).Padding(8, 10, 32, 10).Label(locales.ScmCommitMessage()).Tooltip(hint)
+			if material := materialOf(c); material.mica() {
+				box.BorderColor(ui.Transparent)
+				input.Background(material.insetColor(p.surface))
+			} else if input.Focused() {
 				input.Background(ui.Transparent)
+			}
+			if input.Focused() {
+				box.BorderColor(p.accent)
 			}
 			if input.Shortcut(ui.Cmd, ui.KeyEnter) {
 				a.commit(false)
 			}
-			ui.Row(c).Absolute().Right(6).Bottom(5).Height(26).Gap(4).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).Absolute().Right(9).Bottom(4).Height(24).Gap(6).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, enter).FontSize(11).TextColor(p.muted).PassThrough()
 				if a.app.settings.Copilot.Agent != "" {
 					button := ui.ButtonBase(c.Key("copilot-commit")).Size(26, 26).Radius(4).Justify(ui.Center).AlignItems(ui.Center).
 						Label(locales.CopilotCommit()).Tooltip(locales.CopilotCommit()).Disabled(g.commanding())
@@ -360,9 +367,9 @@ func (a *gitContext) scmCommitControls(c *ui.Context) {
 						a.draftWithCopilot()
 					}
 				}
-				a.commitButton(c)
 			})
 		})
+		a.commitButton(c)
 		a.subjectLength(c)
 	})
 }
@@ -410,7 +417,7 @@ func (a *gitContext) scmList(c *ui.Context) {
 	quiet := *base
 	quiet.Accent, quiet.AccentText, quiet.SurfaceHover = p.active, p.text, p.hover
 	if s.row >= 0 && s.row < len(rows) && rows[s.row].choice() != "" && !s.selection.Has(rows[s.row].key) {
-		quiet.Accent = p.chrome
+		quiet.Accent = materialOf(c).canvasColor(p.chrome)
 	}
 	c.SetTheme(&quiet)
 	var action func()
@@ -637,8 +644,8 @@ func (a *gitContext) commitButton(c *ui.Context) {
 		bg, fg = p.text.Alpha(0.06).Over(p.chrome), p.faint
 		hover, pressed = p.text.Alpha(0.1).Over(p.chrome), p.text.Alpha(0.13).Over(p.chrome)
 	}
-	ui.Row(c.Key("commit")).Height(28).Shrink(0).Children(func() {
-		main := ui.ButtonBase(c.Key("commit-main")).MinWidth(96).Height(28).Radius(5, 0, 0, 5).Justify(ui.Center).AlignItems(ui.Center).Gap(5).
+	ui.Row(c.Key("commit")).FillWidth().Height(32).Shrink(0).Children(func() {
+		main := ui.ButtonBase(c.Key("commit-main")).Grow(1).MinWidth(0).Height(32).Radius(8, 0, 0, 8).Justify(ui.Center).AlignItems(ui.Center).Gap(5).
 			Background(bg).Label(label).Tooltip(tip).Disabled(!idle)
 		switch {
 		case !idle:
@@ -655,13 +662,13 @@ func (a *gitContext) commitButton(c *ui.Context) {
 				return
 			}
 			ui.Icon(c, iconCheck).FontSize(14).TextColor(fg)
-			ui.Text(c, label).FontSize(12.5).FontWeight(600).TextColor(fg).SingleLine()
+			ui.Text(c, label).FontSize(13).FontWeight(600).TextColor(fg).SingleLine().MinWidth(0).Ellipsis("…")
 		})
 		if main.Clicked() && idle {
 			a.commit(false)
 		}
-		ui.Box(c).Width(1).Height(28).Background(fg.Alpha(0.28).Over(bg))
-		more := ui.ButtonBase(c.Key("commit-more")).Width(26).Height(28).Radius(0, 5, 5, 0).Justify(ui.Center).AlignItems(ui.Center).
+		ui.Box(c).Width(1).Height(32).Shrink(0).Background(fg.Alpha(0.28).Over(bg))
+		more := ui.ButtonBase(c.Key("commit-more")).Width(32).Height(32).Shrink(0).Radius(0, 8, 8, 0).Justify(ui.Center).AlignItems(ui.Center).
 			Background(bg).Label(locales.ScmMoreCommitActions()).Tooltip(locales.ScmMoreCommitActions())
 		switch {
 		case more.Pressed():
@@ -775,7 +782,8 @@ func (a *gitContext) scmClean(c *ui.Context) {
 // scmHeader is the row heading a group: a click opens or closes it.
 func (a *gitContext) scmHeader(c *ui.Context, r scmRow, action *func()) {
 	p := a.app.pal
-	row := ui.Row(c).Grow(1).Gap(4).AlignItems(ui.Center).Height(scmRowHeight).Background(p.chrome)
+	row := ui.Row(c).Grow(1).Gap(4).AlignItems(ui.Center).Height(scmRowHeight)
+	sidebarGroupSurface(c, row, p, ui.Transparent)
 	hovered := row.Hovered()
 	clicked := row.Clicked()
 	row.Children(func() {
@@ -810,7 +818,7 @@ func (a *gitContext) scmHeader(c *ui.Context, r scmRow, action *func()) {
 				}
 			}
 		}
-		ui.Text(c, fmt.Sprint(r.count)).FontSize(10.5).TextColor(p.muted).Padding(0, 5).Radius(8).Background(p.hover).
+		ui.Text(c, fmt.Sprint(r.count)).FontSize(11).TextColor(p.muted).Padding(0, 5).
 			ContentTransition(ui.ContentTransition{Numeric: true})
 	})
 	if clicked && *action == nil {
@@ -874,12 +882,12 @@ func (a *gitContext) scmFile(c *ui.Context, r scmRow, action *func()) {
 		name := filepath.Base(e.Path)
 		icon, col := a.app.entryIcon(e, name)
 		iconThemeView(c, p, icon, col, 14)
-		label := ui.Text(c, name).FontSize(13).SingleLine().Shrink(0).TextColor(gitColor(p, letter))
+		label := ui.Text(c, name).FontSize(13).SingleLine().MinWidth(0).Ellipsis("…").TextColor(p.text).Tooltip(a.git.repo.Rel(e.Path))
 		if letter == 'D' {
 			label.Strikethrough()
 		}
 		if dir := filepath.Dir(a.git.repo.Rel(e.Path)); dir != "." && !tree {
-			ui.Text(c, dir).FontSize(11.5).TextColor(p.faint).SingleLine().Shrink(1)
+			ui.Text(c, dir).FontSize(11.5).TextColor(p.faint).SingleLine().MinWidth(0).Shrink(3).Ellipsis("…")
 		}
 		if e.Submodule() {
 			state := locales.ScmSubmoduleContentLabel()
@@ -1396,7 +1404,7 @@ func (a *app) scmGuides(row ui.Element, depth int) {
 		return
 	}
 	col := a.pal.guide
-	row.Draw(func(pt *ui.Painter, r ui.Rect) {
+	row.DrawOver(func(pt *ui.Painter, r ui.Rect) {
 		for k := range depth {
 			pt.Fill(ui.Rect{X: r.X + treeIndent(k) + 6, Y: r.Y, W: 1, H: r.H}, col, 0)
 		}
@@ -1990,140 +1998,130 @@ func (a *app) activePaths() []string {
 	return nil
 }
 
-// scmActionRow is the row at the top of the source control view: Fetch with a
-// menu of the other remote actions on the right.
+// scmActionRow is the row at the top of the source control view: Fetch with
+// the sync status and the repository actions on the right.
 func (a *gitContext) scmActionRow(c *ui.Context) {
 	tools := ui.Column(c.Key("scm-tools")).Shrink(0)
 	tools.Children(func() {
-		width := tools.Bounds().W
-		stacked := width > 0 && width < 270
-		ui.Row(c).Height(34).Padding(0, 8, 0, 0).Gap(4).AlignItems(ui.Center).Children(func() {
-			if !stacked {
-				ui.Row(c).Padding(0, 0, 0, 6).Gap(4).AlignItems(ui.Center).Shrink(0).Children(func() {
-					a.scmLayoutActions(c, width >= 380)
-				})
-			}
+		ui.Row(c).Height(40).Padding(0, 6, 6, 10).Gap(4).AlignItems(ui.Center).Children(func() {
 			a.scmFetchButton(c)
 			a.scmTitleActions(c)
 		})
-		if stacked {
-			a.scmChangesHeading(c)
-		}
+		ui.Row(c).Padding(0, 10).Children(func() {
+			ui.Row(c).Grow(1).Height(1).Background(a.app.pal.text.Alpha(0.07))
+		})
+		a.scmChangesHeading(c, a)
 	})
 }
 
-// scmFetchButton fetches the branch's remote, joined to a menu of the other
-// remote actions.
 func (a *gitContext) scmFetchButton(c *ui.Context) {
-	const iconSize, menuWidth, splitGap = 13, 20, 2
-	const countSize, countWeight, countMinWidth = 11, 500, 24
-	p := a.app.pal
-	g := a.git
+	const height = 30
+	p, g := a.app.pal, a.git
 	st := g.status
-	tracked := st != nil && st.Upstream != ""
-	label := locales.CmdGitFetch()
-	busy := !g.canMutate() || len(g.remotes) == 0
-	fg := p.text
-	if busy {
-		fg = p.faint
+	busy := !g.canMutate() || len(g.remotes) == 0 || g.fetching
+	ink := p.accent
+	caption, detail := locales.ScmNoUpstreamShort(), locales.ScmRemoteActions()
+	var action func()
+	var counts []string
+	synced := false
+	switch {
+	case g.fetching:
+		caption, ink = locales.ScmFetchingShort(), p.muted
+	case g.fetchError != "":
+		caption, detail, ink, action = locales.ScmFetchFailed(), g.fetchTip(), p.danger, a.fetch
+	case st == nil || st.Upstream == "" || st.Branch == "":
+		ink = p.muted
+	default:
+		detail = locales.ScmUpstreamCounts(st.Upstream, st.Behind, st.Ahead)
+		switch {
+		case st.Ahead > 0 && st.Behind > 0:
+			caption = locales.ScmSyncChanges()
+			branch, upstream := st.Branch, st.Upstream
+			action = func() {
+				a.app.present(&confirm{title: caption, message: branch + " ↔ " + upstream + "\n" + locales.ScmSyncConfirm(), ok: caption, run: func() {
+					a.gitDo(caption, func(repo *git.Repo) error { return repo.MergeAndPush(branch, upstream) }, nil)
+				}})
+			}
+		case st.Ahead > 0:
+			caption, action = "↑ "+locales.CmdGitPush(), a.push
+		case st.Behind > 0:
+			caption, action = "↓ "+locales.CmdGitPull(), a.pull
+		default:
+			caption, ink, synced = locales.ScmSynced(), p.addedFg, true
+		}
 	}
-	split := ui.Row(c).Height(26).Grow(1).MinWidth(0).Justify(ui.End).Gap(splitGap)
+	if busy {
+		ink = p.faint
+	}
+	split := ui.Row(c).Height(height).Grow(1).MinWidth(0).AlignItems(ui.Center).Radius(8).Background(ink.Alpha(0.10))
 	split.Children(func() {
-		padding, gap := float32(5), float32(4)
-		var behind, ahead string
-		compact := false
-		if tracked {
-			behind, ahead = fmt.Sprintf("↓%d", st.Behind), fmt.Sprintf("↑%d", st.Ahead)
-			countWidth := func(text string) float32 {
-				width, _ := c.MeasureText(0, ui.Span{Text: text, Size: countSize, Weight: countWeight, Features: "tnum"})
-				return max(countMinWidth, width)
+		room := split.Bounds().W
+		compact := room < 155
+		style := func(button ui.Element) {
+			button.Height(height).Radius(7).Justify(ui.Center).AlignItems(ui.Center).Transition(hoverFade)
+			if !busy && (button.Hovered() || button.Pressed() || button.FocusVisible()) {
+				button.Background(ink.Alpha(0.10))
 			}
-			counts := countWidth(behind) + countWidth(ahead)
-			labelWidth, _ := c.MeasureText(0, ui.Span{Text: label, Size: 12})
-			room := split.Bounds().W - menuWidth - splitGap - iconSize
-			compact = room < 2*padding+4*gap+labelWidth+1+counts
-			if compact {
-				padding, gap = 2, 2
-				if room < 2*padding+2*gap+counts {
-					if st.Behind > 99 {
-						behind = "↓99+"
-					}
-					if st.Ahead > 99 {
-						ahead = "↑99+"
-					}
-				}
+			if button.FocusVisible() {
+				button.Border(1, p.accent)
 			}
 		}
-		main := ui.ButtonBase(c.Key("fetch-main")).Height(26).Padding(0, padding).Gap(gap).Radius(5, 0, 0, 5).
-			Justify(ui.Center).AlignItems(ui.Center).Background(c.Theme().Surface).
-			Label(label).Tooltip(label).Disabled(busy)
-		if tracked {
-			detail := locales.ScmUpstreamCounts(st.Upstream, st.Behind, st.Ahead)
-			main.Description(detail).Tooltip(label + "\n" + detail)
+		fetch := ui.ButtonBase(c.Key("fetch-main")).Width(34).Shrink(0).Label(locales.CmdGitFetch()).Tooltip(g.fetchTip()).Disabled(busy)
+		if room < 120 {
+			fetch.Width(26)
 		}
-		if main.Hovered() || main.Pressed() {
-			main.Background(c.Theme().SurfaceHover)
-		}
-		main.Transition(hoverFade)
-		main.Children(func() {
-			ui.Icon(c, iconRefresh).FontSize(iconSize).TextColor(fg)
-			if !compact {
-				ui.Text(c, label).FontSize(12).TextColor(fg).SingleLine()
-			}
-			if !tracked {
-				return
-			}
-			if !compact {
-				ui.Box(c).Size(1, 12).Background(p.border)
-			}
-			count := func(text string, value int) {
-				col := p.muted
-				if busy {
-					col = p.faint
-				} else if value > 0 {
-					col = p.accent
-				}
-				ui.Text(c, text).MinWidth(countMinWidth).TextAlign(ui.Center).FontSize(countSize).
-					FontWeight(countWeight).FontFeatures("tnum").TextColor(col).SingleLine()
-			}
-			count(behind, st.Behind)
-			count(ahead, st.Ahead)
-		})
-		if main.Clicked() && !busy {
+		style(fetch)
+		fetch.Children(func() { ui.Icon(c, iconRefresh).FontSize(15).TextColor(ink) })
+		if fetch.Clicked() && !busy {
 			a.fetch()
 		}
-		more := ui.ButtonBase(c.Key("fetch-more")).Width(menuWidth).Height(26).Padding(0, 0, 0, 2).
-			Radius(0, 5, 5, 0).Justify(ui.Center).AlignItems(ui.Center).Background(c.Theme().Surface).
-			Label(locales.ScmRemoteActions()).Tooltip(locales.ScmRemoteActions())
-		if more.Hovered() || more.Pressed() {
-			more.Background(c.Theme().SurfaceHover)
+		ui.Row(c).Width(1).Height(16).Shrink(0).Background(ink.Alpha(0.24))
+		var status ui.Element
+		if action != nil {
+			status = ui.ButtonBase(c.Key("fetch-action")).Disabled(busy)
+			style(status)
+		} else {
+			status = ui.Row(c.Key("fetch-status")).Height(height).Justify(ui.Center).AlignItems(ui.Center)
 		}
-		more.Transition(hoverFade)
-		more.Children(func() { ui.Icon(c, iconChevronDown).FontSize(13).TextColor(fg) })
-		more.Menu(a.remoteMenu)
+		status.Gap(5).Grow(1).MinWidth(0).Basis(0).Label(locales.ScmRemoteActions()).Description(caption + " · " + detail).Tooltip(detail)
+		status.Children(func() {
+			if synced {
+				ui.Icon(c, iconCircleCheck).FontSize(15).TextColor(ink)
+			}
+			if st != nil && action != nil && g.fetchError == "" {
+				count := func(n int) string {
+					if n > 99 && room < 210 {
+						return "99+"
+					}
+					return fmt.Sprint(n)
+				}
+				if st.Behind > 0 && st.Ahead > 0 {
+					counts = []string{"↓" + count(st.Behind), "↑" + count(st.Ahead)}
+				} else {
+					counts = []string{count(max(st.Ahead, st.Behind))}
+				}
+			}
+			if !compact || len(counts) != 2 {
+				ui.Text(c, caption).FontSize(12).FontWeight(600).TextColor(ink).SingleLine()
+			}
+			if len(counts) > 0 {
+				badge := ui.Row(c).Gap(4).Padding(1, 5).Radius(6).Background(ink.Alpha(0.11)).Shrink(0)
+				size := float32(11)
+				if room < 120 {
+					badge.Gap(2).Padding(1, 2)
+					size = 9
+				}
+				badge.Children(func() {
+					for _, text := range counts {
+						ui.Text(c, text).FontSize(size).FontWeight(600).FontFeatures("tnum").TextColor(ink).SingleLine()
+					}
+				})
+			}
+		})
+		if action != nil && !busy && status.Clicked() {
+			action()
+		}
 	})
-}
-
-// remoteMenu is the menu of the remote actions, beside Fetch.
-func (a *gitContext) remoteMenu(m *ui.Menu) {
-	g := a.git
-	st := g.status
-	busy := !g.canMutate()
-	if m.Item(locales.CmdGitFetch()).Disabled(busy).Chosen() {
-		a.app.post(a.fetch)
-	}
-	if m.Item(locales.CmdGitPull()).Disabled(busy).Chosen() {
-		a.app.post(a.pull)
-	}
-	if m.Item(locales.CmdGitPush()).Disabled(busy).Chosen() {
-		a.app.post(a.push)
-	}
-	if st != nil && st.Branch != "" && st.Upstream == "" {
-		m.Separator()
-		if m.Item(locales.ScmPublishBranch()).Disabled(busy).Chosen() {
-			a.app.post(a.push)
-		}
-	}
 }
 
 // scmActions are the buttons of the branch's remote: fetching, and

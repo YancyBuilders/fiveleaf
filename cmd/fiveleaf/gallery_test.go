@@ -42,6 +42,11 @@ func agentViewFixture(hs *harness) {
 
 func sizeChatWorkspace(hs *harness, width float32) {
 	hs.a.settings.SidebarRight = true
+	if width < 320 {
+		hs.a.window.SidebarClosed = true
+		hs.tt.SetSize(int(width), 760)
+		return
+	}
 	hs.a.window.SidebarClosed, hs.a.window.SidebarWidth = false, 420
 	hs.tt.SetSize(int(width+hs.a.window.SidebarWidth), 760)
 }
@@ -244,6 +249,16 @@ var galleryStates = []struct {
 	{"agent-unconfigured", func(hs *harness) { hs.a.showAgent() }},
 	{"agent-empty", func(hs *harness) { agentViewFixture(hs) }},
 	{"agent-chat-toolbar", agentToolbarFixture},
+	{"agent-subagents", func(hs *harness) {
+		agentViewFixture(hs)
+		chat := hs.a.agent
+		chat.details.open = true
+		chat.messages = []*agentMessage{{role: "user", text: "Check the greeting and run the tests."}}
+		chat.subagents = []*agentSubagent{
+			{id: "review", title: "Check the greeting", status: "completed", messages: []*agentMessage{{role: "assistant", text: "Blank names use the default greeting."}}},
+			{id: "checks", title: "Run focused tests", status: "running", tools: []*agentTool{{title: "go test ./...", status: "in_progress"}}},
+		}
+	}},
 	{"agent-attachment-preview", agentAttachmentPreviewFixture},
 	{"inline-copilot", inlineCopilotFixture},
 	{"roundtable-invite", func(hs *harness) { roundtableGallery(hs, false) }},
@@ -256,7 +271,10 @@ var galleryStates = []struct {
 		window.openNodeDrawer(window.expandedTask)
 	}},
 	{"sessions-meeting-records", func(hs *harness) { roundtableGallery(hs, true) }},
-	{"toolbox-launcher", func(hs *harness) { toolboxTestPlugins(hs, "base64", "json", "timestamp", "url") }},
+	{"toolbox-picker", func(hs *harness) {
+		toolboxTestPlugins(hs, "base64", "json", "timestamp", "url")
+		hs.a.quickToolsPicker()
+	}},
 	{"agent-chat-details", func(hs *harness) { chatDetailsFixture(hs, false) }},
 	{"agent-chat-details-compact", func(hs *harness) { chatDetailsFixture(hs, true) }},
 	{"agent-rich-output", func(hs *harness) { agentRichOutputFixture(hs) }},
@@ -280,12 +298,15 @@ var galleryStates = []struct {
 		agentViewFixture(hs)
 		hs.a.agent.acceptContextUsage(acp.UsageState{Used: 90000, Size: 100000})
 	}},
+	{"agent-usage-footer", agentUsageFooterFixture},
+	{"agent-insights", insightFixture},
 	{"agent-model-picker", func(hs *harness) { agentModelPickerFixture(hs, false) }},
 	{"agent-model-picker-empty", func(hs *harness) { agentModelPickerFixture(hs, true) }},
 	{"agent-thinking-low", func(hs *harness) { agentPickerFixture(hs, false, "low") }},
 	{"agent-thinking-high", func(hs *harness) { agentPickerFixture(hs, false, "high") }},
 	{"agent-thinking-max", func(hs *harness) { agentPickerFixture(hs, false, "max") }},
 	{"agent-context-details", func(hs *harness) { agentContextDetailsFixture(hs, true) }},
+	{"agent-subagents", subagentPanelFixture},
 	{"agent-context-details-unknown", func(hs *harness) { agentContextDetailsFixture(hs, false) }},
 	{"agent-page-empty", func(hs *harness) {
 		agentViewFixture(hs)

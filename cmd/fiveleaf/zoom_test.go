@@ -65,7 +65,6 @@ func TestWindowZoomScalesRailAndSidebar(t *testing.T) {
 	for range 30 {
 		step(tt)
 	}
-	railAwake(t, tt)
 	// The inactive project's name identifies its rail button, without
 	// also matching the active folder's name in the title bar.
 	railLabel := filepath.Base(root)

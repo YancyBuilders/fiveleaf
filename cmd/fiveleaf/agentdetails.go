@@ -2,12 +2,15 @@ package main
 
 import (
 	"path/filepath"
+	"slices"
+	"strconv"
 
 	"fiveleaf/internal/git"
 	"fiveleaf/internal/remote"
 	"fiveleaf/locales"
 	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
+	uiicons "github.com/smallnest/uix/components/lucide"
 )
 
 const (
@@ -17,8 +20,14 @@ const (
 )
 
 type chatDetailsState struct {
+	autoDocked       bool
 	inset            ui.Point
 	open, allSources bool
+	showAgents       bool
+	maximized        bool
+	thread           *agentSubagent
+	returnTo         *agentSubagent
+	overview         ui.ScrollState
 }
 
 type chatDetailsDrag struct {
@@ -40,11 +49,31 @@ func (a *app) chatDetailsButton(c *ui.Context, tab *colTab) {
 	chat := tab.tool.chat
 	label := locales.AgentChatDetails()
 	button := a.iconButtonBase(c.Key("chat-details"), iconMessageText, label, chat.details.open).Cursor(ui.CursorPointer)
+	if len(chat.subagents) > 0 {
+		active := chat.activeSubagents()
+		count := strconv.Itoa(active)
+		if active > 9 {
+			count = "9+"
+		}
+		label += " · " + locales.AgentSubagents() + " " + strconv.Itoa(len(chat.subagents))
+		button.Description(label)
+		button.Children(func() {
+			if active > 0 {
+				ui.Text(c.Key("active-count"), count).Absolute().Top(0).Right(0).MinWidth(12).Height(12).Radius(6).
+					FontSize(9).FontWeight(a.pal.metricsOr().weightMedium).TextAlign(ui.Center).FontFeatures("tnum").
+					Background(a.pal.fill).TextColor(a.pal.fillText).PassThrough()
+			} else {
+				ui.Box(c.Key("has-children")).Absolute().Top(2).Right(2).Size(6, 6).Radius(3).Background(a.pal.accent).PassThrough()
+			}
+		})
+	}
 	if tab == a.activeTab() {
 		button.KeepFocus()
 	}
 	if button.Clicked() {
+		chat.page = workspaceChat
 		chat.details.open = !chat.details.open
+		chat.details.showAgents, chat.details.thread = false, nil
 	}
 	button.Expanded(chat.details.open)
 	if chat.details.open {
@@ -65,9 +94,12 @@ func (a *app) chatDetailsCard(c *ui.Context, chat *agentChat, pane ui.Rect) {
 	a.floating(c, panel.Translate(-shown.X, shown.Y), false).Children(func() {
 		headerHeight := min(metrics.control+2*metrics.pad, height)
 		a.chatDetailsHeader(c, chat, headerHeight, shown, limit)
-		ui.Scroll(c.Key("body")).FillWidth().MinWidth(0).MaxHeight(max(0, height-headerHeight-2)).Padding(metrics.inset).Children(func() {
-			a.chatDetailsChanges(c, a.repository(), chat)
-			a.chatExportRow(c, chat)
+		ui.Scroll(c.Key("body")).FillWidth().MinWidth(0).MaxHeight(max(0, height-headerHeight-2)).Padding(0, metrics.inset, metrics.inset, metrics.inset).Children(func() {
+			if a.settings.AgentCodeView {
+				a.chatDetailsChanges(c, a.repository(), chat)
+				a.chatTurnChanges(c, chat)
+			}
+			a.subagentSummary(c, chat)
 			a.chatDetailsSources(c, chat)
 		})
 	})
@@ -76,6 +108,24 @@ func (a *app) chatDetailsCard(c *ui.Context, chat *agentChat, pane ui.Rect) {
 	}
 	if !chat.details.open && panel.FocusWithin() {
 		chat.input.Focus(c)
+	}
+}
+
+func (details *chatDetailsState) backToSubagents() {
+	details.returnTo, details.thread = details.thread, nil
+}
+
+func (chat *agentChat) stepSubagent(direction int) {
+	children := chat.subagents
+	index := slices.Index(children, chat.details.thread)
+	if index < 0 {
+		return
+	}
+	for offset := 1; offset < len(children); offset++ {
+		if next := children[(index+len(children)+direction*offset)%len(children)]; next != nil {
+			chat.details.thread = next
+			return
+		}
 	}
 }
 
@@ -88,7 +138,7 @@ func (a *app) chatDetailsHeader(c *ui.Context, chat *agentChat, height float32, 
 	metrics := palette.metricsOr()
 	hint := locales.AgentChatMoveDetails()
 	title := ui.Row(c.Key("header")).FillWidth().Height(height).Shrink(0).AlignItems(ui.Center).Gap(metrics.pad).
-		Padding(0, metrics.control+2*metrics.pad, 0, metrics.pad).BorderWidth(0, 0, 1, 0).BorderColor(palette.border).KeepFocus().Label(hint)
+		Padding(0, 2*metrics.control+2*metrics.pad, 0, metrics.inset+metrics.pad).KeepFocus().Label(hint)
 	drag := ui.Local(title, "drag", func() chatDetailsDrag { return chatDetailsDrag{} })
 	title.HandleInput(func(event ui.InputEvent) bool {
 		return drag.input(event, shown, limit, &chat.details.inset)
@@ -99,14 +149,10 @@ func (a *app) chatDetailsHeader(c *ui.Context, chat *agentChat, height float32, 
 		title.Cursor(ui.CursorGrab).Tooltip(hint)
 	}
 	title.Children(func() {
-		ui.Text(c, locales.AgentChatDetails()).FontSize(metrics.textBody).FontWeight(metrics.weightMedium).TextColor(palette.text).SingleLine().MinWidth(0)
-		root := a.root
-		if repo := a.repository().git.repo; repo != nil {
-			root = repo.Root
-		}
-		ui.Text(c, filepath.Base(root)).FontSize(metrics.textSmall).TextColor(palette.muted).SingleLine().MinWidth(0).Shrink(1)
+		ui.Text(c, locales.DiffChangesName()).FontSize(metrics.textBody).TextColor(palette.muted).SingleLine().MinWidth(0)
 	})
 	closeSize := min(metrics.control, height)
+	a.chatExportButton(c, chat, height, closeSize)
 	closeButton := a.iconButton(c.Key("close"), iconX, locales.AgentHideChatDetails(), false).Absolute().Right(metrics.pad).
 		Top((height-closeSize)/2).Size(closeSize, closeSize).KeepFocus().Cursor(ui.CursorPointer)
 	if closeButton.Clicked() {
@@ -140,7 +186,7 @@ func (a *app) chatDetailsSources(c *ui.Context, chat *agentChat) {
 	metrics := palette.metricsOr()
 	ui.Box(c).Height(1).Shrink(0).Margin(metrics.pad, metrics.pad).Background(palette.border)
 	ui.Row(c.Key("sources-header")).Height(metrics.control).Padding(0, 0, 0, metrics.pad).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, locales.AgentChatSources()).FontSize(metrics.textSmall).TextColor(palette.muted).SingleLine().Grow(1).MinWidth(0)
+		ui.Text(c, locales.AgentChatSources()).FontSize(metrics.textBody).TextColor(palette.muted).SingleLine().Grow(1).MinWidth(0)
 		if a.iconButton(c, iconPlus, locales.AgentChatAddSource(), false).KeepFocus().Cursor(ui.CursorPointer).Clicked() {
 			a.postChatAction(chat, func() { a.chooseChatDetailFiles(chat) })
 		}
@@ -208,8 +254,18 @@ func (a *app) chatDetailsChanges(c *ui.Context, ctx *gitContext, chat *agentChat
 		status = locales.ScmNoRepo()
 	}
 	button.Children(func() {
-		ui.Icon(c, iconDiff).FontSize(15).TextColor(palette.text).Shrink(0)
-		ui.Text(c, locales.DiffChangesName()).FontSize(metrics.textBody).FontWeight(metrics.weightMedium).TextColor(palette.text).Grow(1).MinWidth(0).SingleLine()
+		label := ctx.label()
+		if label == "" {
+			label = filepath.Base(a.root)
+		} else if current := ctx.git.status; current != nil {
+			if current.Branch != "" {
+				label += " · " + current.Branch
+			} else if current.Head != "" {
+				label += " · " + current.Head[:min(8, len(current.Head))]
+			}
+		}
+		ui.Icon(c, uiicons.GitBranch()).FontSize(15).TextColor(palette.text).Shrink(0)
+		ui.Text(c, label).FontSize(metrics.textBody).TextColor(palette.text).Grow(1).MinWidth(0).SingleLine().Ellipsis("…").Tooltip(label)
 		if ready && err == nil {
 			format := i18n.NewNumberFormatter(c.Locale(), i18n.NumberOptions{Integer: true})
 			ui.Text(c, "+"+format.Format(added)).FontSize(metrics.textSmall).FontFeatures("tnum").TextColor(palette.addedFg).SingleLine()
@@ -237,24 +293,28 @@ func (a *app) chatDetailsSource(c *ui.Context, chat *agentChat, source chatDetai
 	palette := a.pal
 	metrics := palette.metricsOr()
 	name := source.label
+	reportedFile := source.path == "" && filepath.IsAbs(name)
+	if reportedFile {
+		name = a.relPath(name)
+	}
 	var row ui.Element
 	if source.path != "" {
 		row = a.chatDetailRow(c, locales.AgentChatOpenSource(name)).Tooltip(shortenHome(source.path))
 	} else {
 		row = ui.Row(c).FillWidth().MinWidth(0).Height(metrics.control+metrics.gap).Padding(0, metrics.pad).Gap(metrics.pad).
-			AlignItems(ui.Center).Tooltip(name)
+			AlignItems(ui.Center).Tooltip(source.label)
 	}
 	row.Children(func() {
 		switch {
 		case source.preview != nil:
 			ui.Image(c, source.preview).Size(18, 18).Fit(ui.Contain).Radius(metrics.radius / 2).Shrink(0)
-		case source.path != "":
-			icon, ink := a.fileIcon(filepath.Base(source.path))
+		case source.path != "" || reportedFile:
+			icon, ink := a.fileIcon(filepath.Base(name))
 			iconThemeView(c, palette, icon, ink, 16)
 		default:
 			ui.Icon(c, iconPlug).FontSize(16).TextColor(palette.muted).Shrink(0)
 		}
-		ui.Text(c, name).FontSize(metrics.textBody).TextColor(palette.text).SingleLine().MinWidth(0).Shrink(1)
+		ui.Text(c, name).FontSize(metrics.textBody).TextColor(palette.muted).SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
 	})
 	if source.path != "" && row.Clicked() {
 		a.postChatAction(chat, func() { a.openFile(source.path, true) })

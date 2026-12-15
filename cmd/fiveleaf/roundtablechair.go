@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"slices"
 	"strings"
 
 	"fiveleaf/internal/roundtable"
@@ -39,9 +40,9 @@ func (w *roundtableWindow) chairBadge(c *ui.Context, human bool) {
 
 func (w *roundtableWindow) chairPicker(c *ui.Context, human, disabled bool) (bool, bool) {
 	chosen := human
-	ui.Column(c.Key("chair-picker")).FillWidth().Gap(5).Children(func() {
+	ui.Row(c.Key("chair-picker")).FillWidth().Wrap().AlignItems(ui.Center).Gap(10).Children(func() {
 		ui.Text(c, locales.RoundtableChair()).FontSize(12.5).FontWeight(600).TextColor(w.pal.text)
-		ui.Row(c).FillWidth().Wrap().Gap(4).Children(func() {
+		ui.Row(c).Wrap().Padding(3).Radius(8).Background(w.pal.text.Alpha(0.045)).Children(func() {
 			for _, manual := range []bool{false, true} {
 				label := meetingChairLabel(manual)
 				button := ui.ButtonBase(c.Key(label)).Label(label).Checked(human == manual).Disabled(disabled).
@@ -49,7 +50,7 @@ func (w *roundtableWindow) chairPicker(c *ui.Context, human, disabled bool) (boo
 				ink := w.pal.muted
 				if manual == human {
 					ink = w.pal.accent
-					button.Background(ink.Alpha(0.12))
+					button.Background(w.pal.editor).Border(1, w.pal.border)
 				} else if !disabled && (button.Hovered() || button.FocusVisible()) {
 					button.Background(w.pal.hover)
 				}
@@ -61,6 +62,63 @@ func (w *roundtableWindow) chairPicker(c *ui.Context, human, disabled bool) (boo
 		})
 	})
 	return chosen, chosen != human
+}
+
+func chairBotOptions(choices []meetingSpeaker, current string) ([]string, []string, string) {
+	labels := []string{locales.AgentRoleRoundtableModerator()}
+	ids := []string{""}
+	selected := labels[0]
+	if current != "" {
+		selected = locales.AgentRoleUnavailable()
+	}
+	for _, choice := range choices {
+		if choice.ID == roundtable.ModeratorID || strings.HasPrefix(choice.ID, "agent:") || choice.problem != "" {
+			continue
+		}
+		label := choice.Name + " · " + choice.provider.name
+		if slices.Contains(labels, label) {
+			label += " (" + choice.ID + ")"
+		}
+		labels = append(labels, label)
+		ids = append(ids, choice.ID)
+		if choice.ID == current {
+			selected = label
+		}
+	}
+	return labels, ids, selected
+}
+
+func (w *roundtableWindow) chairBotPicker(c *ui.Context, choices []meetingSpeaker) {
+	labels, ids, selected := chairBotOptions(choices, w.createChairBot)
+	ui.Row(c.Key("chair-bot")).FillWidth().AlignItems(ui.Center).Gap(12).Children(func() {
+		ui.Text(c, locales.RoundtableChairBot()).FontSize(13).FontWeight(600).TextColor(w.pal.text)
+		if ui.Select(c.Key("bot"), &selected, labels).Label(locales.RoundtableChairBot()+" · "+selected).Grow(1).MinWidth(0).Height(32).Radius(8).Changed() {
+			if index := slices.Index(labels, selected); index >= 0 {
+				w.createChairBot = ids[index]
+				delete(w.selected, w.createChairBot)
+			}
+		}
+	})
+}
+
+func (w *roundtableWindow) creationChoices(choices []meetingSpeaker) []meetingSpeaker {
+	if w.createHumanChair || w.createChairBot == "" {
+		return choices
+	}
+	host := slices.IndexFunc(choices, func(choice meetingSpeaker) bool { return choice.ID == roundtable.ModeratorID })
+	if host < 0 {
+		return choices
+	}
+	index := slices.IndexFunc(choices, func(choice meetingSpeaker) bool { return choice.ID == w.createChairBot })
+	if index < 0 || choices[index].problem != "" {
+		choices[host].problem = locales.AgentRoleUnavailable()
+		return choices
+	}
+	bot := choices[index]
+	bot.ID = roundtable.ModeratorID
+	bot.role.Prompt = strings.TrimSpace(bot.role.Prompt + "\n\n" + locales.AgentRoleRoundtableModeratorPrompt())
+	choices[host] = bot
+	return slices.Delete(choices, index, index+1)
 }
 
 func (w *roundtableWindow) chairSettings(c *ui.Context, snapshot roundtable.Snapshot) {

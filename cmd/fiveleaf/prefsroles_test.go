@@ -5,6 +5,7 @@ package main
 import (
 	"bytes"
 	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -30,6 +31,334 @@ func prefsRoleHarness(t *testing.T) *prefsHarness {
 	ph.pt.SetSize(940, 1600)
 	ph.frames()
 	return ph
+}
+
+func TestPrefsAddBotMember(t *testing.T) {
+	ph := newPrefsHarness(t)
+	preset := agentRolePresets[0]
+	ph.m.s.AgentRolePresets = map[string]settings.AgentRoleOverride{preset.id: {Agent: "codex", Model: "model-a"}}
+	ph.w.section = settings.CatBotGroup
+	ph.frames()
+	if err := ph.pt.Click(locales.BotAddMember()); err != nil {
+		t.Fatal(err)
+	}
+	if err := ph.pt.ChooseMenuItem(locales.AgentBuiltinRoles() + " · " + preset.name()); err != nil {
+		t.Fatal(err)
+	}
+	ph.frames()
+	if draft := ph.w.templateDraft; draft == nil || draft.Name != preset.name() || draft.Norms != preset.prompt() {
+		t.Fatal("member template did not inherit bot instructions")
+	}
+	ph.w.templateDraft.ID = "role_new_member_v1"
+	ph.w.saveRoleTemplateDraft()
+	if binding := ph.m.s.AgentRolePresets["role_new_member_v1"]; binding.Agent != "codex" || binding.Model != "model-a" || ph.m.s.RoleTemplates["role_new_member_v1"].Name != preset.name() {
+		t.Fatalf("member binding missing: %+v, errors: %v", binding, ph.w.errors)
+	}
+}
+
+func TestPrefsBotSeatVisibleAfterResize(t *testing.T) {
+	ph := newPrefsHarness(t)
+	ph.pt.SetLocale("zh-Hans")
+	ph.pt.SetSize(1120, 806)
+	ph.w.navigate(settings.CatBotGroup, "", nil)
+	ph.frames()
+	role := newestRoundtableRoles(roundtable.RolesIncludingDrafts())[1]
+	preset, ok := presetForRoundtableRole(role.ID)
+	if !ok {
+		t.Fatal("expected a built-in member")
+	}
+	name := collaborationPreset(preset).name()
+	toggle := func() {
+		t.Helper()
+		if err := ph.pt.Click(name); err != nil {
+			t.Fatal(err)
+		}
+		ph.frames()
+	}
+	check := func() {
+		t.Helper()
+		for _, label := range []string{name, locales.PrefsRoleAgent(), locales.PrefsRoleModel(), locales.BotBindingHint()} {
+			bounds, found := ph.pt.Find(label)
+			if !found || bounds.W <= 0 || bounds.H <= 0 || bounds.Y < 100 || bounds.Y+bounds.H > 660 || bounds.X+bounds.W > 680 {
+				t.Errorf("%q is outside the visible member card: %+v", label, bounds)
+			}
+		}
+	}
+	toggle()
+	ph.pt.SetSize(680, 660)
+	ph.frames()
+	check()
+	toggle()
+	if ph.w.botSeat != "" {
+		t.Fatal("member did not collapse")
+	}
+	toggle()
+	check()
+	ph.pt.Scroll(410, 530, 0, -480)
+	ph.frames()
+	if hint, found := ph.pt.Find(locales.BotBindingHint()); found && hint.H > 0 {
+		t.Fatalf("member reveal prevented manual scrolling back to the top: %+v", hint)
+	}
+}
+
+func TestPrefsBotTemplatesInNarrowWindow(t *testing.T) {
+	ph := newPrefsHarness(t)
+	ph.pt.SetSize(680, 660)
+	ph.w.navigate(settings.CatBotGroup, "", nil)
+	ph.frames()
+	click := func(label string) {
+		t.Helper()
+		if err := ph.pt.Click(label); err != nil {
+			t.Fatal(err)
+		}
+		ph.frames()
+	}
+	click(locales.BotManage())
+	roles := currentRoundtableRoles()
+	click(roles[1].Name)
+	if ph.w.templateKey != roles[1].ID {
+		t.Fatal("could not switch templates")
+	}
+	click(locales.BotSearch())
+	ph.pt.Type(roles[0].Name)
+	ph.frames()
+	if ph.w.templateKey != roles[0].ID {
+		t.Fatal("search did not reveal the matching template")
+	}
+	ph.pt.Type("-no-such-template")
+	ph.frames()
+	if !ph.pt.HasText(locales.SearchNoResults()) {
+		t.Fatal("missing empty template search state")
+	}
+	ph.w.templateQuery = ""
+	ph.frames()
+	click(roles[1].Name)
+	if ph.w.templateKey != roles[1].ID {
+		t.Fatal("template list did not recover after clearing search")
+	}
+}
+
+func TestPrefsBotTemplateAlignment(t *testing.T) {
+	ph := newPrefsHarness(t)
+	ph.pt.SetSize(1120, 806)
+	ph.w.navigate(settings.CatBotGroup, "", nil)
+	ph.frames()
+	if err := ph.pt.Click(locales.BotManage()); err != nil {
+		t.Fatal(err)
+	}
+	ph.frames()
+	search, hasSearch := ph.pt.Find(locales.BotSearch())
+	export, hasExport := ph.pt.Find(locales.PrefsRoundtableTemplateExport())
+	if !hasSearch || !hasExport || search.X >= export.X || search.Y > export.Y+20 || export.Y > search.Y+20 {
+		t.Fatalf("template list and details should start together: search=%+v export=%+v", search, export)
+	}
+}
+
+func TestPrefsBotResourceProjectLabel(t *testing.T) {
+	ph := newPrefsHarness(t)
+	project := filepath.Join(t.TempDir(), "中文项目")
+	panel := ui.NewTester(func(context *ui.Context) {
+		ph.w.resourceRows(context, project, "Conversation", "History", "Hint", func() {})
+	}, 400, 400)
+	panel.Frame()
+	if !panel.HasText("中文项目") || panel.HasText(project) {
+		t.Fatalf("expected project name and no raw path, got %v", panel.Texts())
+	}
+	common := strings.Repeat("跨团队研发与交付协同平台-", 6)
+	project = common + "FiveLeaf-演示项目"
+	panel.Frame()
+	first := bytes.Clone(panel.Image().Pix)
+	project = common + "FiveLeaf-正式项目"
+	panel.Frame()
+	if bytes.Equal(first, panel.Image().Pix) {
+		t.Fatal("long project names with distinct endings look identical")
+	}
+}
+
+func TestPrefsBotResources(t *testing.T) {
+	ph := newPrefsHarness(t)
+	view := newRoundtableHarness(t, nil)
+	ph.a.meetingWindow = view.w
+	ph.pt.SetSize(1120, 806)
+	ph.w.navigate(settings.CatBotGroup, "", nil)
+	ph.frames()
+	click := func(label string) {
+		t.Helper()
+		if err := ph.pt.Click(label); err != nil {
+			t.Fatal(err)
+		}
+		ph.frames()
+	}
+	click(locales.BotSharedResources())
+	ph.pt.SetSize(940, 1600)
+	ph.frames()
+	click(locales.BotAppDefault())
+	if ph.w.resources.tab != 3 {
+		t.Fatal("the group budget link should open the budget page")
+	}
+	ph.pt.SetSize(680, 660)
+	ph.frames()
+	click(locales.BotSharedResources())
+	if ph.w.resources.tab != 2 {
+		t.Fatal("the shared resources tab should reopen the resource page")
+	}
+	click(locales.BotBudget())
+	if ph.w.resources.tab != 3 {
+		t.Fatal("the budget tab should open the budget page")
+	}
+	ph.pt.SetSize(1120, 806)
+	ph.frames()
+	room := view.w.meeting.room
+	saved := room.Memory().Budget
+	ph.w.resources.budget.Total = 8000
+	ph.frames()
+	click(locales.ButtonCancel())
+	if ph.w.resources.budget != saved || room.Memory().Budget != saved {
+		t.Fatal("cancel did not restore the group budget")
+	}
+	ph.w.resources.budget.Total = 8000
+	ph.frames()
+	click(locales.GroupBudgetSave())
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) && room.Memory().Budget.Total != 8000 {
+		view.frames()
+		time.Sleep(time.Millisecond)
+	}
+	view.frames()
+	if room.Memory().Budget.Total != 8000 {
+		t.Fatal("budget not saved", view.w.inspector.memory.err)
+	}
+	ph.a.meetingWindow = nil
+	ph.frames()
+	if ph.w.resources.meeting != nil {
+		t.Fatal("detached group retained its resource draft")
+	}
+	view.w.a.settings.RoundtableAnnouncement = "Review"
+	view.w.a.settings.RoundtableAutoRoundLimit = 3
+	view.w.a.settings.RoundtableChairBot = "reviewer"
+	view.w.newGroup()
+	if view.w.announcement != "Review" || view.w.autoRoundLimit != 3 || view.w.createChairBot != "reviewer" {
+		t.Fatal("new group did not inherit defaults")
+	}
+}
+
+func TestPrefsBotPage(t *testing.T) {
+	locale := i18n.Locale()
+	i18n.SetLocaleFunc(func() string { return "zh-Hans" })
+	t.Cleanup(func() { i18n.SetLocaleFunc(func() string { return locale }) })
+	ph := newPrefsHarness(t)
+	ph.pt.SetLocale("zh-Hans")
+	ph.pt.SetDark(false)
+	ph.pt.SetSize(1120, 806)
+	ph.w.navigate(settings.CatAgent, "agentRolePresets", nil)
+	ph.frames()
+	if ph.w.section != settings.CatBots || !ph.pt.HasText(locales.AgentBuiltinRoles()) {
+		t.Fatal("profile shortcut should open Bot settings")
+	}
+	ph.pt.Move(395, 356)
+	ph.frames()
+	ph.shot("bots-list")
+	if err := ph.pt.Click(locales.BotSources()); err != nil {
+		t.Fatal(err)
+	}
+	if err := ph.pt.ChooseMenuItem(locales.PrefTitleAgentRoles()); err != nil {
+		t.Fatal(err)
+	}
+	ph.frames()
+	if ph.w.botSource != 1 || ph.pt.HasText(locales.AgentBuiltinRoles()) {
+		t.Fatal("custom filter included built-in bots")
+	}
+	ph.w.botSource = 0
+	ph.frames()
+	if err := ph.pt.Click(locales.BotSearch()); err != nil {
+		t.Fatal(err)
+	}
+	ph.pt.Type(agentRolePresets[0].name())
+	ph.frames()
+	if !ph.pt.HasText(agentRolePresets[0].name()) || ph.pt.HasText(agentRolePresets[1].name()) {
+		t.Fatal("bot search did not narrow results")
+	}
+	ph.w.botQuery = ""
+	ph.frames()
+	if err := ph.pt.Click(locales.PrefsRoleAdd()); err != nil {
+		t.Fatal(err)
+	}
+	ph.frames()
+	ph.shot("bots-picker")
+	if err := ph.pt.Click(locales.BotPlan()); err != nil {
+		t.Fatal(err)
+	}
+	ph.frames()
+	if ph.w.roleDraft != nil || ph.w.botChoice != "preset:plan" {
+		t.Fatal("clicking the card description should select the planning role")
+	}
+	if err := ph.pt.Click(agentRolePresets[0].name()); err != nil {
+		t.Fatal(err)
+	}
+	ph.frames()
+	if ph.w.roleDraft != nil || ph.w.botChoice != "preset:"+agentRolePresets[0].id {
+		t.Fatal("selection should only preview the role")
+	}
+	if err := ph.pt.Click(locales.BotUseRole()); err != nil {
+		t.Fatal(err)
+	}
+	ph.frames()
+	if draft := ph.w.roleDraft; draft == nil || draft.named == nil || draft.prompt != agentRolePresets[0].prompt() {
+		t.Fatal("role picker did not create an independent draft")
+	}
+	ph.shot("bots-edit")
+	draft := ph.w.roleDraft
+	prefsAgentClick(t, ph, prefTabTitle(settings.CatBotGroup))
+	if !ph.pt.HasText(locales.PrefsRoundtableSeats()) || ph.w.roleDraft != draft {
+		t.Fatal("switching tabs should show members and preserve the Bot draft")
+	}
+	prefsAgentClick(t, ph, prefTabTitle(settings.CatBots))
+	ph.pt.SetSize(680, 660)
+	ph.frames()
+	ph.shot("bots-narrow")
+	if err := ph.pt.Click(locales.ButtonCancel()); err != nil {
+		t.Fatal(err)
+	}
+	ph.frames()
+	if err := ph.pt.Click(prefTabTitle(settings.CatBotGroup)); err != nil {
+		t.Fatal(err)
+	}
+	ph.frames()
+	ph.shot("bots-group")
+	if !ph.pt.HasText(locales.BotManage()) || !ph.pt.HasText(locales.PrefsRoundtableSeats()) {
+		t.Fatal("missing group templates or seats")
+	}
+	ph.pt.SetSize(1120, 806)
+	ph.frames()
+	for _, role := range newestRoundtableRoles(roundtable.RolesIncludingDrafts())[:2] {
+		preset, ok := presetForRoundtableRole(role.ID)
+		if !ok {
+			t.Fatal("missing preset")
+		}
+		if err := ph.pt.Click(collaborationPreset(preset).name()); err != nil {
+			t.Fatal(err)
+		}
+		ph.frames()
+		if ph.w.botSeat != role.ID || !ph.pt.HasText(locales.PrefsRoleAgent()) {
+			t.Fatal("member bindings did not open")
+		}
+	}
+	ph.shot("bots-member")
+	if err := ph.pt.Click(locales.BotManage()); err != nil {
+		t.Fatal(err)
+	}
+	ph.frames()
+	if !ph.w.templatesOpen || !ph.pt.HasText(locales.PrefsRoundtableTemplates()) || ph.pt.HasText(locales.BotGroupDefaults()) {
+		t.Fatal("template manager did not open")
+	}
+	ph.shot("bots-templates")
+	if err := ph.pt.Click(locales.PrefsRoundtableTemplates()); err != nil {
+		t.Fatal(err)
+	}
+	ph.frames()
+	if ph.w.templatesOpen || !ph.pt.HasText(locales.BotGroupDefaults()) {
+		t.Fatal("template back button did not restore group defaults")
+	}
 }
 
 func TestPrefsRoleAddCopyAndRoundtable(t *testing.T) {
@@ -156,6 +485,7 @@ func TestPrefsRoleEditAndPersist(t *testing.T) {
 	if !ph.pt.Focused(locales.PrefsRoleLoadModels()) {
 		t.Fatal("the model lookup is not reachable from the model field by keyboard")
 	}
+	ph.pt.Key(0, ui.KeyTab)
 	ph.pt.Key(0, ui.KeyTab)
 	ph.pt.Key(ui.Cmd, ui.KeyA)
 	ph.pt.Type("  Review the change.\n保留上下文。  ")

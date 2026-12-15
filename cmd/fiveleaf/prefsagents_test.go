@@ -46,7 +46,7 @@ func TestPrefsAgentSectionNavigation(t *testing.T) {
 	if ph.w.section != settings.CatAgent || ph.w.query != "" {
 		t.Fatalf("Agent navigation chose %q with query %q", ph.w.section, ph.w.query)
 	}
-	for _, label := range []string{prefTitle("agentServers"), prefTitle("agentRolePresets"), locales.PrefsAgentAdd(), locales.PrefsRoleAdd()} {
+	for _, label := range []string{prefTitle("agentServers"), locales.PrefsAgentAdd()} {
 		if !ph.pt.HasText(label) {
 			t.Errorf("Agent settings without plugins omitted %q", label)
 		}
@@ -55,13 +55,22 @@ func TestPrefsAgentSectionNavigation(t *testing.T) {
 		t.Error("Agent settings still offers the separate custom role editor")
 	}
 	prefsAgentClick(t, ph, prefSection(settings.CatPlugins))
-	if ph.w.section != settings.CatPlugins || !ph.pt.HasText(prefTitle("formatters")) {
-		t.Fatal("Plugins navigation lost its own settings")
+	if ph.w.section != settings.CatPlugins || ph.pt.HasText(prefTitle("formatters")) || !ph.pt.HasText(locales.PluginsNotStarted()) {
+		t.Fatal("Plugins should show plugin status without editor formatting settings")
 	}
 	for _, label := range []string{prefTitle("agentServers"), prefTitle("agentRolePresets"), locales.PrefsAgentAdd()} {
 		if ph.pt.HasText(label) {
 			t.Errorf("Plugins still contains Agent control %q", label)
 		}
+	}
+	prefsAgentClick(t, ph, prefSection(settings.CatEditor))
+	prefsAgentClick(t, ph, locales.PrefTabFormatting())
+	if !ph.pt.HasText(prefTitle("formatters")) || !ph.pt.HasText(prefTitle("formatOnSave")) {
+		t.Fatal("Editor missing formatting controls")
+	}
+	prefsAgentClick(t, ph, prefSection(settings.CatBots))
+	if !ph.pt.HasText(prefTitle("agentRolePresets")) || !ph.pt.HasText(locales.PrefsRoleAdd()) {
+		t.Fatal("Bot missing role controls")
 	}
 	prefsAgentClick(t, ph, prefSection(settings.CatAgent))
 	prefsAgentClick(t, ph, locales.PrefsAgentAdd())
@@ -72,12 +81,12 @@ func TestPrefsAgentSectionNavigation(t *testing.T) {
 
 func TestPrefsExposeRoundtableDefaults(t *testing.T) {
 	ph := newPrefsHarness(t)
-	ph.w.section, ph.w.query = settings.CatAgent, ""
+	ph.w.section, ph.w.query = settings.CatBotGroup, ""
 	ph.pt.SetSize(940, 1600)
 	ph.frames()
 	for _, key := range []string{"roundtableAnnouncement", "roundtableAutoRoundLimit"} {
-		if !ph.pt.HasText(prefTitle(key)) {
-			t.Errorf("Agent settings omit %q", prefTitle(key))
+		if _, found := ph.pt.Find(prefTitle(key)); !found {
+			t.Errorf("Bot group settings omit %q", prefTitle(key))
 		}
 	}
 }
@@ -96,7 +105,7 @@ func TestPrefsAgentActionsFitWindow(t *testing.T) {
 		var first, last ui.Rect
 		for index, label := range labels {
 			bounds, found := ph.pt.Find(label)
-			if !found || bounds.H < 28 || bounds.W > 190 || bounds.X < prefsSidebarW || bounds.X+bounds.W > float32(width) {
+			if !found || bounds.H < settingsControlHeight || bounds.W > 190 || bounds.X < prefsSidebarW || bounds.X+bounds.W > float32(width) {
 				t.Fatalf("settings action %q in a %d-wide window: %v", label, width, bounds)
 			}
 			if index == 0 {
@@ -122,11 +131,16 @@ func TestPrefsAgentSearchAndChangedCounts(t *testing.T) {
 	w := ph.w
 	agentGroup, pluginGroup := prefGroupOf(settings.CatAgent), prefGroupOf(settings.CatPlugins)
 	agentBefore, pluginBefore := w.changedInGroup(agentGroup, nil), w.changedInGroup(pluginGroup, nil)
+	botGroup := prefGroupOf(settings.CatBots)
+	botBefore := w.changedInGroup(botGroup, nil)
 	w.set("agentServers", json.RawMessage(`{"local":{"name":"Local Agent","command":"never-start-this-agent"}}`))
 	w.set("agentRoles", json.RawMessage(`{"Reviewer":{"agent":"local","model":"review-model"}}`))
 	w.set("agentRolePresets", json.RawMessage(`{"review":{"agent":"local"}}`))
-	if got := w.changedInGroup(agentGroup, nil); got != agentBefore+2 {
-		t.Errorf("Agent has %d changes, want %d", got, agentBefore+2)
+	if got := w.changedInGroup(agentGroup, nil); got != agentBefore+1 {
+		t.Errorf("Agent has %d changes, want %d", got, agentBefore+1)
+	}
+	if got := w.changedInGroup(botGroup, nil); got != botBefore+1 {
+		t.Errorf("Bot has %d changes, want %d", got, botBefore+1)
 	}
 	if got := w.changedInGroup(pluginGroup, nil); got != pluginBefore {
 		t.Errorf("Agent configuration changed the Plugins count from %d to %d", pluginBefore, got)
@@ -137,12 +151,13 @@ func TestPrefsAgentSearchAndChangedCounts(t *testing.T) {
 	if slices.ContainsFunc(fields, func(f settings.Field) bool { return f.Key == "agentRoles" }) {
 		t.Fatal("global search still exposes the separate custom role editor")
 	}
-	for _, key := range []string{"agentServers", "agentRolePresets"} {
-		if !slices.ContainsFunc(fields, func(f settings.Field) bool { return f.Key == key && f.Category == settings.CatAgent }) {
-			t.Errorf("global search omitted %s from Agent: %+v", key, fields)
+	for key, category := range map[string]string{"agentServers": settings.CatAgent, "agentRolePresets": settings.CatBots} {
+		found := slices.ContainsFunc(fields, func(f settings.Field) bool { return f.Key == key && f.Category == category })
+		if found != agentCapabilityEnabled {
+			t.Errorf("global search found %s in %s = %t, want %t", key, category, found, agentCapabilityEnabled)
 		}
-		if !ph.pt.HasText(prefTitle(key)) {
-			t.Errorf("global search did not render %s", key)
+		if rendered := ph.pt.HasText(prefTitle(key)); rendered != agentCapabilityEnabled {
+			t.Errorf("global search rendered %s = %t, want %t", key, rendered, agentCapabilityEnabled)
 		}
 	}
 }
@@ -388,7 +403,13 @@ func TestPrefsAgentPluginListUsesEffectiveRegistrations(t *testing.T) {
 	if ph.pt.HasText("Plugin Agent") || !ph.pt.HasText("Local override") || !ph.pt.HasText(locales.PrefsAgentOverridesPlugin()) {
 		t.Fatal("local override did not replace the plugin row")
 	}
-	prefsAgentClick(t, ph, locales.PrefsAgentRemove()+": Local override")
+	if err := ph.pt.Click("… Local override"); err != nil {
+		t.Fatal(err)
+	}
+	if err := ph.pt.ChooseMenuItem(locales.PrefsAgentRemove()); err != nil {
+		t.Fatal(err)
+	}
+	ph.frames()
 	if !ph.pt.HasText("Plugin Agent") || len(ph.m.s.AgentServers) != 0 {
 		t.Fatal("removing an override did not reveal the underlying plugin registration")
 	}

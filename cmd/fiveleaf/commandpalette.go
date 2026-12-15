@@ -7,6 +7,7 @@ import (
 	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
 	"github.com/smallnest/uix/components/kbd"
+	uiicons "github.com/smallnest/uix/components/lucide"
 
 	"fiveleaf/internal/workspace"
 	"fiveleaf/locales"
@@ -336,7 +337,7 @@ func (a *app) commandResults(c *ui.Context, entries []paletteEntry, browsing, na
 	q, p := &a.quick, a.pal
 	metrics := p.metricsOr()
 	mark, muted := a.quickListColors(c)
-	rowHeight, headingHeight := metrics.control+metrics.gap, metrics.row+metrics.gap
+	rowHeight, headingHeight := max(40, metrics.control+metrics.pad), metrics.row+metrics.gap
 	items := make([]string, len(q.results))
 	headings := map[int]string{}
 	lastGroup := ""
@@ -373,6 +374,20 @@ func (a *app) commandResults(c *ui.Context, entries []paletteEntry, browsing, na
 			a.pickerSection(c, heading)
 		}
 		a.quickResultRow(c, index, entry.title, heightFor(entry), mark, choose, func() {
+			icon := iconCommand
+			switch {
+			case strings.Contains(strings.ToLower(entry.id), "terminal"):
+				icon = uiicons.Terminal()
+			case strings.HasPrefix(entry.id, "git."):
+				icon = iconBranch
+			case strings.HasPrefix(entry.id, "agent."):
+				icon = iconSparkles
+			case strings.HasPrefix(entry.id, "file."):
+				icon = iconFolder
+			case strings.HasPrefix(entry.id, "edit.find"):
+				icon = iconSearch
+			}
+			ui.Icon(c, icon).FontSize(16).TextColor(p.accent).Shrink(0)
 			a.commandRow(c, entry, match.Positions, showGroup(entry), narrow, mark, muted)
 		})
 	})

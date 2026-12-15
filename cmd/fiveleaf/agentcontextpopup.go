@@ -6,6 +6,7 @@ import (
 	"fiveleaf/internal/acp"
 	"fiveleaf/locales"
 	"github.com/egoist/mygo/ui"
+	uiicons "github.com/smallnest/uix/components/lucide"
 )
 
 func agentContextCompactionFraction(snapshot agentContextSnapshot) (float32, bool) {
@@ -41,6 +42,10 @@ func agentContextCategoryLabel(kind string) string {
 		return locales.AgentContextBuiltinTools()
 	case "custom_tools":
 		return locales.AgentContextCustomTools()
+	case "schemas":
+		return locales.AgentContextSchemas()
+	case "messages":
+		return locales.AgentContextMessagesTotal()
 	case "user":
 		return locales.AgentContextUserMessages()
 	case "assistant":
@@ -62,9 +67,9 @@ func agentContextCategoryColor(p *palette, kind string) ui.Color {
 		return p.accent
 	case "skills":
 		return p.addedFg
-	case "builtin_tools", "tool_calls":
+	case "builtin_tools", "tool_calls", "schemas":
 		return p.modifiedFg
-	case "custom_tools", "thinking":
+	case "custom_tools", "thinking", "messages":
 		return legible(p.ansi[5], p.dark, p.surface)
 	case "assistant":
 		return p.text
@@ -76,25 +81,42 @@ func agentContextCategoryColor(p *palette, kind string) ui.Color {
 }
 
 func agentContextCategoryRows(snapshot agentContextSnapshot) []agentContextCategory {
-	kinds := []string{"system", "instructions", "skills", "builtin_tools", "custom_tools", "user", "assistant", "thinking", "tool_calls", "tool_output"}
-	rows := make([]agentContextCategory, 0, len(kinds)+1)
-	for _, kind := range kinds {
-		row := agentContextCategory{kind: kind}
-		for _, category := range snapshot.categories {
-			if category.kind == kind {
-				row = category
-				break
-			}
-		}
-		rows = append(rows, row)
-	}
+	var rows []agentContextCategory
 	for _, category := range snapshot.categories {
-		if category.kind == "unattributed" && category.known && category.tokens > 0 {
+		if category.known && category.tokens > 0 {
 			rows = append(rows, category)
-			break
 		}
 	}
 	return rows
+}
+
+func agentCategoryIcon(kind string) *ui.SVG {
+	switch kind {
+	case "system":
+		return uiicons.Cpu()
+	case "instructions":
+		return uiicons.FileText()
+	case "skills":
+		return uiicons.Sparkles()
+	case "schemas", "builtin_tools":
+		return uiicons.Wrench()
+	case "custom_tools":
+		return uiicons.Puzzle()
+	case "user":
+		return uiicons.User()
+	case "assistant":
+		return uiicons.Bot()
+	case "messages":
+		return uiicons.Layers()
+	case "thinking":
+		return uiicons.Brain()
+	case "tool_calls":
+		return uiicons.Command()
+	case "tool_output":
+		return uiicons.Terminal()
+	default:
+		return uiicons.Ellipsis()
+	}
 }
 
 func agentContextPart(tokens, size int) string {
@@ -122,13 +144,17 @@ func (a *app) agentContextPopup(c *ui.Context, s *agentChat, snapshot agentConte
 	width := min(float32(680), max(0, windowWidth-2*m.inset))
 	height := max(0, windowHeight-2*m.inset)
 	headerHeight, footerHeight := m.control+2*m.inset, m.control+2*m.pad
-	ui.DialogBase(c.Key("agent-context-details"), &s.contextDetailsOpen, func(backdrop, panel ui.Element) {
+	ui.DialogBase(c.Key("agent-context-details").Key(s), &s.contextDetailsOpen, func(backdrop, panel ui.Element) {
+		if panel.Shortcut(0, ui.KeyEscape) {
+			s.contextDetailsOpen = false
+		}
 		backdrop.Background(ui.RGBA(0, 0, 0, 0.28))
 		a.floating(c, panel.Column().Width(width).MaxHeight(height).Radius(m.radiusCard+m.pad), true).
 			Label(locales.AgentContextDetails()).Clip()
 		panel.Children(func() {
 			ui.Row(c.Key("title")).FillWidth().MinWidth(0).MinHeight(headerHeight).Shrink(0).Padding(m.inset, 2*m.inset).Gap(m.gap).
 				AlignItems(ui.Center).Children(func() {
+				ui.Icon(c, uiicons.ChartPie()).FontSize(m.textTitle + m.gap).TextColor(p.accent).Shrink(0)
 				ui.Text(c, locales.AgentContext()).FontSize(m.textTitle + m.gap/2).FontWeight(m.weightMedium).TextColor(p.text).Shrink(0)
 				if snapshot.model != "" {
 					ui.Text(c, "· "+snapshot.model).FontSize(m.textTitle + m.gap/2).TextColor(p.muted).SingleLine().Grow(1).MinWidth(0).Tooltip(snapshot.model)
@@ -137,64 +163,7 @@ func (a *app) agentContextPopup(c *ui.Context, s *agentChat, snapshot agentConte
 			ui.Box(c).FillWidth().Height(1).Shrink(0).Background(p.border)
 			ui.Scroll(c.Key("context-breakdown")).FillWidth().MinWidth(0).MinHeight(0).
 				MaxHeight(max(0, height-headerHeight-footerHeight-2)).Padding(m.inset, 2*m.inset).Gap(m.inset).Children(func() {
-				a.agentContextSummary(c, snapshot, width)
-				ui.Box(c.Key("segments")).FillWidth().Height(m.gap*2).Shrink(0).Margin(m.gap, 0).Draw(func(pt *ui.Painter, r ui.Rect) {
-					a.paintAgentContextSegments(pt, r, snapshot)
-				})
-				ui.Column(c.Key("categories")).FillWidth().MinWidth(0).Gap(m.gap / 2).Children(func() {
-					for _, category := range agentContextCategoryRows(snapshot) {
-						label := agentContextCategoryLabel(category.kind)
-						detail, tooltip := locales.AgentContextUnreported(), locales.AgentContextUnreported()
-						if snapshot.known && category.known && category.tokens >= 0 && snapshot.size > 0 {
-							detail = agentContextPart(category.tokens, snapshot.size)
-							tooltip = locales.AgentContextUsage(strconv.Itoa(category.tokens), strconv.Itoa(snapshot.size))
-						}
-						a.agentContextDetailRow(c.Key(category.kind), label, detail, tooltip, agentContextCategoryColor(p, category.kind), false, false)
-					}
-					free := locales.AgentContextUnreported()
-					freeTip := free
-					if snapshot.known && snapshot.size > 0 {
-						free = agentContextPart(max(0, snapshot.size-snapshot.used), snapshot.size)
-						freeTip = locales.AgentContextUsage(strconv.Itoa(max(0, snapshot.size-snapshot.used)), strconv.Itoa(snapshot.size))
-					}
-					a.agentContextDetailRow(c.Key("free"), locales.AgentContextFreeSpace(), free, freeTip, p.muted, false, true)
-				})
-				ui.Box(c).FillWidth().Height(1).Shrink(0).Background(p.border)
-				ui.Column(c.Key("compaction")).FillWidth().MinWidth(0).Gap(m.gap).Children(func() {
-					if status := agentContextCompactionStatusLabel(snapshot.compactionStatus); status != "" {
-						a.agentContextDetailRow(c.Key("status"), locales.AgentContextCompactionStatus(), status, status, p.muted, false, false)
-						return
-					}
-					buffer := locales.AgentContextUnreported()
-					bufferTip := buffer
-					if _, ok := agentContextCompactionFraction(snapshot); ok {
-						reserved := snapshot.size - max(0, min(snapshot.compactAt, snapshot.size))
-						buffer = agentContextPart(reserved, snapshot.size)
-						bufferTip = locales.AgentContextUsage(strconv.Itoa(reserved), strconv.Itoa(snapshot.size)) + "\n" + locales.AgentContextReserveHint()
-					} else if snapshot.compactionKnown && !snapshot.compactionEnabled {
-						buffer = locales.AgentContextCompactionDisabled()
-						bufferTip = buffer
-					}
-					a.agentContextDetailRow(c.Key("buffer"), locales.AgentContextCompactBuffer(), buffer, bufferTip, p.modifiedFg, true, false)
-					if snapshot.compactionKnown && snapshot.compactionEnabled {
-						ui.Text(c, locales.AgentContextReserveHint()).FontSize(m.textSmall).TextColor(p.muted).FillWidth().MinWidth(0)
-					}
-				})
-				if snapshot.estimated {
-					ui.Text(c, locales.AgentContextEstimated()).FontSize(m.textSmall).TextColor(p.muted).FillWidth().MinWidth(0)
-				} else if snapshot.known {
-					for _, category := range agentContextCategoryRows(snapshot) {
-						if !category.known {
-							ui.Text(c, locales.AgentContextBreakdownUnavailable()).FontSize(m.textSmall).TextColor(p.muted).FillWidth().MinWidth(0)
-							break
-						}
-					}
-				} else {
-					ui.Text(c, locales.AgentContextUnavailable()).FontSize(m.textSmall).TextColor(p.muted).FillWidth().MinWidth(0)
-				}
-				if snapshot.compactionKnown {
-					ui.Text(c, locales.AgentContextCompactionHint()).FontSize(m.textSmall).TextColor(p.muted).FillWidth().MinWidth(0)
-				}
+				a.agentContextInsights(c, s, snapshot, width)
 			})
 			ui.Box(c).FillWidth().Height(1).Shrink(0).Background(p.border)
 			ui.Row(c.Key("footer")).FillWidth().MinHeight(footerHeight).Shrink(0).Padding(m.pad, 2*m.inset).Justify(ui.End).Children(func() {
@@ -206,10 +175,92 @@ func (a *app) agentContextPopup(c *ui.Context, s *agentChat, snapshot agentConte
 	})
 }
 
+func (a *app) agentContextInsights(c *ui.Context, chat *agentChat, snapshot agentContextSnapshot, width float32) {
+	palette, metrics := a.pal, a.pal.metricsOr()
+	note := func(text string) {
+		ui.Text(c, text).FontSize(metrics.textSmall).TextColor(palette.muted).FillWidth().MinWidth(0)
+	}
+	divider := func() { ui.Box(c).FillWidth().Height(1).Shrink(0).Background(palette.border) }
+	heading := func(label, value string) {
+		ui.Row(c).FillWidth().MinWidth(0).Gap(metrics.pad).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, label).FontWeight(metrics.weightBold).FontSize(metrics.textTitle).TextColor(palette.text).Grow(1).MinWidth(0)
+			if value != "" {
+				ui.Text(c, value).FontSize(metrics.textTitle).FontFeatures("tnum").TextColor(palette.text).MinWidth(0)
+			}
+		})
+	}
+	if snapshot.known && snapshot.size > 0 {
+		a.agentContextSummary(c, snapshot, width)
+		ui.Box(c.Key("segments")).FillWidth().Height(metrics.gap * 2).Shrink(0).Draw(func(pt *ui.Painter, rect ui.Rect) {
+			a.paintAgentContextSegments(pt, rect, snapshot)
+		})
+		rows := agentContextCategoryRows(snapshot)
+		if len(rows) > 0 {
+			heading(locales.AgentContextComposition(), "")
+		}
+		ui.Column(c.Key("categories")).FillWidth().MinWidth(0).Children(func() {
+			for _, category := range rows {
+				detail := agentContextPart(category.tokens, snapshot.size)
+				if snapshot.projected {
+					detail = "≈" + agentContextTokenCount(category.tokens) + " tok"
+				}
+				a.agentContextDetailRow(c.Key(category.kind), agentCategoryIcon(category.kind), agentContextCategoryLabel(category.kind), detail, agentContextCategoryColor(palette, category.kind))
+			}
+			free := agentContextPart(max(0, snapshot.size-snapshot.used), snapshot.size)
+			a.agentContextDetailRow(c.Key("free"), uiicons.HardDrive(), locales.AgentContextFreeSpace(), free, palette.muted)
+		})
+		switch {
+		case snapshot.projected:
+			note(locales.AgentContextProjection())
+		case snapshot.estimated:
+			note(locales.AgentContextEstimated())
+		case len(rows) == 1 && rows[0].kind == "unattributed":
+			note(locales.AgentContextBreakdownUnavailable())
+		}
+	} else {
+		note(locales.AgentContextUnavailable())
+	}
+	usage := chat.usage
+	if usage.total > 0 {
+		divider()
+		heading(locales.AgentChatTotals(), agentContextTokenCount(usage.total)+" tok")
+		ui.Column(c.Key("reported-usage")).FillWidth().MinWidth(0).Children(func() {
+			row := func(icon *ui.SVG, label string, count int) {
+				a.agentContextDetailRow(c, icon, label, agentContextTokenCount(count), palette.muted)
+			}
+			row(uiicons.ArrowDownLeft(), locales.AgentUsageInput(), usage.input)
+			row(uiicons.ArrowUpRight(), locales.AgentUsageOutput(), usage.output)
+			if usage.hasThought {
+				row(uiicons.Brain(), locales.AgentUsageThought(), usage.thought)
+			}
+			if usage.cacheInput > 0 {
+				detail := agentContextTokenCount(usage.cacheRead) + " · " + usage.cacheHit()
+				a.agentContextDetailRow(c, uiicons.Database(), locales.AgentUsageCacheRead(), detail, palette.addedFg)
+			}
+			if usage.hasWrites {
+				row(uiicons.Inbox(), locales.AgentUsageCacheWrite(), usage.written)
+			}
+		})
+	}
+	if chat.contextUsage != nil && chat.contextUsage.Cost.Currency != "" {
+		cost := chat.contextUsage.Cost
+		a.agentContextDetailRow(c.Key("cost"), uiicons.Coins(), locales.AgentUsageCost(), cost.Currency+" "+strconv.FormatFloat(cost.Amount, 'f', -1, 64), palette.muted)
+	}
+	if status := agentContextCompactionStatusLabel(snapshot.compactionStatus); status != "" {
+		divider()
+		a.agentContextDetailRow(c.Key("status"), uiicons.RefreshCw(), locales.AgentContextCompactionStatus(), status, palette.muted)
+	} else if _, ok := agentContextCompactionFraction(snapshot); ok {
+		divider()
+		reserved := snapshot.size - max(0, min(snapshot.compactAt, snapshot.size))
+		a.agentContextDetailRow(c.Key("buffer"), uiicons.Layers(), locales.AgentContextCompactBuffer(), agentContextPart(reserved, snapshot.size), palette.modifiedFg)
+		note(locales.AgentContextReserveHint() + " " + locales.AgentContextCompactionHint())
+	}
+}
+
 func (a *app) agentContextSummary(c *ui.Context, snapshot agentContextSnapshot, width float32) {
 	p, m := a.pal, a.pal.metricsOr()
 	used, summary := "—", locales.AgentContextUnreported()
-	remaining := locales.AgentContextCompactionUnavailable()
+	remaining := ""
 	if snapshot.known && snapshot.size > 0 {
 		used = agentContextTokenCount(snapshot.used)
 		summary = locales.AgentContextUsageSummary(agentContextTokenCount(snapshot.size), agentContextPercentage(acp.UsageState{Used: snapshot.used, Size: snapshot.size}))
@@ -233,6 +284,9 @@ func (a *app) agentContextSummary(c *ui.Context, snapshot agentContextSnapshot, 
 			ui.Text(c, used).FontSize(m.textTitle * 2.8).FontFeatures("tnum").FontWeight(m.weightBold).TextColor(p.text).Shrink(0)
 			ui.Text(c, summary).FontSize(m.textSmall).FontFeatures("tnum").TextColor(p.muted).MinWidth(0).Shrink(1)
 		})
+		if remaining == "" {
+			return
+		}
 		if width >= 520 {
 			ui.Spacer(c).MinWidth(0)
 		}
@@ -240,19 +294,10 @@ func (a *app) agentContextSummary(c *ui.Context, snapshot agentContextSnapshot, 
 	})
 }
 
-func (a *app) agentContextDetailRow(c *ui.Context, label, detail, tooltip string, color ui.Color, striped, outlined bool) {
+func (a *app) agentContextDetailRow(c *ui.Context, icon *ui.SVG, label, detail string, color ui.Color) {
 	p, m := a.pal, a.pal.metricsOr()
-	ui.Row(c).FillWidth().MinWidth(0).MinHeight(m.row + m.gap).Gap(m.gap * 2).AlignItems(ui.Center).Tooltip(tooltip).Children(func() {
-		ui.Box(c).Size(m.gap*2, m.gap*2).Shrink(0).Draw(func(pt *ui.Painter, r ui.Rect) {
-			switch {
-			case striped:
-				paintAgentContextStripes(pt, r, color, m.gap)
-			case outlined:
-				pt.Stroke(r, color, 1, 1)
-			default:
-				pt.Fill(r, color, 1)
-			}
-		})
+	ui.Row(c).FillWidth().MinWidth(0).MinHeight(m.row + m.gap).Gap(m.gap * 2).AlignItems(ui.Center).Tooltip(label + " · " + detail).Children(func() {
+		ui.Icon(c, icon).FontSize(m.textBody + 2).TextColor(color).Shrink(0)
 		ui.Text(c, label).FontSize(m.textBody).TextColor(p.text).Grow(1).MinWidth(0)
 		ui.Text(c, detail).FontSize(m.textSmall).FontFeatures("tnum").TextColor(p.muted).MinWidth(0).Shrink(1)
 	})
@@ -270,6 +315,10 @@ func (a *app) paintAgentContextSegments(pt *ui.Painter, r ui.Rect, snapshot agen
 			paintAgentContextStripes(pt, reserve, p.modifiedFg, m.gap)
 		}
 		used := min(max(snapshot.used, 0), snapshot.size)
+		if snapshot.projected {
+			pt.Fill(ui.Rect{X: r.X, Y: r.Y, W: r.W * float32(float64(used)/float64(snapshot.size)), H: r.H}, p.accent, 0)
+			return
+		}
 		pt.Fill(ui.Rect{X: r.X, Y: r.Y, W: r.W * float32(float64(used)/float64(snapshot.size)), H: r.H}, p.faint, 0)
 		filled := 0
 		for _, category := range snapshot.categories {

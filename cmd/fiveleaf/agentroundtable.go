@@ -400,14 +400,27 @@ func cliAgentAdapter(root string, provider agentProvider) *roundtable.CLIAdapter
 		PromptArgument: server.PromptArgument}
 }
 
-func (a *app) adapterFor(p agentProvider, m *agentMeeting, model string) roundtable.Adapter {
+func (a *app) adapterFor(p agentProvider, m *agentMeeting, role settings.AgentRole) roundtable.Adapter {
 	if !agentCapabilityEnabled {
 		return roundtable.AdapterFunc(func(context.Context, []roundtable.Message) (roundtable.Message, error) {
 			return roundtable.Message{}, errors.New("Agent capabilities are disabled")
 		})
 	}
 	root := a.root
+	model := role.Model
+	permission := ""
+	if m != nil {
+		role.ReadOnly = role.ReadOnly || a.settings.AgentDefaultPermission == "read-only"
+	}
+	if role.ReadOnly {
+		permission = "read-only"
+	}
 	if p.config.EffectiveProtocol() == "cli" {
+		if role.ReadOnly || role.Thinking != "" || permission == "read-only" {
+			return roundtable.AdapterFunc(func(context.Context, []roundtable.Message) (roundtable.Message, error) {
+				return roundtable.Message{}, errors.New(locales.BotRuntimeUnsupported())
+			})
+		}
 		return cliAgentAdapter(root, p)
 	}
 	return roundtable.AdapterFunc(func(ctx context.Context, messages []roundtable.Message) (roundtable.Message, error) {
@@ -417,7 +430,7 @@ func (a *app) adapterFor(p agentProvider, m *agentMeeting, model string) roundta
 		call, cancel := context.WithCancel(ctx)
 		defer cancel()
 		replyTimeout := p.config.ReplyTimeoutSeconds()
-		s := &agentChat{agentTarget: agentTarget{provider: p.id}, generation: 1, busy: true, connected: &p}
+		s := &agentChat{agentTarget: agentTarget{provider: p.id}, generation: 1, busy: true, connected: &p, connectedRole: &role, defaultPermission: permission}
 		h := &meetingACPHandler{agentHandler: &agentHandler{app: a, chat: s, root: root, generation: s.generation, meeting: true, meetingLife: call}}
 		if roundtable.TaskID(call) != "" {
 			h.toolChanged = func(tool *agentTool) {
@@ -462,7 +475,7 @@ func (a *app) adapterFor(p agentProvider, m *agentMeeting, model string) roundta
 			s.generation++
 			a.gitChanged()
 		})
-		client, err := acp.Start(call, agentACPConfig(p), root, h)
+		client, err := acp.Start(call, chatPermissionConfig(agentACPConfig(p), permission), root, h)
 		if err != nil {
 			return roundtable.Message{}, err
 		}
@@ -474,10 +487,16 @@ func (a *app) adapterFor(p agentProvider, m *agentMeeting, model string) roundta
 		if err != nil {
 			return roundtable.Message{}, err
 		}
+		if err := applyChatPermission(call, client, session, permission); err != nil {
+			return roundtable.Message{}, err
+		}
 		if model != "" {
 			if err := client.SetModel(call, string(session.SessionId), model); err != nil {
 				return roundtable.Message{}, err
 			}
+		}
+		if err := applyBotRuntime(call, client, string(session.SessionId), &role); err != nil {
+			return roundtable.Message{}, err
 		}
 		if err := h.onMain(call, func() error { a.acceptChatSession(s, session); return nil }); err != nil {
 			return roundtable.Message{}, err
@@ -605,11 +624,16 @@ func chatContext(s *agentChat) []roundtable.Message {
 	if s.continuation != nil {
 		handoff = s.continuation.context
 	}
+	if s.skipHistory {
+		n = 1
+		handoff = ""
+	}
 	limit := 100
 	if handoff != "" {
 		limit--
 	}
 	messages = messages[max(0, len(messages)-min(n, limit)):]
+	messages = roundtable.LimitHistory(messages, s.historyTokens)
 	// Also bound bytes: a handful of large code excerpts must not produce an
 	// unbounded subprocess prompt. Keep complete newest messages in order.
 	total, from := 0, len(messages)
@@ -648,14 +672,16 @@ func (a *app) sendCLIChat(s *agentChat, p agentProvider, role *settings.AgentRol
 	}
 	s.ctx, s.cancel = context.WithCancel(context.Background())
 	s.stageDetailSources()
-	s.busy, s.draft = true, ""
+	s.busy = true
 	s.pendingPrompt = text
 	s.turn++
+	s.turnStarted, s.turnFinished = time.Now(), time.Time{}
+	s.usage.beginTurn(len(s.tools))
 	s.messages = append(s.messages, &agentMessage{role: "user", text: text})
 	s.recordDetailSources()
 	ctx, messages := s.ctx, chatContext(s)
 	h := a.chatHandler(s)
-	adapter := a.adapterFor(effective, nil, "")
+	adapter := a.adapterFor(effective, nil, settings.AgentRole{})
 	go func() {
 		reply, err := adapter.Call(ctx, messages)
 		h.post(func() {
@@ -667,12 +693,23 @@ func (a *app) sendCLIChat(s *agentChat, p agentProvider, role *settings.AgentRol
 			case err != nil:
 				s.lastTask = agentTaskFailed
 				s.err = err.Error()
-				restoreChatDraft(s, text)
+				if s.pendingEdit == nil {
+					restoreChatDraft(s, text)
+				}
 			default:
 				s.lastTask = agentTaskCompleted
 				s.messages = append(s.messages, &agentMessage{role: "assistant", text: boundedAgentText(reply.Text)})
 			}
+			if s.pendingEdit != nil {
+				s.pendingEdit.busy = false
+				if err == nil {
+					s.pendingEdit.stop()
+				}
+				s.pendingEdit = nil
+			}
 			s.sources.pending = chatSourceDraft{}
+			s.turnFinished = time.Now()
+			h.workspace().recordInsight(s, acp.PromptResult{}, s.turnFinished.Sub(s.turnStarted))
 			h.workspace().gitChanged()
 		})
 	}()

@@ -26,6 +26,7 @@ type GraphNode struct {
 	MemoryNotes, MemoryTurns int
 	PlanStep                 string
 	Instance                 string
+	Parallel                 bool
 	Input, Text              string
 	Injection                *Injection
 }
@@ -42,6 +43,11 @@ type Graph struct {
 
 func BuildGraph(snapshot Snapshot) Graph {
 	return buildGraph(snapshot, false)
+}
+
+func BuildInteractionGraph(snapshot Snapshot) Graph {
+	snapshot.Plan = nil
+	return buildGraph(snapshot, true)
 }
 
 func BuildTaskGraph(snapshot Snapshot) Graph {
@@ -63,7 +69,7 @@ func buildGraph(snapshot Snapshot, includeTaskRecords bool) Graph {
 			Kind: GraphHandoff, Stage: task.Stage, Status: task.Status, Phase: task.PlaybookPhase, RoleID: task.RoleID,
 			Hop: message.Hop, Start: message.Time, End: task.Finished,
 			Tools: slices.Clone(task.Tools), MemoryNotes: task.MemoryNotes, MemoryTurns: task.MemoryTurns,
-			PlanStep: task.PlanStep, Instance: task.Instance,
+			PlanStep: task.PlanStep, Instance: task.Instance, Parallel: task.Playbook == PlaybookParallel,
 			Input: cmp.Or(snapshot.FullInputs[message.ID], task.Input), Text: message.Text,
 			Injection: task.Injection,
 		})
@@ -72,6 +78,9 @@ func buildGraph(snapshot Snapshot, includeTaskRecords bool) Graph {
 		add(message)
 	}
 	if includeTaskRecords {
+		for _, message := range snapshot.ParallelTasks {
+			add(message)
+		}
 		addMatchNodes(&graph, snapshot)
 		addGateNodes(&graph, snapshot)
 	}
@@ -93,6 +102,9 @@ func buildGraph(snapshot Snapshot, includeTaskRecords bool) Graph {
 			continue
 		}
 		previous := graph.Nodes[index-1]
+		if node.Parallel || previous.Parallel {
+			continue
+		}
 		startsLegacyTurn := node.TurnID == "" && node.Hop == 1
 		if previous.TurnID == node.TurnID && previous.AgentID != node.AgentID && !startsLegacyTurn {
 			graph.Edges = append(graph.Edges, GraphEdge{From: previous.ID, To: node.ID, Kind: GraphHandoff})
@@ -202,9 +214,14 @@ func (graph Graph) Elapsed() (time.Duration, bool) {
 	if len(graph.Nodes) == 0 {
 		return 0, false
 	}
-	end := graph.Nodes[len(graph.Nodes)-1].End
-	if end.IsZero() {
-		return 0, false
+	var end time.Time
+	for _, node := range graph.Nodes {
+		if node.End.IsZero() {
+			return 0, false
+		}
+		if node.End.After(end) {
+			end = node.End
+		}
 	}
 	return end.Sub(graph.Nodes[0].Start).Round(100 * time.Millisecond), true
 }

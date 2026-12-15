@@ -184,7 +184,7 @@ func TestLivePeerKeepsDiagramAndMathWhileTyping(t *testing.T) {
 				}
 				x, y := box.X+box.W/2, box.Y+box.H/2
 				hs.tt.Move(x, y)
-				if hs.tt.HasText(locales.OpenDiagram()) {
+				if hs.tt.HasText(locales.DiagramActions()) {
 					t.Fatal("stale diagram exposed its toolbar")
 				}
 				hs.tt.ClickAt(x, y)

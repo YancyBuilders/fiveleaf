@@ -240,6 +240,35 @@ func TestAgentTabTaskIconMotion(t *testing.T) {
 	}
 }
 
+func TestAgentTabSearchReadsOnlySelectedCompletion(t *testing.T) {
+	hs := agentWorkspaceHarness(t)
+	project := hs.a
+	first := project.agent
+	project.newChatPage()
+	second := project.agent
+	hs.settle()
+	first.lastTask = agentTaskCompleted
+	first.taskReceipt = project.rememberNotice("Agent", ui.Toast{Type: "success"})
+	second.taskReceipt = project.rememberNotice("Agent", ui.Toast{Type: "approval"})
+	hs.settle()
+	if !first.taskReceipt.unread() {
+		t.Fatal("background completion marked read")
+	}
+	if err := hs.tt.Click(locales.TabSearchOpen()); err != nil {
+		t.Fatal(err)
+	}
+	hs.settle()
+	items := project.pluginPick.items
+	if len(items) != 2 || items[1].Label != items[0].Label+" 2" {
+		t.Fatalf("expected distinct chat labels: %v", items)
+	}
+	project.closePluginPicker(0)
+	hs.settle()
+	if project.agent != first || first.taskReceipt.unread() || !second.taskReceipt.unread() || first.taskState() != agentTaskCompleted {
+		t.Fatal("selecting a completion must clear only its receipt and preserve the result")
+	}
+}
+
 func TestAgentTaskNoticesFollowBackgroundChat(t *testing.T) {
 	hs := agentWorkspaceHarness(t)
 	workspace, tester := hs.a, hs.tt

@@ -22,6 +22,7 @@ type agentMenuOrigin struct {
 	tree     *workspace.Tree
 	root     string
 	launcher bool
+	card     bool
 }
 
 func (origin agentMenuOrigin) valid(a *app) bool {
@@ -59,6 +60,19 @@ func (a *app) chooseMenuAgent(origin agentMenuOrigin, id string) {
 	if !origin.valid(a) || !slices.ContainsFunc(a.agentProviders(), func(provider agentProvider) bool {
 		return provider.id == id && !provider.config.Disabled
 	}) {
+		return
+	}
+	if origin.card && origin.chat.showsAgentChoices() {
+		target := agentTarget{provider: id}
+		chat := a.chatTargetState(origin.chat, target)
+		if chat == nil {
+			chat = &agentChat{agentTarget: target, group: origin.chat.group, contextMessages: 10}
+		}
+		moveNewChatDraft(origin.chat, chat)
+		chat.focusNext = true
+		if chat != origin.chat {
+			a.selectChat(origin.chat, chat)
+		}
 		return
 	}
 	a.selectChatAgent(origin.chat, id)

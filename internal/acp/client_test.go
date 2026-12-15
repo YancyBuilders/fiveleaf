@@ -130,6 +130,87 @@ func TestACPStdioConversation(t *testing.T) {
 	}
 }
 
+func TestACPNestedSubagentUpdatesStayOnTheParentChat(t *testing.T) {
+	handler := &testHandler{}
+	client, ctx := startTestClient(t, "subagent", handler)
+	session := readyTestSession(t, client, ctx)
+	if _, err := client.Prompt(ctx, session, []ContentBlock{TextBlock("delegate")}); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.subagent("session-1:subagent:review", []byte(`{"update":{"sessionUpdate":"subagent_update","sessionId":"nested","title":"Inspect"}}`)); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.sessionMessage("nested", []byte(`{"update":{"content":[{"type":"text","text":"nested result"}]}}`)); err != nil {
+		t.Fatal(err)
+	}
+	handler.mu.Lock()
+	defer handler.mu.Unlock()
+	last := handler.updates[len(handler.updates)-1]
+	if string(last.SessionId) != session || last.Meta["fiveleaf_subagent"] != "nested" || last.Update.AgentMessageChunk == nil {
+		t.Fatalf("nested result did not reach its own row on the parent chat: %+v", last)
+	}
+}
+
+func TestACPSubagentAncestryAndEarlyChildRouting(test *testing.T) {
+	handler := &testHandler{}
+	client := &Client{
+		ctx: context.Background(), handler: handler,
+		sessions:        map[string]*sessionState{"root": {}, "other": {}},
+		pendingChildren: make(map[string][]Update),
+	}
+	announce := func(parent, child string) {
+		test.Helper()
+		raw := fmt.Sprintf(`{"update":{"sessionUpdate":"subagent_update","sessionId":%q}}`, child)
+		if err := client.subagent(parent, []byte(raw)); err != nil {
+			test.Fatal(err)
+		}
+	}
+	const leaf = "root:subagent:leaf"
+	if err := client.update(Update{SessionId: leaf, Update: sdk.SessionUpdate{
+		AgentMessageChunk: &sdk.SessionUpdateAgentMessageChunk{Content: sdk.TextBlock("early")},
+	}}); err != nil {
+		test.Fatal(err)
+	}
+	announce("root", "child")
+	announce("child", "nested")
+	announce("nested", leaf)
+	announce("nested", leaf)
+	announce("other", leaf)
+	announce("nested", "other")
+	if err := client.sessionMessage(leaf, []byte(`{"update":{"content":[{"type":"text","text":"late"}]}}`)); err != nil {
+		test.Fatal(err)
+	}
+	expected := []struct{ child, parent, text string }{
+		{child: "child"},
+		{child: "nested", parent: "child"},
+		{child: leaf, parent: "nested"},
+		{child: leaf, text: "early"},
+		{child: leaf, parent: "nested"},
+		{child: leaf, text: "late"},
+	}
+	if len(handler.updates) != len(expected) {
+		test.Fatalf("unexpected announcements or duplicate replay: %+v", handler.updates)
+	}
+	for index, update := range handler.updates {
+		want := expected[index]
+		if update.SessionId != "root" {
+			test.Fatalf("update %d reached %q", index, update.SessionId)
+		}
+		if want.text != "" {
+			chunk := update.Update.AgentMessageChunk
+			if update.Meta["fiveleaf_subagent"] != want.child || chunk == nil || chunk.Content.Text == nil || chunk.Content.Text.Text != want.text {
+				test.Fatalf("message %d lost its child: %+v", index, update)
+			}
+			continue
+		}
+		announcement, _ := update.Meta["update"].(map[string]any)
+		parent, found := update.Meta["fiveleaf_subagent_parent"].(string)
+		if announcement["sessionId"] != want.child || parent != want.parent || found != (want.parent != "") {
+			test.Fatalf("announcement %d lost its direct parent: %+v", index, update.Meta)
+		}
+	}
+}
+
 func TestACPSubagentUpdatesStayOnTheParentChat(t *testing.T) {
 	h := &testHandler{}
 	c, ctx := startTestClient(t, "subagent", h)

@@ -100,7 +100,7 @@ func TestAgentACPCompletedToolDetailsAndReasoning(t *testing.T) {
 		tool.expanded, tool.expansionSet = true, true
 	}
 	hs.settle()
-	if !hs.tt.HasText(commandText) || !hs.tt.HasText("printf fixture") {
+	if !hs.tt.HasText(strings.TrimSuffix(commandText, "\n")) || !hs.tt.HasText("printf fixture") {
 		t.Fatal("the completed command card did not show the input and streamed output")
 	}
 	if chat.tools[0].outputText() != commandText {
@@ -369,6 +369,48 @@ func TestAgentThoughtManualCollapseStaysClosedDuringStream(t *testing.T) {
 	agentOutputChunk(t, hs, "agent_thought_chunk", " More reasoning.")
 	if hs.tt.HasText("Reasoning body.") || hs.a.agent.messages[0].expanded {
 		t.Fatal("another streamed thinking chunk reopened a manually folded block")
+	}
+}
+
+func TestAgentThoughtHeaderTogglesAcrossRow(test *testing.T) {
+	for _, role := range []string{"thought", "thinking"} {
+		test.Run(role, func(test *testing.T) {
+			harness := newHarness(test, true)
+			agentViewFixture(harness)
+			workspace, chat := harness.a, harness.a.agent
+			workspace.settings.AgentSteps, workspace.settings.AgentStepCollapse = "verbose", "nextInput"
+			chat.turn = 1
+			message := &agentMessage{role: role, text: "Inspecting the order totals.", turn: chat.turn}
+			chat.messages = []*agentMessage{message, {role: "assistant", text: "Verified."}}
+			harness.settle()
+			header := harness.detailBounds(locales.AgentThought())
+			content := harness.detailBounds(message.text)
+			if !harness.tt.HasText(message.text) {
+				test.Fatal("expanded view lost the thought")
+			}
+			harness.tt.ClickAt(content.X+content.W-8, header.Y+header.H/2)
+			harness.settle()
+			if !message.expansionSet || message.expanded || harness.tt.HasText(message.text) || !harness.tt.HasText("Verified.") {
+				test.Fatal("clicking the thought row must hide the full text, including a one-line preview")
+			}
+			header = harness.detailBounds(locales.AgentThought())
+			harness.tt.ClickAt(header.X+header.W-8, header.Y+header.H/2)
+			harness.settle()
+			if !message.expanded || !harness.tt.HasText(message.text) {
+				test.Fatal("the disclosure arrow did not reopen the thought")
+			}
+			harness.tt.ClickAt(header.X+header.W/2, header.Y+header.H/2)
+			harness.settle()
+			if message.expanded || harness.tt.HasText(message.text) {
+				test.Fatal("the center of the thought header did not fold the thought")
+			}
+			chat.busy = true
+			message.text += " New text."
+			harness.settle()
+			if harness.tt.HasText(message.text) || message.expanded {
+				test.Fatal("the next update reopened a manually folded thought")
+			}
+		})
 	}
 }
 

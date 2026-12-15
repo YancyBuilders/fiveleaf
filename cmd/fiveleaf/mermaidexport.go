@@ -167,36 +167,32 @@ func (a *app) exportDiagram(d *mermaidDiagram, doc *document, n int, ext string)
 	})
 }
 
-// diagramExportMenu is the menu of a diagram's export button.
-func (a *app) diagramExportMenu(d *mermaidDiagram, doc *document, n int) func(m *ui.Menu) {
-	return func(m *ui.Menu) {
-		if m.Item(locales.ExportPNG()).Chosen() {
-			a.post(func() { a.exportDiagram(d, doc, n, "png") })
+func (a *app) diagramActions(ctx *ui.Context, from *viewer, block markdownBlock) {
+	button := a.iconButton(ctx.Key("diagram-actions"), iconMore, locales.DiagramActions(), false).Size(20, 20)
+	button.Menu(func(menu *ui.Menu) {
+		if menu.Item(locales.ShowSource()).Chosen() {
+			a.showDiagramSource(from, block)
 		}
-		if m.Item(locales.ExportSVG()).Chosen() {
-			a.post(func() { a.exportDiagram(d, doc, n, "svg") })
+		menu.Separator()
+		if menu.Item(locales.CopyCode()).Chosen() {
+			a.services.WriteClipboard(markdownRunsText(block.runs))
+			a.tell(note{message: locales.CopiedCode()})
 		}
-	}
-}
-
-// diagramButtons are the buttons that copy a diagram as an image and
-// export it, in a row of small buttons.
-func (a *app) diagramButtons(c *ui.Context, d *mermaidDiagram, doc *document, n int) {
-	if a.smallButton(c, iconImage, locales.CopyAsImage()) {
-		a.copyDiagramImage(d)
-	}
-	p := a.pal
-	label := locales.ExportDiagram()
-	b := ui.ButtonBase(c.Key(label)).Size(20, 20).Radius(4).Justify(ui.Center).AlignItems(ui.Center).Label(label).Tooltip(label)
-	col := p.muted
-	if b.Hovered() {
-		b.Background(p.hover)
-		col = p.text
-	}
-	b.Transition(revealFade)
-	pressPose(b)
-	b.Children(func() { ui.Icon(c, iconDownload).FontSize(13).TextColor(col) })
-	b.Menu(a.diagramExportMenu(d, doc, n))
+		if menu.Item(locales.CopyAsImage()).Chosen() {
+			a.copyDiagramImage(block.diagram)
+		}
+		menu.Separator()
+		export := func(extension string) {
+			number := a.diagramNumber(from, block.line)
+			a.post(func() { a.exportDiagram(block.diagram, from.doc, number, extension) })
+		}
+		if menu.Item(locales.ExportPNG()).Chosen() {
+			export("png")
+		}
+		if menu.Item(locales.ExportSVG()).Chosen() {
+			export("svg")
+		}
+	})
 }
 
 // activeDiagram is the diagram the palette's commands of diagrams act
@@ -219,12 +215,24 @@ func (a *app) activeDiagram() (*mermaidDiagram, *document, int) {
 func (a *app) diagramNumber(v *viewer, line int) int {
 	n := 0
 	if m := v.markdown; m != nil {
+		if m.liveKey != "" && v.doc.live != nil && v.doc.live.mapped != nil {
+			v.doc.live.mapped.eachBlock(0, m.liveStart, func(block *liveBlock) {
+				if block.start >= m.liveStart {
+					return
+				}
+				for _, item := range block.blocks {
+					if item.diagram != nil {
+						n++
+					}
+				}
+			})
+		}
 		for _, b := range m.blocks {
 			if b.diagram != nil {
 				n++
-			}
-			if b.line == line {
-				return max(n, 1)
+				if b.line == line {
+					return n
+				}
 			}
 		}
 	}

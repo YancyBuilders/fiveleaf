@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
 
@@ -73,7 +72,7 @@ func (a *app) crumbFile(c *ui.Context, col *column, t *colTab, name string) {
 	p := a.pal
 	m := p.metricsOr()
 	b := ui.ButtonBase(c.Key(fmt.Sprint("crumb-file:", t.id))).Height(crumbsH-6).Padding(0, 4).Margin(0, -4).Gap(m.gap).Radius(m.radius).
-		AlignItems(ui.Center).Shrink(1).MinWidth(24).Label(locales.SymbolLabel()).Tooltip(t.path())
+		AlignItems(ui.Center).Shrink(1).MinWidth(24).Label(locales.SymbolLabel()).Tooltip(a.withKey(locales.SymbolLabel(), "go.symbol") + "\n" + t.path())
 	if b.Hovered() {
 		b.Background(p.hover)
 	}
@@ -82,6 +81,9 @@ func (a *app) crumbFile(c *ui.Context, col *column, t *colTab, name string) {
 		icon, color := a.fileIcon(name)
 		iconThemeView(c, p, icon, color, 13)
 		ui.Text(c, name).FontSize(m.textBody).SingleLine().TextColor(p.text).Shrink(1).MinWidth(0)
+		if t.ed != nil {
+			ui.Icon(c, iconChevronDown).FontSize(11).TextColor(p.muted).Shrink(0)
+		}
 	})
 	if path := t.path(); path != "" && b.RightClicked() {
 		a.copyPath(path, false)
@@ -107,17 +109,13 @@ func (a *app) crumbsSymbolsMenu(m *ui.Menu, col *column, t *colTab) {
 	}
 	syms, _ := a.symbolsFor(t.ed)
 	if len(syms) == 0 {
-		m.Item(locales.SymbolNoMatches()).Disabled(true)
+		m.Item(outlineEmpty(t.ed)).Disabled(true)
 		return
 	}
-	for _, sym := range syms {
-		if m.Item(fmt.Sprintf("%s · %d", sym.Name, sym.Line+1)).Chosen() {
+	for index, sym := range syms {
+		if m.Item(fmt.Sprintf("%s · %d", t.ed.symbols.labels[index], sym.Line+1)).Chosen() {
 			a.activate(col, slices.Index(col.tabs, t), true)
-			a.editActive(func(d *editor) {
-				a.jumpToScope(d, sym.Line)
-				s, _ := d.buf.Snapshot().LineRange(sym.Line)
-				d.selectRange(s+sym.Col, s+sym.Col+utf8.RuneCountInString(sym.Name), false)
-			})()
+			a.navigateSymbol(t.ed, sym)
 		}
 	}
 }

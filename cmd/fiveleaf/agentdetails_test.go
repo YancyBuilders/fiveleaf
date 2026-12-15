@@ -207,6 +207,23 @@ func TestChatDetailsRepositoryDiff(t *testing.T) {
 	}
 }
 
+func TestChatDetailsReportedProjectPath(t *testing.T) {
+	hs := newHarness(t, true)
+	sizeChatWorkspace(hs, 1100)
+	agentViewFixture(hs)
+	hs.settle()
+	chat := hs.a.agent
+	path := hs.path("orders/east.txt")
+	chat.sources.updateTool(&agentTool{}, chatToolSources{locations: []chatDetailSource{{label: path}}})
+	hs.clickDetail(locales.AgentChatDetails())
+	if !hs.tt.HasText("orders/east.txt") || chat.detailSources()[0].label != path {
+		t.Fatal("reported project file should display its relative path and retain the original label")
+	}
+	if _, clickable := hs.tt.Find(locales.AgentChatOpenSource("orders/east.txt")); clickable {
+		t.Fatal("a reported location must not become a clickable attachment")
+	}
+}
+
 func TestChatDetailsAddExpandAndOpen(t *testing.T) {
 	hs := newHarness(t, false)
 	sizeChatWorkspace(hs, 1100)

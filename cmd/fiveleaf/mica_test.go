@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"fiveleaf/internal/settings"
+	"fiveleaf/locales"
 )
 
 // A small real view exercises the same material, surfaces and clock as the
@@ -184,6 +185,32 @@ func TestMicaWorkbenchOpacity(t *testing.T) {
 	// The sidebar's card stays opaque, so the menu never shows the desktop.
 	if alpha := hs.tt.Image().RGBAAt(100, 650).A; alpha != 255 {
 		t.Errorf("Mica sidebar card has alpha %d, want 255", alpha)
+	}
+}
+
+func TestMicaSidebarGroupHeaders(test *testing.T) {
+	fixture := newHarness(test, true)
+	fixture.gitRepo()
+	if err := os.WriteFile(fixture.path("new.go"), []byte("package main\n"), 0o644); err != nil {
+		test.Fatal(err)
+	}
+	app := fixture.a
+	app.settings.MicaEnabled, app.settings.MicaAnimation = true, false
+	app.settings.MicaIntensity, app.settings.MicaHue = 0.9, 175
+	app.settings.SidebarRight = false
+	app.showSourceControl()
+	fixture.settleGit()
+	before := micaSnapshot(fixture.tt)
+	app.settings.MicaHue = 315
+	fixture.settle()
+	after := fixture.tt.Image()
+	for _, label := range []string{locales.GroupUntracked(), locales.PanelRepository()} {
+		heading := fixture.detailBounds(app.pal.title(label))
+		row := int(heading.Y + heading.H/2)
+		column := int(app.window.SidebarWidth * 0.6)
+		if before.RGBAAt(column, row) == after.RGBAAt(column, row) {
+			test.Errorf("%q covers the sidebar material at (%d,%d)", label, column, row)
+		}
 	}
 }
 

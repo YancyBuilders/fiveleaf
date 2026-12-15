@@ -143,6 +143,19 @@ func TestDraggingATabIntoTheGap(t *testing.T) {
 	}
 }
 
+func TestCrowdedTabStripKeepsCloseButtonClickable(t *testing.T) {
+	harness, column, centerX, centerY := crowdedTabs(t)
+	first := column.tabs[0]
+	bottom := centerY + 6
+	harness.tt.Move(centerX, bottom)
+	harness.settle()
+	harness.tt.ClickAt(centerX, bottom)
+	harness.settle()
+	if remaining, _ := harness.a.locate(first); remaining != nil {
+		t.Fatal("the bottom of the close button did not close the tab on a crowded strip")
+	}
+}
+
 // A plain wheel scrolls the tab strip sideways, as browsers scroll their
 // tabs: the container scrolls sideways only, so the wheel's own way down
 // would leave it still.

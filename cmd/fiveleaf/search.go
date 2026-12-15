@@ -902,20 +902,12 @@ func (a *app) searchView(c *ui.Context, hovered bool) {
 	} else {
 		ui.Box(c.Key("search-activity")).Height(2)
 	}
-	ui.Column(c).Padding(0, 12, 6, 6).Gap(5).Children(func() {
-		ui.Row(c).Gap(2).AlignItems(ui.Stretch).Children(func() {
-			b := ui.ButtonBase(c.Key("toggle-replace")).Width(18).Radius(4).Justify(ui.Center).AlignItems(ui.Center).
-				Label(locales.SearchToggleReplace()).Tooltip(a.withKey(locales.SearchToggleReplace(), "edit.replaceInFiles"))
-			if b.Hovered() {
-				b.Background(p.hover)
-			}
-			b.Transition(hoverFade)
-			b.Children(func() { chevron(c, s.replacing).FontSize(13).TextColor(p.muted) })
-			if b.Clicked() {
-				s.replacing = !s.replacing
-			}
-			ui.Column(c).Grow(1).MinWidth(0).Gap(5).Children(func() {
-				in := a.searchField(c, "search-query", &s.query, locales.CmdViewSearch(), &s.input, func() {
+	panel := ui.Column(c).Padding(0, 12, 6, 12).Gap(7)
+	panel.Children(func() {
+		compact := panel.Bounds().W < 210
+		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+			ui.Column(c).Grow(1).MinWidth(0).Basis(0).Children(func() {
+				in := a.searchFieldWithIcon(c, "search-query", &s.query, locales.CmdViewSearch(), &s.input, iconSearch, func() {
 					a.optionToggle(c, iconCase, locales.FindMatchCase(), &s.matchCase)
 					a.optionToggle(c, iconWord, locales.FindWholeWord(), &s.word)
 					a.optionToggle(c, iconRegex, locales.FindRegex(), &s.regex)
@@ -934,84 +926,183 @@ func (a *app) searchView(c *ui.Context, hovered bool) {
 						a.previewRow()
 					}
 				}
-				if !s.replacing {
-					return
+
+			})
+			arrow := iconChevronDown
+			if s.replacing {
+				arrow = iconSearchUp
+			}
+			toggle := a.searchControl(c.Key("toggle-replace"), arrow, locales.SearchToggleReplace(), "", s.replacing, false, false).Size(30, 30).Expanded(s.replacing).Tooltip(a.withKey(locales.SearchToggleReplace(), "edit.replaceInFiles"))
+			if !s.replacing && !toggle.Hovered() && !toggle.FocusVisible() {
+				toggle.Background(p.text.Alpha(0.05))
+			}
+			if toggle.Clicked() {
+				s.replacing = !s.replacing
+			}
+		})
+		if s.replacing {
+			a.searchReplaceField(c, compact)
+		}
+		if s.details {
+			a.searchFileFilters(c)
+		}
+		ui.Row(c).AlignItems(ui.Center).Gap(4).Children(func() {
+			title := locales.PrefsSearchResults()
+			if compact {
+				title = locales.CmdViewSearch()
+			}
+			ui.Text(c, title).FontSize(13).FontWeight(600).TextColor(p.text).Grow(1).MinWidth(0).SingleLine().Ellipsis("…")
+			a.sidebarFileLayout(c.Key("layout"), &a.settings.SearchTree)
+			ui.Row(c).Children(func() {
+				if a.searchControl(c.Key("details"), iconSliders, locales.SearchToggleDetails(), "", s.details, false, false).Size(28, 26).Expanded(s.details).Clicked() {
+					s.details = !s.details
 				}
-				with := a.searchField(c, "search-with", &s.with, locales.FindReplace(), nil, func() {
-					if a.smallButton(c, iconReplaceAll, locales.FindReplaceAll()) && s.count > 0 {
-						a.post(a.replaceAllInFiles)
-					}
-				})
-				if with.Submitted() {
-					a.replaceAllInFiles()
+				if s.include != "" || s.exclude != "" {
+					ui.Box(c).Absolute().Right(0).Top(0).Size(6, 6).Radius(3).Background(p.accent).PassThrough()
 				}
 			})
 		})
-		a.searchToolbar(c, hovered)
-		if !s.details {
-			return
+		if s.query != "" || s.err != "" {
+			ui.Row(c.Key("search-tools")).Height(30).Gap(2).AlignItems(ui.Center).BorderWidth(0, 0, 1, 0).BorderColor(p.border).Children(func() {
+				a.searchSummary(c)
+				a.searchTitleActions(c, compact)
+			})
 		}
-		ui.Column(c).Gap(4).Padding(0, 0, 0, 20).Children(func() {
-			ui.Text(c, locales.SearchFilesInclude()).FontSize(11).TextColor(p.muted)
-			if a.searchField(c, "search-include", &s.include, locales.SearchIncludeExample(), nil, nil).Submitted() {
-				a.startSearch()
-			}
-			ui.Text(c, locales.SearchFilesExclude()).FontSize(11).TextColor(p.muted).Margin(2, 0, 0, 0)
-			if a.searchField(c, "search-exclude", &s.exclude, locales.SearchExcludeExample(), nil, nil).Submitted() {
-				a.startSearch()
-			}
-		})
 	})
 	a.searchResults(c)
 }
 
-func (a *app) searchToolbar(c *ui.Context, hovered bool) {
-	tools := ui.Column(c.Key("search-tools")).Gap(2).Shrink(0)
-	tools.Children(func() {
-		width := tools.Bounds().W
-		stacked := width > 0 && width < 245
-		actions := func() {
-			ui.Row(c).Width(64).Height(18).Shrink(0).Gap(2).AlignItems(ui.Center).Children(func() {
-				a.searchTitleActions(c, hovered)
+var (
+	iconSearchUp    = lucide(`<path d="m6 15 6-6 6 6"/>`)
+	iconSearchClear = lucide(`<path d="m3 14 11-11a2 2 0 0 1 3 0l4 4a2 2 0 0 1 0 3L10 21H7l-4-4a2 2 0 0 1 0-3ZM7 10l7 7m-4 4h11"/>`)
+	iconSearchFold  = lucide(`<path d="M12 2v6m-3-3 3 3 3-3M12 22v-6m-3 3 3-3 3 3"/><rect x="3" y="11" width="18" height="2" rx="1"/>`)
+)
+
+func (a *app) searchControl(c *ui.Context, icon *ui.SVG, label, caption string, active, disabled, danger bool) ui.Element {
+	p := a.pal
+	button := ui.ButtonBase(c).Height(24).Shrink(0).Radius(6).Gap(3).Justify(ui.Center).AlignItems(ui.Center).Label(label).Tooltip(label).Disabled(disabled).Transition(hoverFade)
+	if caption == "" {
+		button.Width(24)
+	} else {
+		button.Padding(0, 5)
+	}
+	ink := p.muted
+	if disabled {
+		ink = p.faint
+	} else if active || button.Hovered() || button.FocusVisible() {
+		ink = p.accent
+		if danger {
+			ink = p.dangerFg
+		}
+		button.Background(ink.Alpha(0.12))
+		if button.Hovered() && active {
+			button.Background(ink.Alpha(0.2))
+		}
+	}
+	if button.FocusVisible() {
+		button.Border(1, p.accent)
+	}
+	button.Children(func() {
+		if icon != nil {
+			ui.Icon(c, icon).FontSize(15).TextColor(ink)
+		}
+		if caption != "" {
+			ui.Text(c, caption).FontSize(11).FontWeight(500).TextColor(ink).SingleLine()
+		}
+	})
+	return button
+}
+
+func (a *app) searchReplaceField(c *ui.Context, compact bool) {
+	s := &a.inFiles
+	rows := a.searchRows()
+	target := s.row
+	if target < 0 || target >= len(rows) || rows[target].match < 0 {
+		target = firstMatchRow(rows)
+	}
+	disabled := s.running || s.waiting || s.count == 0 || s.query == "" || s.err != "" || s.key != s.searchKey()
+	replaceOne := func() {
+		if target < 0 || disabled {
+			return
+		}
+		row := rows[target]
+		match := row.file.matches[row.match]
+		a.post(func() { a.replaceMatches([]*searchFile{row.file}, &match) })
+	}
+	with := a.searchFieldWithIcon(c, "search-with", &s.with, locales.FindReplace(), nil, iconPencil, func() {
+		one, all := locales.FindReplace(), locales.FindReplaceAll()
+		var oneIcon, allIcon *ui.SVG
+		if compact || len([]rune(one+all)) > 9 {
+			one, all = "", ""
+			oneIcon, allIcon = iconReplace, iconReplaceAll
+		}
+		if a.searchControl(c.Key("replace-one"), oneIcon, locales.FindReplaceOne(), one, false, disabled || target < 0, false).Clicked() {
+			replaceOne()
+		}
+		ui.Box(c).Width(1).Height(14).Background(a.pal.border)
+		if a.searchControl(c.Key("replace-all"), allIcon, locales.FindReplaceAll(), all, true, disabled, false).Clicked() && !disabled {
+			a.post(a.replaceAllInFiles)
+		}
+	})
+	if with.Submitted() {
+		replaceOne()
+	}
+}
+
+func (a *app) searchFileFilters(c *ui.Context) {
+	s := &a.inFiles
+	panel := searchSurface(c, ui.Column(c)).Radius(9).Padding(0, 8)
+	panel.Children(func() {
+		field := func(key, caption, label, hint string, value *string) {
+			ui.Row(c.Key(key)).Height(32).Gap(6).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, caption).FontSize(11).TextColor(a.pal.muted).SingleLine().Shrink(0)
+				ui.Box(c).Height(14).Width(1).Background(a.pal.border)
+				input := a.textKeys(ui.TextInputBase(c.Key(key+"-input"), value)).Grow(1).MinWidth(0).Height(28).FontSize(12).Placeholder(hint).Label(label)
+				if input.Focused() {
+					panel.BorderColor(a.pal.accent)
+				}
+				if input.Submitted() {
+					a.startSearch()
+				}
+				if *value != "" && a.iconButton(c.Key(key+"-clear"), iconX, locales.LogClear()+" · "+label, false).Size(18, 20).Shrink(0).Clicked() {
+					*value = ""
+				}
 			})
 		}
-		details := func() {
-			if a.iconButton(c.Key("details"), iconMore, locales.SearchToggleDetails(), a.inFiles.details).Size(22, 18).Clicked() {
-				a.inFiles.details = !a.inFiles.details
-			}
-		}
-		ui.Row(c).Gap(2).AlignItems(ui.Center).Children(func() {
-			a.searchSummary(c)
-			if !stacked {
-				a.sidebarFileLayout(c.Key("layout"), &a.settings.SearchTree)
-				actions()
-			}
-			details()
-		})
-		if stacked {
-			ui.Row(c).Gap(2).AlignItems(ui.Center).Children(func() {
-				a.sidebarFileLayout(c.Key("layout"), &a.settings.SearchTree)
-				ui.Spacer(c)
-				actions()
-			})
-		}
+		field("search-include", locales.SearchIncludeShort(), locales.SearchFilesInclude(), locales.SearchIncludeExample(), &s.include)
+		ui.Box(c).Height(1).Background(a.pal.border)
+		field("search-exclude", locales.SearchExcludeShort(), locales.SearchFilesExclude(), locales.SearchExcludeExample(), &s.exclude)
 	})
 }
 
 // searchField is a text field of the search view, with what goes after
 // its text, as its options, and returns its input.
 func (a *app) searchField(c *ui.Context, key string, value *string, placeholder string, bind *ui.Handle, after func()) ui.Element {
+	return a.searchFieldWithIcon(c, key, value, placeholder, bind, nil, after)
+}
+
+func (a *app) searchFieldWithIcon(c *ui.Context, key string, value *string, placeholder string, bind *ui.Handle, icon *ui.SVG, after func()) ui.Element {
 	p := a.pal
 	m := p.metricsOr()
 	var in ui.Element
-	field := searchSurface(c, ui.Row(c)).Height(26).Padding(0, 4, 0, 8).Gap(2).AlignItems(ui.Center)
+	field := searchSurface(c, ui.Row(c)).Height(34).Radius(9).Padding(0, 4, 0, 10).Gap(2).AlignItems(ui.Center)
 	field.Children(func() {
-		in = a.textKeys(ui.TextInputBase(c.Key(key), value)).Grow(1).MinWidth(0).FontSize(m.textBody).Placeholder(placeholder).Label(placeholder)
+		in = a.textKeys(ui.TextInputBase(c.Key(key), value)).Grow(1).MinWidth(0).Height(30).FontSize(m.textBody).Placeholder(placeholder).Label(placeholder)
+		if icon != nil && (after == nil || field.LayoutBounds().W >= 156) {
+			ink := p.muted
+			if in.Focused() {
+				ink = p.accent
+			}
+			in.Padding(0, 0, 0, 22)
+			ui.Icon(c, icon).Absolute().Left(10).Top(8).FontSize(16).TextColor(ink).PassThrough()
+		}
 		if bind != nil {
 			in.Bind(bind)
 		}
 		if in.Focused() {
-			field.Border(1, p.accentDim)
+			field.BorderColor(p.accent).Shadow(0, 0, 0, 2, p.accent.Alpha(0.12))
+		} else if field.Hovered() {
+			field.BorderColor(p.border.Mix(p.accent, 0.45))
 		}
 		if after != nil {
 			after()
@@ -1046,7 +1137,7 @@ func (a *app) searchSummary(c *ui.Context) {
 			msg = locales.SearchNoResultsFiltered()
 		}
 	}
-	ui.Text(c, msg).FontSize(11.5).TextColor(col).Grow(1).SingleLine().Shrink(1)
+	ui.Text(c, msg).FontSize(10.5).TextColor(col).Grow(1).SingleLine().MinWidth(0).Ellipsis("…").Tooltip(msg)
 }
 
 // searchResults lists the matches under their files.
@@ -1198,7 +1289,8 @@ func firstMatchRow(rows []searchRow) int {
 func (a *app) searchHeader(c *ui.Context, f *searchFile, depth int, action *func()) {
 	p := a.pal
 	s := &a.inFiles
-	row := ui.Row(c).Grow(1).Gap(6).AlignItems(ui.Center).Height(22).Background(p.chrome)
+	row := ui.Row(c).Grow(1).Gap(6).AlignItems(ui.Center).Height(22)
+	sidebarGroupSurface(c, row, p, ui.Transparent)
 	if a.settings.SearchTree {
 		row.Padding(0, 0, 0, treeIndent(depth)).Tooltip(f.rel)
 		a.scmGuides(row, depth)
@@ -1211,7 +1303,7 @@ func (a *app) searchHeader(c *ui.Context, f *searchFile, depth int, action *func
 		name := filepath.Base(f.path)
 		fi, col := a.fileIcon(name)
 		iconThemeView(c, p, fi, col, 14)
-		filename := ui.Text(c, name).FontSize(13).TextColor(p.text).SingleLine().Shrink(0)
+		filename := ui.Text(c, name).FontSize(13).FontWeight(600).TextColor(p.text).SingleLine().MinWidth(0).Ellipsis("…").Tooltip(f.rel)
 		if a.settings.SearchTree {
 			filename.Shrink(1).MinWidth(0)
 		} else if dir := filepath.ToSlash(filepath.Dir(f.rel)); dir != "." {
@@ -1245,11 +1337,13 @@ func (a *app) searchFolder(c *ui.Context, folder *pathTreeRow[*searchFile], acti
 	s := &a.inFiles
 	open := !s.closedDirs[folder.dir]
 	row := ui.ButtonBase(c).Row().Grow(1).Height(22).Padding(0, 0, 0, treeIndent(folder.depth)).
-		Gap(4).AlignItems(ui.Center).Justify(ui.Start).Background(a.pal.chrome).Label(folder.name).Expanded(open)
+		Gap(4).AlignItems(ui.Center).Justify(ui.Start).Label(folder.name).Expanded(open)
 	a.scmGuides(row, folder.depth)
+	overlay := ui.Transparent
 	if row.Hovered() {
-		row.Background(a.pal.hover)
+		overlay = a.pal.hover
 	}
+	sidebarGroupSurface(c, row, a.pal, overlay)
 	row.Children(func() {
 		chevron(c, open).FontSize(12).TextColor(a.pal.muted)
 		icon, tint := a.folderIcon(filepath.Base(folder.dir), open)
@@ -1277,9 +1371,9 @@ func (a *app) searchFolder(c *ui.Context, folder *pathTreeRow[*searchFile], acti
 // dragged to a column as its file, the match selected.
 func (a *app) searchMatchRow(c *ui.Context, i int, f *searchFile, m searchMatch, depth int, action *func()) {
 	s := &a.inFiles
-	row := ui.Row(c).Grow(1).Gap(6).AlignItems(ui.Center).Height(22).Padding(0, 0, 0, 30)
+	row := ui.Row(c).Grow(1).Gap(6).AlignItems(ui.Center).Height(26).Padding(0, 0, 0, 6)
 	if a.settings.SearchTree {
-		row.Padding(0, 0, 0, 30+treeIndent(depth))
+		row.Padding(0, 0, 0, 6+treeIndent(depth))
 		a.scmGuides(row, depth)
 	}
 	// The matches of a file just unfolded fade in.
@@ -1304,14 +1398,18 @@ func (a *app) searchMatchRow(c *ui.Context, i int, f *searchFile, m searchMatch,
 		}
 	}
 	row.Children(func() {
-		ui.RichText(c, a.matchPreview(m)...).FontSize(12.5).SingleLine().Grow(1).Shrink(1).MinWidth(0)
+		lineColor := a.pal.muted
+		if s.row == i {
+			lineColor = a.pal.accent
+			ui.Box(c).Absolute().Left(0).Top(5).Width(2).Height(16).Radius(1).Background(lineColor).PassThrough()
+		}
+		ui.Box(c).Width(1).Height(26).Background(a.pal.border).Shrink(0)
+		ui.Text(c, strconv.Itoa(m.line+1)).FontSize(11).FontFeatures("tnum").TextColor(lineColor).MinWidth(17).SingleLine().Shrink(0)
+		ui.RichText(c, a.matchPreview(m)...).Font(a.settings.FontFamily).FontSize(12).SingleLine().Grow(1).Shrink(1).MinWidth(0)
 		if hovered && s.replacing {
 			if a.smallButton(c, iconReplace, locales.SearchReplaceMatch()) {
 				*action = func() { a.replaceMatches([]*searchFile{f}, &m) }
 			}
-		} else {
-			// Its line, to tell apart the matches of lines alike.
-			ui.Text(c, strconv.Itoa(m.line+1)).FontSize(10.5).TextColor(a.pal.faint).SingleLine().Shrink(0).Padding(0, 4, 0, 0)
 		}
 	})
 }
@@ -1338,24 +1436,21 @@ func (a *app) matchPreview(m searchMatch) []ui.Span {
 	oneLine := func(t string) string { return strings.ReplaceAll(strings.ReplaceAll(t, "\t", " "), "\n", "⏎") }
 	spans := []ui.Span{{Text: oneLine(pre), Color: p.text}}
 	if !s.replacing || s.re == nil {
-		spans = append(spans, ui.Span{Text: oneLine(m.hit), Color: p.text, Background: p.matchNow})
+		spans = append(spans, ui.Span{Text: oneLine(m.hit), Color: p.accent.Mix(p.text, 0.35), Background: p.accent.Alpha(0.17), Weight: 600})
 	} else {
 		with := s.re.ReplaceAllString(m.text, replaceTemplate(s.with, s.regex))
-		spans = append(spans, ui.Span{Text: oneLine(m.hit), Color: p.text, Background: p.removed.Alpha(0.22), Strikethrough: true})
+		spans = append(spans, ui.Span{Text: oneLine(m.hit), Color: p.dangerFg, Background: p.removed.Alpha(0.22), Strikethrough: true})
 		if with != "" {
-			spans = append(spans, ui.Span{Text: oneLine(with), Color: p.text, Background: p.added.Alpha(0.22)})
+			spans = append(spans, ui.Span{Text: oneLine(with), Color: p.addedFg, Background: p.added.Alpha(0.22)})
 		}
 	}
 	return append(spans, ui.Span{Text: oneLine(m.post), Color: p.text})
 }
 
 // searchTitleActions are the buttons of the view's title.
-func (a *app) searchTitleActions(c *ui.Context, hovered bool) {
+func (a *app) searchTitleActions(c *ui.Context, compact bool) {
 	s := &a.inFiles
-	if !hovered {
-		return
-	}
-	if a.iconButton(c, iconRefresh, locales.Refresh(), false).Size(20, 18).Clicked() {
+	if a.searchControl(c.Key("refresh"), iconRefresh, locales.Refresh(), "", false, false, false).Clicked() {
 		a.startSearch()
 	}
 	a.searchRows()
@@ -1363,7 +1458,11 @@ func (a *app) searchTitleActions(c *ui.Context, hovered bool) {
 	if s.allFolded {
 		label = locales.SearchExpandAll()
 	}
-	if a.iconButton(c, iconCollapse, label, false).Size(20, 18).Disabled(len(s.files) == 0).Clicked() {
+	fold := iconSearchFold
+	if s.allFolded {
+		fold = iconCollapse
+	}
+	if a.searchControl(c.Key("fold"), fold, label, "", false, len(s.files) == 0, false).Clicked() {
 		s.collapsed = nil
 		if a.settings.SearchTree {
 			s.closedDirs = nil
@@ -1384,7 +1483,12 @@ func (a *app) searchTitleActions(c *ui.Context, hovered bool) {
 		}
 		s.changed()
 	}
-	if a.iconButton(c, iconX, locales.SearchClearResults(), false).Size(20, 18).Disabled(s.query == "").Clicked() {
+	ui.Box(c).Height(14).Width(1).Background(a.pal.border)
+	caption := locales.LogClear()
+	if compact {
+		caption = ""
+	}
+	if a.searchControl(c.Key("clear"), iconSearchClear, locales.SearchClearResults(), caption, false, s.query == "", true).Clicked() {
 		s.query = ""
 		a.startSearch()
 		s.input.Focus()

@@ -38,9 +38,9 @@ func TestMeetingInspectorInvitesAndReturnsToChatInNarrowPane(t *testing.T) {
 	if !h.tt.Focused(locales.RoundtableFindMembers()) {
 		t.Fatal("the invitation filter did not receive focus")
 	}
-	h.tt.Type("质量·验收·保守")
+	h.tt.Type(locales.AgentRoleTester())
 	h.frames()
-	click(locales.RoundtableAddMember("质量·验收·保守"))
+	click(locales.RoundtableAddMember(locales.AgentRoleTester()))
 	meeting := h.w.meeting
 	saved, err := meeting.library.Group(meeting.group.ID)
 	if err != nil || !slices.ContainsFunc(saved.Members, func(ref roundtable.Participant) bool {
@@ -48,15 +48,15 @@ func TestMeetingInspectorInvitesAndReturnsToChatInNarrowPane(t *testing.T) {
 	}) {
 		t.Fatal("missing saved invitation", err, saved.Members)
 	}
-	click("质量·验收·保守")
-	if h.w.expandedTask != "" || !h.tt.HasText(locales.RoundtableMemberTasks("质量·验收·保守")) || !h.tt.HasText(locales.RoundtableNoTasks()) {
+	click(locales.AgentRoleTester())
+	if h.w.expandedTask != "" || !h.tt.HasText(locales.RoundtableMemberTasks(locales.AgentRoleTester())) || !h.tt.HasText(locales.RoundtableNoTasks()) {
 		t.Fatal("invited member has no task history")
 	}
 	click(locales.RoundtableBackToMembers())
 	click(locales.RoundtableGraphView())
 	h.w.inspector.setVisible(true)
 	h.frames()
-	click("质量·验收·保守")
+	click(locales.AgentRoleTester())
 	click(locales.RoundtableAskMember())
 	if h.w.view != roundtableViewChat || h.w.target != "roundtable:role_qa_verify_conservative_v1" || !h.tt.Focused(locales.AgentDraft()) {
 		t.Fatal("direct question did not return to the editor composer")
@@ -202,6 +202,41 @@ func TestMeetingInspectorCardsStatsAndHistory(t *testing.T) {
 	click("Linh")
 	if w.expandedTask != snapshot.ActiveTask.ID || w.graphSel != snapshot.ActiveTask.ID {
 		t.Fatal("active member card opened an older task", w.expandedTask)
+	}
+}
+
+func TestMeetingInspectorBudget(t *testing.T) {
+	previous := i18n.Locale()
+	i18n.SetLocaleFunc(func() string { return "zh-Hans" })
+	t.Cleanup(func() { i18n.SetLocaleFunc(func() string { return previous }) })
+	room := roundtable.New(nil, roundtable.Options{})
+	t.Cleanup(room.Close)
+	window := &roundtableWindow{pal: lightPalette().derive()}
+	window.inspector.budgetRoom = room
+	window.inspector.budgetDraft.Total = 8000
+	tester := ui.NewTester(func(c *ui.Context) { window.groupBudget(c, room, room.Memory().Budget, true) }, 340, 640)
+	tester.Frame()
+	for _, label := range []string{"800 tok", "2400 tok", "1600 tok", "1200 tok", "2000 tok", locales.GroupBudgetSave()} {
+		if !slices.Contains(tester.Texts(), label) {
+			t.Fatal(label, tester.Texts())
+		}
+	}
+	if dir := os.Getenv("SHOTS"); dir != "" {
+		file, err := os.Create(filepath.Join(dir, "group-budget.png"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer file.Close()
+		if err := png.Encode(file, tester.Image()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tester.Click(locales.ButtonCancel()); err != nil {
+		t.Fatal(err)
+	}
+	tester.Frame()
+	if window.inspector.budgetDraft.Total != 0 {
+		t.Fatal("cancel did not reset budget")
 	}
 }
 

@@ -57,6 +57,7 @@ const (
 	keysAll keyFilter = iota
 	keysChanged
 	keysConflicting
+	keysUnbound
 	keyFilters
 )
 
@@ -64,9 +65,11 @@ const (
 func (f keyFilter) shows(r keyRow) bool {
 	switch f {
 	case keysChanged:
-		return r.changed()
+		return r.changed() || len(r.extra) > 0
 	case keysConflicting:
 		return len(r.others) > 0
+	case keysUnbound:
+		return len(r.keys) == 0 && len(r.extra) == 0
 	}
 	return true
 }
@@ -161,13 +164,25 @@ type keyRow struct {
 	cmd    command
 	keys   []keymap.Stroke
 	source keySource
-	more   int
+	extra  []keymap.Binding
 	// others are the labels of the other commands with the same keys.
 	others []string
 }
 
 // changed reports whether the person changed the row's keys.
 func (r keyRow) changed() bool { return r.source == keyUser || r.source == keyRemoved }
+
+func (r keyRow) bindingScope() string {
+	if r.source == keyDefault {
+		if slices.ContainsFunc(markdownWritingKeys[:], func(binding markdownKeyBinding) bool { return binding.id == r.cmd.id }) {
+			return "Markdown"
+		}
+		if r.cmd.id == "debug.toggleBreakpoint" {
+			return "editorTextFocus"
+		}
+	}
+	return ""
+}
 
 // defaultAccel is a command's own shortcut, of its menu or of the view.
 func defaultAccel(cmd command) string {
@@ -198,7 +213,7 @@ func (k *keysPane) rows(a *app) []keyRow {
 		if km != nil {
 			for _, b := range km.Bindings {
 				if !b.Removal() && (b.When != nil || len(b.Args) > 0) && slices.Contains(names, b.Command) {
-					r.more++
+					r.extra = append(r.extra, b)
 				}
 			}
 		}
@@ -207,9 +222,18 @@ func (k *keysPane) rows(a *app) []keyRow {
 	// The commands that share their keys.
 	byKeys := map[string][]int{}
 	for i, r := range rows {
-		if len(r.keys) > 0 {
-			ks := keymap.KeysString(r.keys)
-			byKeys[ks] = append(byKeys[ks], i)
+		add := func(scope string, keys []keymap.Stroke) {
+			if len(keys) == 0 {
+				return
+			}
+			ks := strings.Join(strings.Fields(scope), " ") + "\x00" + keymap.KeysString(keys)
+			if !slices.Contains(byKeys[ks], i) {
+				byKeys[ks] = append(byKeys[ks], i)
+			}
+		}
+		add(r.bindingScope(), r.keys)
+		for _, binding := range r.extra {
+			add(binding.When.ScopeKey(), binding.Keys)
 		}
 	}
 	for _, same := range byKeys {
@@ -218,7 +242,7 @@ func (k *keysPane) rows(a *app) []keyRow {
 		}
 		for _, i := range same {
 			for _, j := range same {
-				if i != j {
+				if i != j && !slices.Contains(rows[i].others, rows[j].cmd.label) {
 					rows[i].others = append(rows[i].others, rows[j].cmd.label)
 				}
 			}
@@ -227,12 +251,29 @@ func (k *keysPane) rows(a *app) []keyRow {
 	return rows
 }
 
-// match reports whether the search finds the row.
+func (r keyRow) extraLabels() string {
+	var labels []string
+	for _, binding := range r.extra {
+		scope := binding.When.Source()
+		if scope == "" {
+			scope = locales.PrefsGlobalScope()
+		}
+		labels = append(labels, keymap.KeysString(binding.Keys)+" · "+scope)
+	}
+	return strings.Join(labels, "\n")
+}
+
 func (k *keysPane) match(r keyRow) bool {
 	if k.byKeys {
-		return len(k.found) == 0 || len(r.keys) >= len(k.found) && slices.Equal(r.keys[:len(k.found)], k.found)
+		matches := func(keys []keymap.Stroke) bool {
+			return len(keys) >= len(k.found) && slices.Equal(keys[:len(k.found)], k.found)
+		}
+		return matches(r.keys) || slices.ContainsFunc(r.extra, func(binding keymap.Binding) bool { return matches(binding.Keys) })
 	}
-	text := strings.ToLower(r.cmd.label + " " + r.cmd.id + " " + keymap.KeysString(r.keys))
+	if k.query == "" {
+		return true
+	}
+	text := strings.ToLower(r.cmd.label + " " + r.cmd.id + " " + keymap.KeysString(r.keys) + " " + r.bindingScope() + " " + r.extraLabels())
 	for _, word := range strings.Fields(strings.ToLower(k.query)) {
 		if !strings.Contains(text, word) {
 			return false
@@ -260,9 +301,9 @@ func (k *keysPane) view(c *ui.Context) {
 			rows = append(rows, r)
 		}
 	}
-	w.head(c, "keys-head", iconKeyboard, prefSection(prefsShortcuts), func() { k.searchBar(c) })
-	k.presetControl(c)
+	w.head(c, "keys-head", iconKeyboard, prefSection(prefsShortcuts), func() {})
 	k.filterChips(c, counts)
+	ui.Row(c.Key("shortcut-tools")).Padding(18, 26).Gap(12).AlignItems(ui.Center).Wrap().Children(func() { k.searchBar(c); ui.Spacer(c); k.presetControl(c) })
 	// A page of its own for each filter, which fades in as it is chosen
 	// and keeps its place.
 	fadePage(ui.Column(c.Key(fmt.Sprintf("keys-page-%d", k.filter))).Grow(1).MinHeight(0)).Children(func() {
@@ -285,7 +326,7 @@ func (k *keysPane) searchBar(c *ui.Context) {
 	if k.byKeys {
 		k.keysSearch(c)
 	} else {
-		ui.SearchField(c.Key("keys-search"), &k.query).Label(locales.KeysSearch()).Placeholder(locales.KeysSearch()).Width(260).
+		k.w.settingsField(ui.SearchField(c.Key("keys-search"), &k.query)).Label(locales.KeysSearch()).Placeholder(locales.KeysSearch()).Width(260).
 			Bind(&k.searchH)
 	}
 	// Down goes from the search to the commands it found.
@@ -326,20 +367,20 @@ type filterChip struct{}
 // arrows move the choice while one has the keyboard.
 func (k *keysPane) filterChips(c *ui.Context, counts [keyFilters]int) {
 	p := k.w.pal
-	labels := [keyFilters]string{locales.KeysFilterAll(), locales.KeysFilterChanged(), locales.KeysFilterConflicts()}
+	labels := [keyFilters]string{locales.KeysFilterAll(), locales.KeysFilterChanged(), locales.KeysFilterConflicts(), locales.PrefsUnbound()}
 	sel := int(k.filter)
-	ui.Row(c.Key("keys-filters")).Padding(10, 24).Gap(8).AlignItems(ui.Center).Shrink(0).
+	ui.Row(c.Key("keys-filters")).Padding(0, 26).Gap(8).AlignItems(ui.Center).Shrink(0).
 		BorderWidth(0, 0, 1, 0).BorderColor(p.border).Children(func() {
 		chips := ui.SegmentedBase(c.Key("chips"), &sel, int(keyFilters))
 		chips.Track.Gap(6).Label(locales.KeysFilter()).Children(func() {
 			for f := range keyFilters {
 				on := int(f) == sel
-				chip := chips.Segment(int(f)).Row().Height(26).Padding(0, 6, 0, 11).Gap(7).Radius(13).AlignItems(ui.Center).
+				chip := chips.Segment(int(f)).Row().Height(47).Padding(0, 6).Gap(7).Radius(0).AlignItems(ui.Center).
 					Label(labels[f]).FocusRing(false)
 				col, count, countBg := p.muted, p.faint, p.text.Alpha(0.07)
 				switch {
 				case on:
-					col, count, countBg = p.text, p.accent, p.accent.Alpha(0.16)
+					col, count, countBg = p.accent, p.accent, p.accent.Alpha(0.16)
 				case chip.Hovered():
 					col = p.text
 					chip.Background(p.hover)
@@ -351,8 +392,7 @@ func (k *keysPane) filterChips(c *ui.Context, counts [keyFilters]int) {
 				pressPose(chip)
 				chip.Children(func() {
 					if on {
-						face := ui.Box(c.Key("face")).Absolute().Left(0).Top(0).Right(0).Bottom(0).Radius(13).
-							Background(p.accent.Alpha(0.10)).Border(1, p.accent.Alpha(0.45))
+						face := ui.Box(c.Key("face")).Absolute().Left(0).Right(0).Bottom(0).Height(3).Background(p.accent)
 						if chip.FocusVisible() {
 							face.Shadow(0, 0, 0, 3, p.accent.Alpha(0.25))
 						}
@@ -361,7 +401,7 @@ func (k *keysPane) filterChips(c *ui.Context, counts [keyFilters]int) {
 					if f == keysConflicting {
 						ui.Icon(c, iconTriangleAlert).FontSize(11.5).TextColor(col).Shrink(0)
 					}
-					ui.Text(c, labels[f]).FontSize(12).FontWeight(500).TextColor(col).SingleLine()
+					ui.Text(c, labels[f]).FontSize(15).FontWeight(600).TextColor(col).SingleLine()
 					ui.Text(c.Key("count"), fmt.Sprint(counts[f])).FontSize(10.5).FontWeight(600).FontFeatures("tnum").TextColor(count).
 						Padding(0, 6).Radius(8).MinWidth(18).TextAlign(ui.Center).Background(countBg).
 						ContentTransition(ui.ContentTransition{Numeric: true}).Transition(hoverFade)
@@ -404,6 +444,18 @@ func (k *keysPane) list(c *ui.Context, items []keyItem) {
 	quiet.Accent, quiet.AccentText, quiet.SurfaceHover = ui.Color{}, p.text, ui.Color{}
 	c.SetTheme(&quiet)
 	focused := k.listH.FocusWithin(c)
+	width, _ := c.Size()
+	if width-prefsSidebarW >= 570 {
+		ui.Row(c.Key("keys-columns")).Padding(8, 24).Gap(12).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, locales.KeysCommand()).Grow(1).FontSize(13).TextColor(p.muted)
+			ui.Text(c, locales.KeysKeys()).Width(keysWidth).FontSize(13).TextColor(p.muted)
+			if width-prefsSidebarW > 740 {
+				ui.Text(c, locales.PrefsKeyScope()).Width(106).FontSize(13).TextColor(p.muted)
+			}
+			ui.Text(c, locales.KeysSource()).Width(sourceWidth).FontSize(13).TextColor(p.muted)
+			ui.Box(c).Width(actionsWidth)
+		})
+	}
 	list := ui.List(c.Key("keys-list"), s, len(items), func(i int) {
 		if it := items[i]; it.head != "" {
 			k.groupHead(c, it)
@@ -537,6 +589,12 @@ func (k *keysPane) caps(c *ui.Context, keys []keymap.Stroke, large, conflict boo
 // sits on a mark, which rings it while the list has the keyboard.
 func (k *keysPane) row(c *ui.Context, r keyRow, chosen, focused bool) {
 	p := k.w.pal
+	width, _ := c.Size()
+	compact := width-prefsSidebarW < 570
+	keySpace := float32(keysWidth)
+	if compact {
+		keySpace = 112
+	}
 	row := ui.Row(c.Key("keys-row-"+r.cmd.id)).Padding(7, 12).Gap(12).Radius(7).AlignItems(ui.Center)
 	hovered := row.Hovered()
 	if hovered && !chosen {
@@ -554,10 +612,10 @@ func (k *keysPane) row(c *ui.Context, r keyRow, chosen, focused bool) {
 			mark.Transition(ui.ElementTransition{Duration: motionHover, Colors: true, Match: keyMark{}})
 		}
 		ui.Column(c).Gap(2).Grow(1).Shrink(1).MinWidth(0).Children(func() {
-			ui.Text(c, r.cmd.label).FontSize(12.5).TextColor(p.text).SingleLine()
+			ui.Text(c, r.cmd.label).FontSize(14).TextColor(p.text).SingleLine().Tooltip(r.cmd.label)
 			ui.Text(c, r.cmd.id).Font(k.w.monoFont()).FontSize(10.5).TextColor(p.faint).SingleLine()
 		})
-		ui.Row(c).Width(keysWidth).Shrink(0).Gap(6).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).Width(keySpace).Shrink(0).Gap(6).AlignItems(ui.Center).Children(func() {
 			if len(r.keys) > 0 {
 				k.caps(c, r.keys, false, len(r.others) > 0)
 			} else {
@@ -568,23 +626,38 @@ func (k *keysPane) row(c *ui.Context, r keyRow, chosen, focused bool) {
 				ui.Icon(c.Key("conflict"), iconTriangleAlert).FontSize(12).TextColor(p.modifiedFg).Shrink(0).
 					Label(tip).Tooltip(tip).Transition(dotPop)
 			}
-			if r.more > 0 {
-				ui.Text(c, locales.KeysMore(r.more)).FontSize(10.5).TextColor(p.faint).SingleLine().
-					Tooltip(locales.KeysMoreTip())
+			if len(r.extra) > 0 {
+				ui.Text(c, locales.KeysMore(len(r.extra))).FontSize(10.5).TextColor(p.accent).SingleLine().
+					Tooltip(r.extraLabels() + "\n" + locales.KeysMoreTip())
 			}
 		})
-		ui.Row(c).Width(sourceWidth).Shrink(0).Children(func() {
-			switch r.source {
-			case keyDefault:
-				ui.Text(c, locales.KeysDefault()).FontSize(11.5).TextColor(p.faint).SingleLine()
-			case keyPreset:
-				ui.Text(c, locales.KeysPreset()).FontSize(11.5).TextColor(p.faint).SingleLine()
-			case keyUser:
-				k.pill(c, locales.KeysUser(), p.accent)
-			case keyRemoved:
-				k.pill(c, locales.KeysRemoved(), p.modifiedFg)
+		if width-prefsSidebarW > 740 {
+			label := r.bindingScope()
+			if label == "editorTextFocus" {
+				label = prefSection(settings.CatEditor)
 			}
-		})
+			if len(r.keys) == 0 && len(r.extra) > 0 {
+				label = r.extra[0].When.Source()
+			}
+			if label == "" {
+				label = locales.PrefsGlobalScope()
+			}
+			ui.Text(c, label).Width(106).SingleLine().Ellipsis("…").Tooltip(label).TextColor(p.muted).FontSize(13)
+		}
+		if !compact {
+			ui.Row(c).Width(sourceWidth).Shrink(0).Children(func() {
+				switch r.source {
+				case keyDefault:
+					ui.Text(c, locales.KeysDefault()).FontSize(11.5).TextColor(p.faint).SingleLine()
+				case keyPreset:
+					ui.Text(c, locales.KeysPreset()).FontSize(11.5).TextColor(p.faint).SingleLine()
+				case keyUser:
+					k.pill(c, locales.KeysUser(), p.accent)
+				case keyRemoved:
+					k.pill(c, locales.KeysRemoved(), p.modifiedFg)
+				}
+			})
+		}
 		ui.Row(c).Width(actionsWidth).Shrink(0).Gap(2).Justify(ui.End).Children(func() {
 			if !hovered && !chosen {
 				return
@@ -790,12 +863,12 @@ func (k *keysPane) recordView(c *ui.Context) {
 				}
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 					if cmd.task != "" && len(k.w.taskShortcutKeys()[cmd.task]) > 0 {
-						if actionButton(c.Key("remove"), locales.KeysRemove(), iconMinus).Clicked() && k.setTaskKeys(cmd.task, nil) {
+						if settingsAction(c.Key("remove"), locales.KeysRemove(), iconMinus).Clicked() && k.setTaskKeys(cmd.task, nil) {
 							closeRecorder()
 						}
 					}
 					ui.Text(c, locales.KeysRecordHint()).FontSize(11).LineHeight(1.4).TextColor(p.muted).Grow(1).Shrink(1)
-					if actionButton(c.Key("keys-record-cancel"), locales.ButtonCancel(), nil).Clicked() {
+					if settingsAction(c.Key("keys-record-cancel"), locales.ButtonCancel(), nil).Clicked() {
 						done(false)
 					}
 					if k.w.primaryButton(c, "keys-record-save", locales.KeysSave(), len(k.strokes) == 0).Clicked() {

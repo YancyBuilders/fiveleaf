@@ -1327,6 +1327,7 @@ func TestMarkdownSlugsAndWidths(t *testing.T) {
 func TestMarkdownAnchorAndCopy(t *testing.T) {
 	hs := newHarness(t, true)
 	a := hs.a
+	a.window.OutlineClosed = true
 	var body strings.Builder
 	body.WriteString("[Go to the end](#the-end)\n\n")
 	for i := range 80 {
@@ -1431,6 +1432,7 @@ func markdownSyncDoc() string {
 func TestMarkdownScrollSync(t *testing.T) {
 	hs := newHarness(t, true)
 	a := hs.a
+	a.window.OutlineClosed = true
 	os.WriteFile(hs.path("sync.md"), []byte(markdownSyncDoc()), 0o644)
 	a.openFile(hs.path("sync.md"), true)
 	hs.settle()
@@ -1506,6 +1508,7 @@ func TestMarkdownScrollSync(t *testing.T) {
 func TestMarkdownToggleKeepsPlace(t *testing.T) {
 	hs := newHarness(t, true)
 	a := hs.a
+	a.window.OutlineClosed = true
 	doc := markdownSyncDoc()
 	os.WriteFile(hs.path("sync.md"), []byte(doc), 0o644)
 	a.openFile(hs.path("sync.md"), true)

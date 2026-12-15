@@ -173,11 +173,16 @@ func (h *agentHandler) WriteTextFile(ctx context.Context, request acp.WriteReque
 	var d *document
 	var docWindow *app
 	var docPath string
+	var turn uint64
 	err := h.onMain(ctx, func() error {
 		a := h.workspace()
 		if string(request.SessionId) != h.state().sessionID {
 			return acp.ErrUnknownSession
 		}
+		if h.state().runtimePermission() == "read-only" {
+			return errors.New("this chat is read-only; change the default permission and start a new chat to edit files")
+		}
+		turn = h.state().turn
 		for _, window := range a.agentFileWindows() {
 			if window.agentWrites[request.Path] {
 				return errors.New("another agent is preparing a write to this file; retry after it finishes")
@@ -230,14 +235,20 @@ func (h *agentHandler) WriteTextFile(ctx context.Context, request acp.WriteReque
 		}
 		if err == nil && h.valid() {
 			a.diskChanged([]string{request.Path}, nil)
+			chat := h.state()
 			tool := &agentTool{
-				id: "editor:" + rand.Text(), sessionID: h.state().sessionID, generation: h.generation, title: request.Path, kind: "edit", status: "completed",
-				changes: []agentChange{write.change},
+				id: "editor:" + rand.Text(), sessionID: chat.sessionID, generation: h.generation, title: a.relPath(request.Path), kind: "edit", status: "completed",
+				changes: []agentChange{write.change}, turn: turn, editorWrite: true,
 			}
-			h.state().tools = append(h.state().tools, tool)
+			if pending := chat.pendingFileEdit(request.Path, turn); !h.meeting && pending != nil {
+				pending.changes, pending.editorWrite, pending.changeSummary = tool.changes, true, nil
+			} else {
+				chat.tools = append(chat.tools, tool)
+			}
 			if h.toolChanged != nil {
 				h.toolChanged(tool)
 			}
+			h.previewAgentEdits(tool)
 		}
 		done <- err
 	})
@@ -250,6 +261,22 @@ func (h *agentHandler) WriteTextFile(ctx context.Context, request acp.WriteReque
 		}
 		return ctx.Err()
 	}
+}
+
+func (chat *agentChat) pendingFileEdit(path string, turn uint64) *agentTool {
+	var match *agentTool
+	for _, tool := range chat.tools {
+		if tool == nil || tool.kind != "edit" || tool.turn != turn || tool.sessionID != chat.sessionID || tool.generation != chat.generation ||
+			tool.editorWrite || len(tool.changes) != 0 || len(tool.locations) != 1 || tool.locations[0].Path != path ||
+			tool.status != "in_progress" && tool.status != "running" {
+			continue
+		}
+		if match != nil {
+			return nil
+		}
+		match = tool
+	}
+	return match
 }
 
 // Publish only while the editor still holds the clean document on which the

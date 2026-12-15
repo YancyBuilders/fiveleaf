@@ -155,7 +155,7 @@ func TestDockedTerminalToolbarSplitsInPlace(t *testing.T) {
 	}
 	click(locales.PanelRestore())
 	if a.panelTerm != right || len(a.panelTerms()) != 5 || col.tab() != file || bounds(right) != rightBox || !right.view.FocusWithin(a.review.ctx) {
-		t.Fatal("restore did not return the dock group and file with the selected shell focused")
+		t.Fatalf("restore selected=%v count=%d file=%v bounds=%v want=%v focused=%v", a.panelTerm == right, len(a.panelTerms()), col.tab() == file, bounds(right), rightBox, right.view.FocusWithin(a.review.ctx))
 	}
 	click(source.title)
 	click(locales.TermClose())

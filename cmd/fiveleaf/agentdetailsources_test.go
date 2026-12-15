@@ -284,6 +284,12 @@ func TestChatDetailSourcesReportedNotInferred(t *testing.T) {
 	}
 	report(map[string]any{"sessionUpdate": "tool_call", "title": "mcp__looks_like_a_tool", "kind": "execute", "rawInput": map[string]string{"path": outside}})
 	requireDetailPaths(t, chat)
+	report(map[string]any{
+		"sessionUpdate": "tool_call_update",
+		"locations":     []any{map[string]string{"path": "/dev/null"}, map[string]string{"path": os.DevNull}},
+		"content":       []any{map[string]string{"type": "diff", "path": "/dev/null", "newText": ""}},
+	})
+	requireDetailPaths(t, chat)
 	const resource = "mcp://actual-server/project-summary"
 	report(map[string]any{"sessionUpdate": "tool_call_update", "locations": []any{map[string]string{"path": path}, map[string]string{"path": path}}, "content": []any{map[string]any{"type": "content", "content": map[string]string{"type": "resource_link", "uri": resource, "name": "Summary"}}}})
 	requireDetailPaths(t, chat, "", "")

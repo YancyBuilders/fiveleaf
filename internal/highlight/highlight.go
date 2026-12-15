@@ -140,6 +140,21 @@ func Lexer(path string) chroma.Lexer {
 	return sourceLexer(l)
 }
 
+func ByName(name string) chroma.Lexer {
+	switch strings.ToLower(name) {
+	case "plain text":
+		return nil
+	case "markdown":
+		return markdown()
+	case "vue":
+		return vue()
+	}
+	if lexer := lexers.Get(name); lexer != nil {
+		return sourceLexer(lexer)
+	}
+	return nil
+}
+
 func sourceLexer(l chroma.Lexer) chroma.Lexer {
 	if l.Config().Name == "Go" {
 		return goSource(l)

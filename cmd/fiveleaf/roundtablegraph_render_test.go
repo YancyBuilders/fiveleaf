@@ -39,10 +39,11 @@ func graphRenderTester(t *testing.T, snapshot *roundtable.Snapshot, width int) (
 		{Participant: roundtable.Participant{ID: "preset:test", Name: "Tester"}},
 	}
 	window := &roundtableWindow{a: &app{}, pal: lightPalette().derive(), meeting: &agentMeeting{speakers: roster, readOnly: true}}
+	window.view = roundtableViewGraph
 	tester := ui.NewTester(func(c *ui.Context) {
-		graph := roundtable.BuildGraph(*snapshot)
+		graph := roundtable.BuildInteractionGraph(*snapshot)
 		paneWidth, _ := c.Size()
-		ui.Column(c).Fill().Children(func() { window.graphView(c, graph, paneWidth) })
+		ui.Column(c).Fill().Children(func() { window.graphView(c, graph, *snapshot, paneWidth) })
 		window.meetingDrawer(c, *snapshot, graph, false)
 	}, width, 800)
 	for range 5 {
@@ -54,7 +55,11 @@ func graphRenderTester(t *testing.T, snapshot *roundtable.Snapshot, width int) (
 func TestRoundtableGraphRenderLanesAndMatrixSelectExactTask(t *testing.T) {
 	snapshot := graphRenderSnapshot()
 	window, tester := graphRenderTester(t, &snapshot, 600)
-	if !tester.HasText(locales.RoundtableGraphStandby()) || !tester.HasText(locales.RoundtableGraphMatrix()) {
+	if err := tester.Click(locales.MenuTasks()); err != nil {
+		t.Fatal(err)
+	}
+	step(tester)
+	if !tester.HasText(locales.RoundtableGraphStandby()) || !tester.HasText(locales.RoundtableGraphNodes()) {
 		t.Fatal(tester.Texts())
 	}
 	activate := func(label string, want string) {
@@ -71,6 +76,12 @@ func TestRoundtableGraphRenderLanesAndMatrixSelectExactTask(t *testing.T) {
 		step(tester)
 	}
 	activate(locales.RoundtableGraphNodeTarget("Chair", "Assignment 2", 3), "task-2")
+	for _, label := range []string{locales.RoundtableActivity(), locales.RoundtableGraphMatrix()} {
+		if err := tester.Click(label); err != nil {
+			t.Fatal(err)
+		}
+		step(tester)
+	}
 	pair := locales.RoundtableGraphPair("Chair", "Analyst", 2)
 	for _, want := range []string{"task-1", "task-3", "task-1"} {
 		activate(pair, want)
@@ -90,13 +101,16 @@ func TestRoundtableGraphRenderNarrowAndPaginatedMatrix(t *testing.T) {
 	}
 	snapshot.Messages[0].Task.Assignment = strings.Repeat("Long assignment — ", 45)
 	snapshot.Messages[len(snapshot.Messages)-1].Task.Finished = time.Time{}
+	snapshot.Messages[len(snapshot.Messages)-1].Task.Status = roundtable.Running
 	for range 4 {
 		step(tester)
 	}
-	if !tester.HasText(meetingElapsed(snapshot.Messages[0].Time, time.Time{})) || window.graphScroll.MaxX > 1 {
-		t.Fatal("a long running task overflowed the graph or lost its duration", window.graphScroll.MaxX)
+	if !tester.HasText(locales.RoundtableActivityWaiting()) || window.graphScroll.MaxX > 1 {
+		t.Fatal("a running task overflowed the timeline or lost its status", window.graphScroll.MaxX)
 	}
-	tester.Scroll(180, 690, 0, 600)
+	if err := tester.Click(locales.RoundtableGraphMatrix()); err != nil {
+		t.Fatal(err)
+	}
 	step(tester)
 	if err := tester.Click(locales.NextPage()); err != nil {
 		t.Fatal(err)
@@ -116,7 +130,14 @@ func TestRoundtableGraphRenderNarrowAndPaginatedMatrix(t *testing.T) {
 
 func TestRoundtableGraphEmptyRender(t *testing.T) {
 	window, tester := graphRenderTester(t, &roundtable.Snapshot{}, 600)
-	if !tester.HasText(locales.RoundtableGraphNoNodes()) || !tester.HasText(locales.RoundtableGraphStandby()) || tester.HasText(locales.RoundtableGraphMatrix()) || window.graphScroll.MaxX > 1 {
+	if !tester.HasText(locales.RoundtableActivityEmpty()) || tester.HasText(locales.RoundtableGraphMatrix()) || window.graphScroll.MaxX > 1 {
+		t.Fatal(tester.Texts())
+	}
+	if err := tester.Click(locales.MenuTasks()); err != nil {
+		t.Fatal(err)
+	}
+	step(tester)
+	if !tester.HasText(locales.RoundtableGraphNoNodes()) || !tester.HasText(locales.RoundtableGraphStandby()) {
 		t.Fatal(tester.Texts())
 	}
 }

@@ -18,19 +18,11 @@ func (message *agentMessage) exportable() bool {
 		strings.TrimSpace(message.text) != ""
 }
 
-func (a *app) chatExportRow(c *ui.Context, chat *agentChat) {
-	label := locales.AgentChatExport()
+func (a *app) chatExportButton(c *ui.Context, chat *agentChat, height, size float32) {
 	enabled := slices.ContainsFunc(chat.messages, (*agentMessage).exportable)
-	row := a.chatDetailRow(c.Key("export-chat"), label).Disabled(!enabled)
-	ink := a.pal.text
-	if !enabled {
-		ink = a.pal.muted
-	}
-	row.Children(func() {
-		ui.Icon(c, iconDownload).FontSize(15).TextColor(ink).Shrink(0)
-		ui.Text(c, label).FontSize(a.pal.metricsOr().textBody).TextColor(ink).SingleLine().MinWidth(0)
-	})
-	if row.Clicked() {
+	button := a.iconButton(c.Key("export-chat"), iconDownload, locales.AgentChatExport(), false).Absolute().
+		Right(a.pal.metricsOr().pad+size).Top((height-size)/2).Size(size, size).Disabled(!enabled).Cursor(ui.CursorPointer)
+	if button.Clicked() {
 		a.exportChat(chat)
 	}
 }

@@ -23,6 +23,23 @@ func writeLayoutFile(t *testing.T, root, rel, text string) string {
 	return path
 }
 
+func TestSearchReplaceSelectedMatch(t *testing.T) {
+	hs := newHarness(t, true)
+	path := writeLayoutFile(t, hs.root, "two.txt", "one needleview\ntwo needleview\n")
+	hs.a.indexRead.Invalidate()
+	hs.searchFor("needleview")
+	state := &hs.a.inFiles
+	state.replacing, state.with = true, "updated"
+	state.row = firstMatchRow(hs.a.searchRows()) + 1
+	hs.settle()
+	if err := hs.tt.Click(locales.FindReplaceOne()); err != nil {
+		t.Fatal(err)
+	}
+	hs.until("only second match replaced", func() bool {
+		return mustRead(t, path) == "one needleview\ntwo updated\n"
+	})
+}
+
 func TestSearchSidebarFileLayouts(t *testing.T) {
 	hs := newHarness(t, true)
 	a, tt := hs.a, hs.tt

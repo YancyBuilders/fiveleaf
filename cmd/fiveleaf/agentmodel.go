@@ -35,11 +35,11 @@ func (a *app) refreshAgentModes(s *agentChat) {
 	}
 	s.mode, s.thinkingModes = state.Current, state.Thinking
 	for _, choice := range state.Available {
-		s.modes = append(s.modes, agentChoice{id: choice.ID, name: choice.Name})
+		s.modes = append(s.modes, agentChoice{id: choice.ID, name: choice.Name, description: choice.Description, group: choice.Group})
 	}
 	s.genericMode = state.GenericCurrent
 	for _, choice := range state.GenericAvailable {
-		s.genericModes = append(s.genericModes, agentChoice{id: choice.ID, name: choice.Name})
+		s.genericModes = append(s.genericModes, agentChoice{id: choice.ID, name: choice.Name, description: choice.Description, group: choice.Group})
 	}
 }
 

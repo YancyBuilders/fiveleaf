@@ -88,6 +88,9 @@ type fiveleaf struct {
 	updates appUpdater
 	// prefs is the settings window, nil while it is closed.
 	prefs *prefsWindow
+	// arrangingTabs is set while project tabs gather or part windows. The
+	// settings window stays open through those transient frame closures.
+	arrangingTabs bool
 	// sidebar is what of the sidebar every project shares, once one has
 	// (sidebarSeen).
 	sidebar     sidebarShare
@@ -552,10 +555,35 @@ func argPaths(args []string, wd string) []string {
 	return paths
 }
 
+func hasStartupDraft(window *settings.Window) bool {
+	for _, column := range window.Columns {
+		for _, tab := range column.Tabs {
+			if tab.Untitled != "" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func prepareStartupWindows(state *settings.Settings) {
+	if state.RestoreWorkspace {
+		return
+	}
+	state.Windows = slices.DeleteFunc(state.Windows, func(window *settings.Window) bool {
+		if hasStartupDraft(window) {
+			return false
+		}
+		state.Stash(window)
+		return true
+	})
+}
+
 // launch opens the windows the app starts with: one for each folder it
 // was given, or else those of the last session. The files it was given
 // open in them.
 func (m *fiveleaf) launch(paths []string) {
+	prepareStartupWindows(m.s)
 	folders, files := splitPaths(paths)
 	switch {
 	case m.s.ProjectTabs:
@@ -585,7 +613,7 @@ func (m *fiveleaf) launch(paths []string) {
 		// sessions.
 		var keep []*settings.Window
 		for _, w := range m.s.Windows {
-			if w.Detached || slices.Contains(folders, filepath.Clean(w.Folder)) && !slices.ContainsFunc(keep, func(k *settings.Window) bool { return !k.Detached && k.Folder == w.Folder }) {
+			if w.Detached || hasStartupDraft(w) || slices.Contains(folders, filepath.Clean(w.Folder)) && !slices.ContainsFunc(keep, func(k *settings.Window) bool { return !k.Detached && k.Folder == w.Folder }) {
 				keep = append(keep, w)
 			} else {
 				m.s.Stash(w)
@@ -593,7 +621,7 @@ func (m *fiveleaf) launch(paths []string) {
 		}
 		m.s.Windows = keep
 		for _, w := range slices.Clone(keep) {
-			if w.Detached {
+			if w.Detached || hasStartupDraft(w) {
 				m.openWindow(w)
 			}
 		}
@@ -884,7 +912,12 @@ func (m *fiveleaf) applyWindowOpacity() {
 	opacity := m.s.WindowOpacity
 	for _, w := range m.frames {
 		if w != nil && w.win != nil {
-			setWindowOpacity(w.win, opacity)
+			if !w.dock.transparent {
+				setWindowOpacity(w.win, opacity)
+			}
+			if w.dock.window != nil {
+				setWindowOpacity(w.dock.window, opacity)
+			}
 		}
 	}
 	if m.prefs != nil && m.prefs.win != nil {

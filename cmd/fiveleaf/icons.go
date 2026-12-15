@@ -24,6 +24,8 @@ func lucideSVG(body string) []byte {
 var iconLSP = lucide(`<path d="m6 7-4 5 4 5m12-10 4 5-4 5"/><path d="m13 3-5 10h4l-1 8 5-11h-4z"/>`)
 
 var (
+	iconRailPin        = lucide(`<path d="M6 3h12M8 3v6l-3 4v2h14v-2l-3-4V3M12 15v7"/>`)
+	iconRailGrip       = lucide(`<path stroke-width="3" d="M6 9h.01M12 9h.01M18 9h.01M6 15h.01M12 15h.01M18 15h.01"/>`)
 	iconToolbox        = lucide(`<rect x="3" y="7" width="18" height="14" rx="2"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M3 12h18M8 11v3m8-3v3"/>`)
 	iconCheckout       = lucide(`<path d="M9 5H7a4 4 0 0 0 0 8h13"/><path d="m16 9 4 4-4 4"/>`)
 	iconCloud          = lucide(`<path d="M20 16.2A4.5 4.5 0 0 0 18 7.7a6 6 0 0 0-11.6 1.8A3.5 3.5 0 0 0 6 16.5h13"/>`)

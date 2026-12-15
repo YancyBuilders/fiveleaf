@@ -193,6 +193,9 @@ func (state *chatSourceState) removePastedImage(path string) {
 }
 
 func (chat *agentChat) stageDetailSources() {
+	if chat.pendingEdit != nil {
+		return
+	}
 	chat.sources.pending, chat.sources.sent = chat.takeChatDraft(), false
 }
 
@@ -238,12 +241,16 @@ type chatToolSources struct {
 	locations, content []chatDetailSource
 }
 
+func visibleToolSource(label string) bool {
+	return label != "" && label != "/dev/null" && label != os.DevNull && !agentToolDataURI(label)
+}
+
 func chatToolSourcePatch(locations []sdk.ToolCallLocation, contents []sdk.ToolCallContent) chatToolSources {
 	var patch chatToolSources
 	if locations != nil {
 		patch.locations = make([]chatDetailSource, 0, len(locations))
 		for _, location := range locations {
-			if location.Path != "" {
+			if visibleToolSource(location.Path) {
 				patch.locations = append(patch.locations, chatDetailSource{label: location.Path})
 			}
 		}
@@ -268,7 +275,7 @@ func chatToolSourcePatch(locations []sdk.ToolCallLocation, contents []sdk.ToolCa
 					}
 				}
 			}
-			if label != "" && !agentToolDataURI(label) {
+			if visibleToolSource(label) {
 				patch.content = append(patch.content, chatDetailSource{label: label})
 			}
 		}

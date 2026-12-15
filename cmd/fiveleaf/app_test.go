@@ -347,7 +347,7 @@ func TestStatusBarDropsTheLeastNeededFirst(t *testing.T) {
 	hs.a.openFile(hs.path("main.go"), true)
 	hs.settleGit()
 	// In the order they go.
-	parts := []string{"UTF-8", "9 lines", "LF", "Tabs", "Go"}
+	parts := []string{"Go"}
 	gone := 0
 	for w := 1200; w >= 300; w -= 20 {
 		hs.tt.SetSize(w, 400)
@@ -363,14 +363,16 @@ func TestStatusBarDropsTheLeastNeededFirst(t *testing.T) {
 				t.Errorf("at %d, %q does not fit", w, s)
 			}
 		}
-		if box, ok := hs.tt.Find("Ln 1, Col 1"); !ok || box.X+box.W > float32(w) {
+		if box, ok := hs.tt.Find("1:1"); !ok || box.X+box.W > float32(w) {
 			t.Fatalf("at %d the position does not fit: %v", w, box)
 		}
 		switch {
 		case w == 760 && gone > 0:
 			t.Errorf("at 760, with room for it, the bar leaves out %q", parts[gone-1])
-		case w == 300 && gone == 0:
-			t.Error("at 300 the status bar has not dropped any optional details")
+		case w == 300:
+			if box, ok := hs.tt.Find(locales.FileProperties()); !ok || box.W <= 0 || box.X+box.W > float32(w) {
+				t.Errorf("file properties unavailable at 300: %v", box)
+			}
 		}
 	}
 }

@@ -35,7 +35,7 @@ func (a *app) prefs() *settings.Prefs {
 // setPref changes the preference of key as set does: in the folder's file
 // when the folder chooses it, else the person's.
 func (a *app) setPref(key string, set func(p *settings.Prefs)) {
-	if fp := a.folderPrefs; fp != nil && fp.f.Has(key) {
+	if fp := a.folderPrefs; fp != nil && (fp.f.Has(key) || key == "editorMode" && fp.f.Has("vim")) {
 		p := *a.prefs()
 		set(&p)
 		if err := fp.f.Set(key, p.Raw(key)); err != nil {

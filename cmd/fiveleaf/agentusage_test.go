@@ -10,9 +10,209 @@ import (
 	"fiveleaf/internal/acp"
 	"fiveleaf/internal/settings"
 	"fiveleaf/locales"
+	sdk "github.com/coder/acp-go-sdk"
 	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
 )
+
+func TestAgentUsageFooterReports(test *testing.T) {
+	var usage agentChatUsage
+	usage.beginTurn(0)
+	usage.record(acp.PromptResult{
+		Meta:  map[string]any{"fiveleafGenerationMs": 500.0, "fiveleafSteps": 3.0},
+		Usage: &sdk.Usage{InputTokens: 200, OutputTokens: 94, CachedReadTokens: new(700), CachedWriteTokens: new(100), TotalTokens: 1094},
+	}, 5*time.Second, 1)
+	if usage.total != 1094 || usage.rate != 188 || !usage.generationTime || usage.cacheRead != 700 || usage.cacheInput != 1000 || usage.stepAdjustment != 2 {
+		test.Fatalf("first usage = %+v", usage)
+	}
+	usage.beginTurn(1)
+	if usage.rate != 0 || usage.generationTime {
+		test.Fatal("a new prompt kept the previous speed")
+	}
+	usage.record(acp.PromptResult{Usage: &sdk.Usage{InputTokens: 4000, OutputTokens: 200, CachedReadTokens: new(0), TotalTokens: 4200}}, 2*time.Second, 2)
+	if usage.total != 5294 || usage.rate != 100 || usage.generationTime || usage.cacheRead != 700 || usage.cacheInput != 5000 {
+		test.Fatalf("reported zero cache reads must count toward the weighted rate: %+v", usage)
+	}
+	usage.beginTurn(2)
+	usage.record(acp.PromptResult{Usage: &sdk.Usage{InputTokens: 6, TotalTokens: 6}}, time.Second, 2)
+	usage.record(acp.PromptResult{}, time.Second, 2)
+	usage.record(acp.PromptResult{Usage: &sdk.Usage{InputTokens: -1, TotalTokens: 100}}, time.Second, 2)
+	if usage.total != 5300 || usage.rate != 0 || usage.cacheInput != 5000 {
+		test.Fatalf("unreported or invalid usage affected known counts: %+v", usage)
+	}
+}
+
+func TestAgentUsageFooterAccounting(test *testing.T) {
+	for name, report := range map[string]sdk.Usage{
+		"disjoint cache":    {InputTokens: 200, OutputTokens: 94, CachedReadTokens: new(700), CachedWriteTokens: new(100), ThoughtTokens: new(50), TotalTokens: 1094},
+		"inclusive cache":   {InputTokens: 1000, OutputTokens: 94, CachedReadTokens: new(700), ThoughtTokens: new(50), TotalTokens: 1094},
+		"separate thinking": {InputTokens: 200, OutputTokens: 44, CachedReadTokens: new(700), CachedWriteTokens: new(100), ThoughtTokens: new(50), TotalTokens: 1094},
+	} {
+		test.Run(name, func(test *testing.T) {
+			var usage agentChatUsage
+			usage.record(acp.PromptResult{Usage: &report}, time.Second, 0)
+			if usage.input != 1000 || usage.output != 94 || usage.thought != 50 || usage.cacheHit() != locales.AgentCacheHit("70") {
+				test.Fatalf("incorrect usage: %+v", usage)
+			}
+		})
+	}
+	var usage agentChatUsage
+	report := sdk.Usage{InputTokens: 25, OutputTokens: 5, TotalTokens: 30}
+	usage.record(acp.PromptResult{Usage: &report}, time.Second, 0)
+	if usage.cacheHit() != locales.AgentCacheUnknown() {
+		test.Fatal("missing cache reads appeared as zero")
+	}
+	report.CachedReadTokens = new(0)
+	usage.record(acp.PromptResult{Usage: &report}, time.Second, 0)
+	if usage.cacheHit() != locales.AgentCacheHit("0") || usage.cacheInput != 25 {
+		test.Fatal("explicit zero cache reads must be visible")
+	}
+}
+
+func TestAgentUsageFooterAcrossPrompts(test *testing.T) {
+	harness, _ := agentRoleHarness(test, "usage-cumulative-prompt")
+	connectAgentModelTest(test, harness)
+	chat := harness.a.agent
+	for turn := 1; turn <= 2; turn++ {
+		lifecycleSend(test, harness, "check usage")
+		harness.settle()
+		total := 91000 * turn
+		if chat.usage.total != total || !harness.tt.HasText(agentTokenCount(total)+" tok") || chat.contextUsage == nil || chat.contextUsage.Used != 17234 {
+			test.Fatalf("turn %d: usage=%+v context=%+v error=%q texts=%v", turn, chat.usage, chat.contextUsage, chat.err, harness.tt.Texts())
+		}
+	}
+	harness.a.newAgentSession()
+	harness.settle()
+	if harness.a.agent.usage != (agentChatUsage{}) || harness.tt.HasText("182k tok") {
+		test.Fatal("a new chat retained the previous usage")
+	}
+}
+
+func agentUsageFooterFixture(harness *harness) {
+	agentViewFixture(harness)
+	harness.a.settings.AgentUsage = "detailed"
+	chat := harness.a.agent
+	chat.acceptContextUsage(acp.UsageState{Used: 8700, Size: 960000})
+	chat.turn = 8
+	chat.usage = agentChatUsage{stepAdjustment: 428, total: 137000000, cacheRead: 70000000, cacheInput: 100000000, rate: 188, generationTime: true}
+}
+
+func TestAgentUsageFooterLayout(test *testing.T) {
+	for _, locale := range []string{"zh-Hans", "en", "ja"} {
+		for _, dark := range []bool{false, true} {
+			test.Run(fmt.Sprintf("%s/dark=%v", locale, dark), func(test *testing.T) {
+				previous := i18n.Locale()
+				i18n.SetLocaleFunc(func() string { return locale })
+				test.Cleanup(func() { i18n.SetLocaleFunc(func() string { return previous }) })
+				harness := newHarness(test, dark)
+				agentUsageFooterFixture(harness)
+				chat := harness.a.agent
+				counts := locales.AgentWorkCounts("8", "428")
+				checkCentered := func(first, last ui.Rect) {
+					test.Helper()
+					box := chat.composeBox.Bounds(harness.a.review.ctx)
+					metrics := harness.a.pal.metricsOr()
+					left := first.X - (metrics.textSmall + 2 + metrics.pad) - box.X
+					right := box.X + box.W - (last.X + last.W)
+					if math.Abs(float64(left-right)) > 1 {
+						test.Fatalf("usage footer at width %v has unequal margins: left=%v right=%v", box.W, left, right)
+					}
+				}
+				for _, width := range []float32{900, 390, 340, 180, 160} {
+					sizeChatWorkspace(harness, width)
+					harness.settle()
+					box := chat.composeBox.Bounds(harness.a.review.ctx)
+					tokens, found := harness.tt.Find("137M tok")
+					if !found || tokens.Y < box.Y+box.H || tokens.X < box.X || tokens.X+tokens.W > box.X+box.W || tokens.Y+tokens.H > 760-statusBarH {
+						test.Fatalf("width=%v box=%+v tokens=%+v found=%v texts=%v", width, box, tokens, found, harness.tt.Texts())
+					}
+					if width >= 340 {
+						work, found := harness.tt.Find(counts + " · 188 tok/s")
+						if !found && width < 900 {
+							work, found = harness.tt.Find(counts)
+						}
+						if !found || work.X < box.X || work.X+work.W >= tokens.X || math.Abs(float64((work.Y+work.H/2)-(tokens.Y+tokens.H/2))) > 0.01 {
+							test.Fatalf("width=%v work=%+v tokens=%+v", width, work, tokens)
+						}
+						checkCentered(work, tokens)
+					} else {
+						work, visible := harness.tt.Find(locales.AgentSessionStats())
+						meter, shown := harness.tt.Find(locales.AgentTokenStats())
+						if !visible || !shown || work.X < box.X || work.X+work.W > meter.X || math.Abs(float64(work.X+meter.X+meter.W-2*box.X-box.W)) > 1 {
+							test.Fatalf("compact buttons not centered: %+v %+v in %+v", work, meter, box)
+						}
+					}
+					if locale == "zh-Hans" {
+						harness.shot(fmt.Sprintf("agent-usage-footer-%v-%v", dark, width))
+					}
+				}
+				sizeChatWorkspace(harness, 900)
+				harness.a.settings.AgentUsage = ""
+				harness.settle()
+				work, workVisible := harness.tt.Find(counts)
+				tokens, tokensVisible := harness.tt.Find("137M tok")
+				if !workVisible || !tokensVisible {
+					test.Fatalf("incorrect compact view: %v", harness.tt.Texts())
+				}
+				checkCentered(work, tokens)
+			})
+		}
+	}
+}
+
+func TestAgentUsageFooterClicks(test *testing.T) {
+	previous := i18n.Locale()
+	i18n.SetLocaleFunc(func() string { return "zh-Hans" })
+	test.Cleanup(func() { i18n.SetLocaleFunc(func() string { return previous }) })
+	for _, width := range []float32{900, 340, 160} {
+		harness := newHarness(test, false)
+		agentUsageFooterFixture(harness)
+		sizeChatWorkspace(harness, width)
+		chat := harness.a.agent
+		chat.usage = agentChatUsage{stepAdjustment: 253, generated: 2707 * time.Second}
+		chat.turn = 4
+		chat.usage.writtenAt = time.Now()
+		chat.usage.firstChunk(chat.usage.writtenAt.Add(7900 * time.Millisecond))
+		chat.usage.firstChunk(time.Now())
+		chat.usage.record(acp.PromptResult{Usage: &sdk.Usage{InputTokens: 22777508, CachedReadTokens: new(37577408), OutputTokens: 105700, TotalTokens: 60460616}}, time.Second, 0)
+		chat.usage.rate, chat.usage.generationTime = 153, true
+		chat.tools = []*agentTool{{startedAt: time.Unix(1, 0), finishedAt: time.Unix(1116, 0)}}
+		harness.settle()
+		click := func(title string) {
+			test.Helper()
+			if err := harness.tt.Click(title); err != nil {
+				test.Fatal(err)
+			}
+			harness.settle()
+		}
+		click(locales.AgentSessionStats())
+		if chat.usagePanel != "work" || !harness.tt.HasText("≈7.9s") || !harness.tt.HasText("18m35s") || !harness.tt.HasText("45m7s") {
+			test.Fatalf("work popup at %v: %q %v", width, chat.usagePanel, harness.tt.Texts())
+		}
+		harness.shot(fmt.Sprintf("usage-work-%v", width))
+		click(locales.AgentTokenStats())
+		if chat.usagePanel != "tokens" || !harness.tt.HasText("60,354,916 tok") || harness.tt.HasText(locales.InsightCache()) || harness.tt.HasText(locales.AgentUsageCacheRead()) || harness.tt.HasText(locales.AgentUsageCacheWrite()) || harness.tt.HasText("≈7.9s") {
+			test.Fatalf("token popup at %v: %q %v", width, chat.usagePanel, harness.tt.Texts())
+		}
+		harness.shot(fmt.Sprintf("usage-tokens-%v", width))
+		click(locales.AgentTokenStats())
+		if chat.usagePanel != "" {
+			test.Fatal("second click kept panel open")
+		}
+		click(locales.AgentSessionStats())
+		harness.key(0, ui.KeyEscape)
+		harness.settle()
+		if chat.usagePanel != "" {
+			test.Fatal("escape kept panel open")
+		}
+		click(locales.AgentTokenStats())
+		harness.tt.ClickAt(45, 160)
+		harness.settle()
+		if chat.usagePanel != "" {
+			test.Fatal("outside click kept panel open")
+		}
+	}
+}
 
 func agentUsageUpdate(session string, used, size int) acp.Update {
 	var update acp.Update

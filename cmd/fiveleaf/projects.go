@@ -36,11 +36,12 @@ import (
 	"fiveleaf/locales"
 )
 
-// railW is the width of the rail of project tabs, and railEdge the strip
-// at the window's left edge that brings it out while it rests.
 const (
-	railW    = 56
-	railEdge = 8
+	railW      = 56
+	railInset  = 6
+	railSpace  = railW + 2*railInset
+	railGap    = 4
+	railAction = 40
 )
 
 // frame is a native window of the app. It shows one project, or with
@@ -68,21 +69,11 @@ type frame struct {
 	hoverOn    *desktop
 	hoverSince time.Time
 	hoverWake  bool
-	// railOpen keeps the rail of projects out while the pointer is over
-	// it, or what it works with: a square being dragged, or a menu it
-	// opened, until the pointer leaves it.
-	railOpen bool
-	// railAwake is when the pointer left the rail, after which it rests,
-	// and railWait asks for the frame that does.
-	railAwake time.Time
-	railWait  bool
-	// railInside is set while the pointer is over the rail itself, as the
-	// frame before found it: the rail stays out as long as it is.
-	railInside bool
-	// railShown is the rail's element in the last frame, whose child is
-	// under the pointer while it is out.
-	railShown ui.Handle
+	dock       railDock
+	more       railMoreState
 }
+
+var watchIslandWindow func(*frame)
 
 // newFrame opens a window that shows h.
 func (m *fiveleaf) newFrame(h *desktop) *frame {
@@ -125,9 +116,15 @@ func (m *fiveleaf) newFrame(h *desktop) *frame {
 		focusTabWindowContent(win)
 	}
 	f.win = win
+	if !st.Detached {
+		f.watchRail()
+	}
 	m.frames = append(m.frames, f)
 	f.add(h)
 	f.active = h
+	if watchIslandWindow != nil {
+		watchIslandWindow(f)
+	}
 
 	// Closing the window saves the files that save themselves, and with
 	// other unsaved changes asks about each first.
@@ -191,12 +188,28 @@ func (m *fiveleaf) newFrame(h *desktop) *frame {
 			}
 		}
 		if len(m.wins) == 0 {
+			if m.keepSettingsForWindowClose(f) {
+				return
+			}
 			m.s.Flush()
 			// The settings window goes with the last, which quits the app.
 			m.closePrefs()
 		}
 	})
 	return f
+}
+
+// keepSettingsForWindowClose reports whether a project window closing is a
+// layout change rather than the app closing its last window. Project tabs
+// can close and replace frames while moving projects between windows, and
+// the settings window must survive that transition.
+func (m *fiveleaf) keepSettingsForWindowClose(f *frame) bool {
+	if m.arrangingTabs {
+		return true
+	}
+	return slices.ContainsFunc(m.frames, func(other *frame) bool {
+		return other != f && other.life == lifeOpen
+	})
 }
 
 // beforeClose tells whether the window may close now. With changes of
@@ -266,6 +279,7 @@ func (f *frame) view(c *ui.Context) {
 	// this one changes, there.
 	f.m.shareSidebar(a)
 	root.Children(func() { a.view(c) })
+	f.railMoreOverlay(c, a)
 	f.m.shareSidebar(a)
 	if a.carried != nil && !over && !a.dragSeen && !switched {
 		a.carried = nil
@@ -278,7 +292,7 @@ func (f *frame) add(h *desktop) {
 	h.f = f
 	f.tabs = append(f.tabs, h)
 	if !h.a.window.Detached {
-		h.a.rail = func(c *ui.Context) { f.railView(c, h.a) }
+		h.a.rail = f
 	}
 	if f.hasServices {
 		h.a.setServices(f.services)
@@ -609,6 +623,8 @@ func (m *fiveleaf) projectTabsChanged() {
 	if len(m.wins) == 0 || m.wins[0].f == nil {
 		return
 	}
+	m.arrangingTabs = true
+	defer func() { m.arrangingTabs = false }()
 	front := m.wins[0]
 	if m.s.ProjectTabs {
 		into := m.projectFrame()
@@ -652,100 +668,85 @@ func (m *fiveleaf) projectTabsChanged() {
 	m.refreshMenu()
 }
 
-// railView is the rail of project tabs, left of the sidebar: a square of
-// each project's logo or initials, the one shown marked, and after them a
-// button that opens another folder. It shows with Project Tabs on, a
-// window of one project too. a is the project it is built in, which the
-// frame goes on building as a click shows another. A square is dragged
-// along the rail to reorder it, a folder dropped on the rail opens as a
-// project, and a picture dropped on a square shows in it.
-//
-// The rail rests out of sight, over the window's left edge, and comes out
-// as the pointer comes to it, over the panes rather than taking their
-// room. It stays out while a square is dragged or its menu is open, and
-// goes back once the pointer leaves it.
-func (f *frame) railView(c *ui.Context, a *app) {
-	if !f.m.s.ProjectTabs || a.window.Detached {
-		return
+func (app *app) railPinned() bool {
+	if app.rail == nil || app.window.Detached || !app.rail.m.s.ProjectTabs {
+		return false
 	}
-	p := a.pal
-	_, height := c.Size()
-	// The strip at the edge keeps the rail's place in the layout, and
-	// wakes it as the pointer comes to it.
-	edge := ui.Box(c.Key("rail-edge")).Width(railEdge).Shrink(0).
-		Background(windowSurface(c, a.settings.WindowOpacity, p.sidebarRing()))
-	wake := edge.Hovered()
-	// The rail is the frame's first element, so it goes under the panes
-	// as it comes out; the strip stays in the row, and scrolls the rail
-	// itself, which is a column of the screen over it.
-	rail := ui.Column(c.Key("rail")).Absolute().Left(0).Top(0).Width(railW).
-		Height(height).Clip().
-		Transition(ui.ElementTransition{Duration: motionShow, Position: true, Enter: &ui.Motion{X: 0}, Exit: &ui.Motion{X: -railW}})
-	// Out of sight, the rail leaves the window's surface: its strip and the
-	// gap around the card are all that show there.
-	if f.railOpen {
-		rail.Background(windowSurface(c, a.settings.WindowOpacity, p.sidebarRing()))
+	side, _ := app.rail.m.s.RailPlacement()
+	return side == ""
+}
+
+func (f *frame) railView(c *ui.Context, a *app, rail ui.Element, side string) {
+	horizontal := horizontalRail(side)
+	target, gap := railItemSize(side)
+	rail.Radius(railThickness(side) / 2).Clip()
+	materialOf(c).railSurface(rail, a.pal, translucentWindow(c, a.settings.WindowOpacity), f.dock.window != nil)
+	rail.AlignItems(ui.Center)
+	switch {
+	case side == "":
+		rail.Column().Padding(railFixedInset, 0)
+	case horizontal:
+		rail.Row().Padding(0, railInset)
+	default:
+		rail.Column().Padding(railInset, 0)
 	}
-	inside := false
-	if f.railOpen {
-		inside = f.railInside
-	}
-	open := wake || inside || f.dragging()
-	if open {
-		f.railOpen, f.railAwake, f.railWait = true, time.Time{}, false
-	} else if f.railOpen && f.railAwake.IsZero() {
-		f.railAwake = c.Now()
-	}
-	if f.railOpen && !open && !f.railAwake.IsZero() && c.Now().Sub(f.railAwake) >= railRest {
-		f.railOpen, f.railAwake, f.railWait = false, time.Time{}, false
-	}
-	if f.railOpen && !open && !f.railAwake.IsZero() && !f.railWait {
-		f.railWait = true
-		at := f.railAwake.Add(railRest)
-		a.post(func() {
-			time.Sleep(time.Until(at))
-			f.railWait = false
-			if f.active != nil {
-				f.active.a.invalidate()
-			}
-		})
-	}
-	if !f.railOpen {
-		rail.Translate(-railW, 0).Invisible()
-	}
-	rail.Bind(&f.railShown)
 	f.railDrop(rail, a, nil)
 	_, atEnd := ui.DragOver[railDrag](rail)
 	folders := rail.FileDragOver()
 	tabs := slices.Clone(f.tabs)
+	visible, hidden := f.railProjects()
 	names := make([]string, len(tabs))
 	for i, h := range tabs {
 		names[i], _ = railName(h.a.folder())
 	}
 	labels := railLabels(names)
+	colors := f.railTileColors(a.pal)
+	projectTiles := func() {
+		for _, h := range visible {
+			i := slices.Index(tabs, h)
+			f.railTab(c, a, h, i, labels[i], colors[h.a.folder()], side, float32(target))
+		}
+		if atEnd {
+			width, height := railSize(horizontal, 24, 2)
+			ui.Box(c).Size(width, height).Radius(1).Background(a.pal.accent)
+		}
+		if len(hidden) > 0 {
+			f.railMore(c, a, hidden, side)
+		}
+	}
+	if side == "" {
+		rail.Children(func() {
+			f.railPin(c, a, side)
+			group := ui.Box(c.Key("rail-scroll")).Grow(1).MinHeight(0).FillWidth().
+				Column().Justify(ui.Center).AlignItems(ui.Center)
+			group.Children(func() {
+				items := ui.Box(c).Gap(float32(gap)).Column().FillWidth().AlignItems(ui.Center)
+				items.Children(projectTiles)
+			})
+			f.railAdd(c, a, folders, side, float32(railFixedAction))
+		})
+		return
+	}
 	rail.Children(func() {
-		ui.Scroll(c).Grow(1).MinHeight(0).Children(func() {
-			ui.Column(c).FillWidth().Padding(8, 0, 12, 0).Gap(4).AlignItems(ui.Center).Children(func() {
-				for i, h := range tabs {
-					f.railTab(c, a, h, i, labels[i])
-				}
-				if atEnd {
-					ui.Box(c).Size(24, 2).Radius(1).Background(p.accent)
-				}
-				f.railAdd(c, a, folders)
+		f.railHandle(c, a, side)
+		scroll := ui.Scroll
+		if horizontal {
+			scroll = ui.ScrollHorizontal
+		}
+		scroll(c.Key("rail-scroll")).Grow(1).MinHeight(0).MinWidth(0).AlignSelf(ui.Stretch).Children(func() {
+			items := ui.Box(c).Gap(float32(gap)).AlignItems(ui.Center)
+			if horizontal {
+				items.Row().FillHeight()
+			} else {
+				items.Column().FillWidth()
+			}
+			items.Children(func() {
+				projectTiles()
+				f.railAdd(c, a, folders, side, float32(target))
 			})
 		})
+		f.railPin(c, a, side)
 	})
-	f.railInside = false
-	if f.railOpen {
-		_, _, f.railInside = c.Resolve(f.railShown).PointerPosition()
-	}
-}
-
-// dragging reports whether a square of the rail, or a tab it carries, is
-// being dragged: the rail stays out until it is dropped.
-func (f *frame) dragging() bool {
-	return f.active != nil && (f.active.a.dragging || f.active.a.carried != nil)
 }
 
 // railGround keeps the project rail in the window's chrome, leaving the
@@ -853,11 +854,18 @@ func (f *frame) move(h, before *desktop) {
 
 // railSquare is the side of a project's square, and railRadius its corners.
 const (
-	railSquare    = 40
+	railSquare    = 33
 	railTarget    = 48
-	railRadius    = 12
+	railRadius    = 11
 	railLabelSize = 13
 )
+
+func railBadgeSize(side string) (size, radius float32) {
+	if side == "" {
+		return 29, 10
+	}
+	return railSquare, railRadius
+}
 
 // railName is the name of the project of dir on the rail, and where its
 // folder is.
@@ -875,7 +883,7 @@ func railName(dir string) (name, where string) {
 // finished or failed while the project was out of sight, in the color of
 // its state, and, while a program works, a ring turning around it. label is what it shows without a logo,
 // unless the project has a label of its own.
-func (f *frame) railTab(c *ui.Context, a *app, h *desktop, i int, label string) {
+func (f *frame) railTab(c *ui.Context, a *app, h *desktop, i int, label string, col ui.Color, side string, target float32) {
 	p := a.pal
 	dir := h.a.folder()
 	name, where := railName(dir)
@@ -936,15 +944,17 @@ func (f *frame) railTab(c *ui.Context, a *app, h *desktop, i int, label string) 
 	if !calm && len(work.blocked) > 0 && time.Since(work.blockedSince) < pulseFor {
 		pulse = work.blockedSince
 	}
-	col := avatarColor(p, dir)
-	if k, ok := railColor(p, style.Color); ok {
-		col = k
+	customColor, custom := railColor(p, style.Color)
+	if custom {
+		col = customColor
 	}
 	icon := f.m.iconPath(style.Icon)
 	if dir != "" && h.needsLogoScan(dir, icon) {
 		f.scanProjectLogo(a, h, dir, icon)
 	}
-	b := ui.ButtonBase(c.Key(fmt.Sprintf("project-%d", h.a.window.ID))).Width(railW).Height(railTarget).Shrink(0).
+	horizontal := horizontalRail(side)
+	width, height := railSize(horizontal, railThickness(side), target)
+	b := ui.ButtonBase(c.Key(fmt.Sprintf("project-%d", h.a.window.ID))).Size(width, height).Shrink(0).
 		Label(name).Description(railDescription(where, work)).Selected(on).Background(ui.Color{}).FocusRing(false).Drag(railDrag{h})
 	f.railTip(c, a, b, name, where, keys, dirty, work, alert, h.a.alertState, alertCol, conn, connCol)
 	f.railDrop(b, a, h)
@@ -996,48 +1006,78 @@ func (f *frame) railTab(c *ui.Context, a *app, h *desktop, i int, label string) 
 	}
 	dotCol := b.AnimateColor("markCol", markCol, ui.Animation{Duration: motionMove})
 	ground := railGround(p)
-	face := mix(ground, p.text, 0.035+0.035*hot+0.035*press)
-	face = mix(face, col, 0.15*selected)
-	ink := legible(col, p.dark, face)
+	hasLogo := h.logoSrc != nil && own == "" && !dragged
+	emphasis := selected
+	if hasLogo {
+		emphasis = 0
+	}
+	badge := projectBadge(p, col, emphasis, 0.65*hot+0.35*press, custom)
+	square, radius := railBadgeSize(side)
+	labelSize := float32(railLabelSize)
+	if side == "" {
+		labelSize = 12
+	}
+	if len([]rune(label)) > 1 {
+		labelSize -= 1.5
+	}
 	focused := b.FocusVisible()
 	b.Draw(func(pt *ui.Painter, r ui.Rect) {
 		if over {
 			// Where the square dragged goes: before this one.
-			pt.Fill(ui.Rect{X: r.X + (r.W-24)/2, Y: r.Y - 4, W: 24, H: 2}, p.accent, 1)
+			if horizontal {
+				pt.Fill(ui.Rect{X: r.X - 2, Y: r.Y + (r.H-24)/2, W: 2, H: 24}, p.accent, 1)
+			} else {
+				pt.Fill(ui.Rect{X: r.X + (r.W-24)/2, Y: r.Y - 2, W: 24, H: 2}, p.accent, 1)
+			}
 		}
 		if on {
-			pt.Fill(ui.Rect{X: r.X + 2, Y: r.Y + (r.H-18)/2, W: 3, H: 18}, ink, 1.5)
+			markLength := square / 2
+			mark := ui.Rect{X: r.X + 3, Y: r.Y + (r.H-markLength)/2, W: 2.5, H: markLength}
+			switch side {
+			case "right":
+				mark.X = r.X + r.W - 5
+			case "top", "bottom":
+				mark = ui.Rect{X: r.X + (r.W-markLength)/2, Y: r.Y + 3, W: markLength, H: 2.5}
+				if side == "bottom" {
+					mark.Y = r.Y + r.H - 5
+				}
+			}
+			pt.FillGradient(mark, ui.LinearGradient{
+				From: langColor(p, "#68e6d4", "#30d9c3"), To: sidebarTeal(p), Angle: 180,
+			}, 1.5)
 		}
-		sq := ui.Rect{X: r.X + (r.W-railSquare)/2, Y: r.Y + (r.H-railSquare)/2, W: railSquare, H: railSquare}
+		sq := ui.Rect{X: r.X + (r.W-square)/2, Y: r.Y + (r.H-square)/2, W: square, H: square}
 		alpha := float32(1)
 		if dragged {
 			alpha = 0.4
 		}
-		pt.Fill(sq, face.Alpha(alpha), railRadius)
-		edge := mix(p.border, col, 0.65*selected).Alpha((0.45 + 0.25*selected + 0.2*hot) * alpha)
-		pt.Stroke(sq, edge, railRadius, 1)
+		if !dragged {
+			pt.Shadow(sq, radius, 0, 1+selected, 2+4*selected, -1, badge.shade.Mix(p.text, 0.2).Alpha(0.14+0.15*selected))
+		}
+		badge.paint(pt, sq, radius, alpha)
 		if focused {
-			pt.Stroke(ui.Rect{X: sq.X - 2, Y: sq.Y - 2, W: sq.W + 4, H: sq.H + 4}, p.accent, railRadius+2, 1.5)
+			pt.Stroke(ui.Rect{X: sq.X - 2, Y: sq.Y - 2, W: sq.W + 4, H: sq.H + 4}, p.accent, radius+2, 1.5)
 		}
 		if drop > 0.01 {
 			// A picture dropped here would show in it.
-			pt.Fill(sq, p.accent.Alpha(0.14*drop), railRadius)
-			pt.Stroke(ui.Rect{X: sq.X - 2, Y: sq.Y - 2, W: sq.W + 4, H: sq.H + 4}, p.accent.Alpha(drop), railRadius+2, 1.5)
+			pt.Fill(sq, p.accent.Alpha(0.14*drop), radius)
+			pt.Stroke(ui.Rect{X: sq.X - 2, Y: sq.Y - 2, W: sq.W + 4, H: sq.H + 4}, p.accent.Alpha(drop), radius+2, 1.5)
 		}
-		if src := h.logoSrc; src != nil && own == "" && !dragged {
-			ls := sq.W - 12
+		if src := h.logoSrc; hasLogo {
+			ls := sq.W - 9
 			logo := ui.Rect{X: sq.X + (sq.W-ls)/2, Y: sq.Y + (sq.H-ls)/2, W: ls, H: ls}
-			pt.Clip(logo, 6, func() { pt.Image(src, logo, ui.Contain) })
+			pt.Clip(logo, max(radius-2, 1), func() { pt.Image(src, logo, ui.Contain) })
 		} else {
-			paintLabel(pt, sq, label, railLabelSize, ink.Alpha(alpha))
+			paintLabel(pt, sq, label, labelSize, badge.ink.Alpha(alpha))
 		}
 		if conn != "" {
 			// At the corner the dots leave, cut out as they are, the
 			// glyph of a server in the rail's ground.
-			d := ui.Rect{X: sq.X - 3, Y: sq.Y + sq.H - 10, W: 13, H: 13}
+			badgeSize := min(square*0.36, 13)
+			d := ui.Rect{X: sq.X - 3, Y: sq.Y + sq.H - badgeSize + 1, W: badgeSize, H: badgeSize}
 			pt.Fill(ui.Rect{X: d.X - 2, Y: d.Y - 2, W: d.W + 4, H: d.H + 4}, ground, 8.5)
-			pt.Fill(d, connCol.Alpha(alpha), 6.5)
-			pt.Icon(iconServer, ui.Rect{X: d.X + 2.5, Y: d.Y + 2.5, W: 8, H: 8}, ground)
+			pt.Fill(d, connCol.Alpha(alpha), badgeSize/2)
+			pt.Icon(iconServer, ui.Rect{X: d.X + 2, Y: d.Y + 2, W: badgeSize - 4, H: badgeSize - 4}, ground)
 		}
 		if dot := max(shown, 0); dot > 0.01 || busy > 0.01 {
 			// Below the dot of unsaved changes, cut out as it is: the
@@ -1063,9 +1103,10 @@ func (f *frame) railTab(c *ui.Context, a *app, h *desktop, i int, label string) 
 		}
 		if dirty {
 			// Cut out of the square by a ring of the rail's ground.
-			d := ui.Rect{X: sq.X + sq.W - 7, Y: sq.Y - 3, W: 10, H: 10}
+			dirtySize := min(square*0.3, 10)
+			d := ui.Rect{X: sq.X + sq.W - dirtySize + 2, Y: sq.Y - 2, W: dirtySize, H: dirtySize}
 			pt.Fill(ui.Rect{X: d.X - 2, Y: d.Y - 2, W: d.W + 4, H: d.H + 4}, ground, 7)
-			pt.Fill(d, p.text.Alpha(0.85), 5)
+			pt.Fill(d, p.text.Alpha(0.85), dirtySize/2)
 		}
 	})
 	b.ContextMenu(func(mn *ui.Menu) {
@@ -1108,6 +1149,9 @@ func (f *frame) railTab(c *ui.Context, a *app, h *desktop, i int, label string) 
 	})
 	if b.Clicked() {
 		f.activate(h)
+		if f.dock.window != nil {
+			f.show()
+		}
 	}
 }
 
@@ -1132,8 +1176,7 @@ func ringDone(a *app, work railWork, now time.Time) float32 {
 // asked attention for, and whether it has unsaved changes.
 func (f *frame) railTip(c *ui.Context, a *app, b ui.Element, name, where string, keys []string, dirty bool, work railWork, alert string, alertState terminal.StatusState, alertCol ui.Color, conn string, connCol ui.Color) {
 	p := a.pal
-	ui.TooltipBase(c, b, func(tip ui.Element) {
-		tip.AttachTo(b, ui.AnchorRight, ui.AnchorLeft).Margin(0, 0, 0, 4)
+	f.railTooltip(c, b, func(c *ui.Context, tip ui.Element) {
 		fadeIn(a.floating(c, tip, false)).Padding(8, 10).Radius(8).Gap(3).MaxWidth(360)
 		tip.Children(func() {
 			ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
@@ -1301,21 +1344,27 @@ func (f *frame) askRailLabel(a *app, dir, name string) {
 func railLabel(s string) string { return settings.RailLabel(s) }
 
 // railLabels are the labels of the projects named names on the rail, in
-// their order: the initials of a name of words, the first two letters of
-// a name of one, and where two names would have the same, their first
-// letter and the first after it that tells them apart, as "Dw" and "Dc"
-// for Downloads and Documents. Names the same keep the same label.
+// their order: one capital letter of a name, or a whole character of a
+// name that has no letters, and where two names would have the same,
+// their first letter and the first after it that tells them apart, as
+// "Dw" and "Dc" for Downloads and Documents. Names the same keep the
+// same label.
 func railLabels(names []string) []string {
 	labels := make([]string, len(names))
 	letters := make([][]rune, len(names))
 	same := map[string][]int{}
 	for i, name := range names {
-		labels[i], letters[i] = railInitials(name)
+		labels[i], letters[i] = railAutoLabel(name)
 		same[labels[i]] = append(same[labels[i]], i)
 	}
 	for _, group := range same {
 		if len(group) < 2 {
 			continue
+		}
+		for _, i := range group {
+			if len(letters[i]) >= 2 {
+				labels[i] = string(unicode.ToUpper(letters[i][0])) + string(letters[i][1])
+			}
 		}
 		for _, i := range group {
 			for j := 1; j < len(letters[i]); j++ {
@@ -1326,7 +1375,7 @@ func railLabels(names []string) []string {
 					if slices.Equal(letters[o], letters[i]) {
 						continue
 					}
-					if j < len(letters[o]) && letters[o][j] == r {
+					if labels[o] == string(unicode.ToUpper(letters[i][0]))+string(r) || j == 1 && len(letters[o]) >= 2 && letters[o][1] == r || j > 1 && j < len(letters[o]) && letters[o][j] == r {
 						clash = true
 						break
 					}
@@ -1341,48 +1390,125 @@ func railLabels(names []string) []string {
 	return labels
 }
 
-// railInitials is the label of a project named name on its own, and the
-// letters of the name, in lower case, which railLabels tells it apart
-// from others' by.
-func railInitials(name string) (string, []rune) {
-	words := strings.Fields(projectWords(name))
+func railAutoLabel(name string) (string, []rune) {
 	var letters []rune
-	for _, w := range words {
-		for _, r := range w {
-			if unicode.IsLetter(r) || unicode.IsDigit(r) {
-				letters = append(letters, unicode.ToLower(r))
-			}
+	for _, letter := range name {
+		if unicode.IsLetter(letter) || unicode.IsDigit(letter) {
+			letters = append(letters, unicode.ToLower(letter))
 		}
 	}
-	switch {
-	case len(words) >= 2:
-		return initials(strings.Join(words, " ")), letters
-	case len(letters) >= 2:
-		return string(unicode.ToUpper(letters[0])) + string(letters[1]), letters
-	case len(letters) == 1:
-		return string(unicode.ToUpper(letters[0])), letters
+	chars := settings.LabelChars(name)
+	if len(chars) == 0 {
+		return "?", []rune("?")
 	}
-	return initials(name), letters
+	for _, letter := range chars[0] {
+		if unicode.IsLetter(letter) || unicode.IsDigit(letter) {
+			return string(unicode.ToUpper(letter)), letters
+		}
+	}
+	return chars[0], letters
+}
+
+func railProjectColor(p *palette, dir string) ui.Color {
+	return railProjectColors(p)[railColorSlot(dir)]
+}
+
+func (f *frame) railTileColors(p *palette) map[string]ui.Color {
+	dirs := make([]string, 0, len(f.tabs))
+	for _, tab := range f.tabs {
+		dirs = append(dirs, tab.a.folder())
+	}
+	slices.Sort(dirs)
+	colors := railProjectColors(p)
+	out := make(map[string]ui.Color, len(dirs))
+	taken := make([]bool, len(colors))
+	for _, folder := range dirs {
+		slot := railColorSlot(folder)
+		for shift := 0; shift < len(colors) && taken[slot]; shift++ {
+			slot = (slot + 1) % len(colors)
+		}
+		taken[slot] = true
+		out[folder] = colors[slot]
+	}
+	return out
+}
+
+type railBadge struct {
+	light, shade, edge, ink ui.Color
+}
+
+func projectBadge(colors *palette, color ui.Color, selected, heat float32, custom bool) railBadge {
+	ground := white
+	strength := float32(0.1)
+	if colors.dark {
+		ground, strength = railGround(colors), 0.16
+	}
+	light := ground.Mix(color, strength+0.055*heat)
+	shade := ground.Mix(color, strength+0.025+0.075*heat)
+	ink := legible(color, colors.dark, light, shade)
+	badge := railBadge{light: light, shade: shade, ink: ink, edge: color.Alpha(0.12 + 0.14*heat)}
+	if selected > 0 {
+		from, to := ui.RGB(105, 108, 202), ui.RGB(116, 64, 191)
+		if custom || colors.mono {
+			from = legible(color, false, white)
+			to = from.Mix(black, 0.16)
+		}
+		badge.light = light.Mix(from, selected)
+		badge.shade = shade.Mix(to.Mix(black, 0.08*heat), selected)
+		badge.ink = ink.Mix(white, selected)
+		badge.edge = badge.edge.Mix(white.Alpha(0.16), selected)
+	}
+	return badge
+}
+
+func (badge railBadge) paint(painter *ui.Painter, bounds ui.Rect, radius, opacity float32) {
+	painter.FillGradient(bounds, ui.LinearGradient{From: badge.light.Alpha(opacity), To: badge.shade.Alpha(opacity), Angle: 145}, radius)
+	painter.Stroke(bounds, badge.edge.Alpha(opacity), radius, 1)
+}
+
+func railContrastInk(back ui.Color) ui.Color {
+	if contrast(black, back) >= contrast(white, back) {
+		return black
+	}
+	return white
+}
+
+func railProjectColors(p *palette) []ui.Color {
+	return []ui.Color{
+		langColor(p, "#80bfee", "#2678aa"), langColor(p, "#5dd8c7", "#008575"),
+		langColor(p, "#c3a3fc", "#8653c5"), langColor(p, "#f1bf72", "#b47623"),
+		langColor(p, "#9ba9ff", "#4658dc"), langColor(p, "#ff94ad", "#cf4063"),
+		langColor(p, "#93d595", "#438b46"),
+	}
+}
+
+func railColorSlot(dir string) int {
+	hash := uint32(2166136261)
+	for index := 0; index < len(dir); index++ {
+		hash = (hash ^ uint32(dir[index])) * 16777619
+	}
+	return int((hash ^ hash>>16) % uint32(len(railColors)))
 }
 
 // railAdd is the quiet plus after the project tiles. Its surface lights
 // under the pointer, or as folders are dragged over the rail.
-func (f *frame) railAdd(c *ui.Context, a *app, folders bool) {
+func (f *frame) railAdd(c *ui.Context, a *app, folders bool, side string, target float32) {
 	p := a.pal
-	b := ui.ButtonBase(c.Key("rail-add")).Size(railW, railTarget).Margin(4, 0, 0, 0).Shrink(0).Label(locales.CmdFileOpenFolder()).
-		Tooltip(a.withKey(locales.CmdFileOpenFolder(), "file.openFolder")).FocusRing(false)
+	width, height := railSize(horizontalRail(side), railThickness(side), target)
+	b := ui.ButtonBase(c.Key("rail-add")).Size(width, height).Shrink(0).Label(locales.CmdFileOpenFolder()).FocusRing(false)
+	f.railControlTip(c, b, a.withKey(locales.CmdFileOpenFolder(), "file.openFolder"))
 	hot := b.Hovered() || folders
 	k := b.Animate("hot", unit(hot), motionHover)
-	face := mix(railGround(p), p.text, 0.025+0.045*k)
-	face = mix(face, p.accent, 0.08*k)
-	ink := legible(p.muted.Mix(p.accent, k), p.dark, face)
+	face := p.surface.Mix(sidebarTeal(p), 0.08*k).Alpha(0.58 + 0.3*k)
+	ink := p.muted.Mix(sidebarTeal(p), 0.18+0.82*k)
+	size, radius := railBadgeSize(side)
 	focused := b.FocusVisible()
 	b.Draw(func(pt *ui.Painter, r ui.Rect) {
-		const size = 32
 		sq := ui.Rect{X: r.X + (r.W-size)/2, Y: r.Y + (r.H-size)/2, W: size, H: size}
-		pt.Fill(sq, face, railRadius)
+		pt.Fill(sq, face, radius)
+		pt.Stroke(sq, ink.Alpha(0.16+0.24*k), radius, 1)
 		if focused {
-			pt.Stroke(ui.Rect{X: sq.X - 2, Y: sq.Y - 2, W: sq.W + 4, H: sq.H + 4}, p.accent, railRadius+2, 1.5)
+			pt.Stroke(ui.Rect{X: sq.X - 2, Y: sq.Y - 2, W: sq.W + 4, H: sq.H + 4}, p.accent, radius+2, 1.5)
 		}
 	})
 	b.Children(func() {

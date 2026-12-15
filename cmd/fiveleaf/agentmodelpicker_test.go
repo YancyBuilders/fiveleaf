@@ -10,6 +10,43 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+func TestAgentModelPickerProviderLabels(t *testing.T) {
+	choice := acp.ModelChoice{ID: `["magpie","tencent-internal/hy4flash"]`, Group: "Magpie", Name: "Hy4 flash"}
+	if modelChoiceDetail(choice) != "Magpie · tencent-internal/hy4flash" || modelGroupInitials("Magpie · Responses") == modelGroupInitials("Magpie") {
+		t.Fatal("model labels must disambiguate provider groups without exposing the JSON tuple")
+	}
+	results := agentModelMatches([]acp.ModelChoice{choice}, "", "", choice.ID, nil)
+	if len(results) != 1 || results[0].ID != choice.ID {
+		t.Fatal("raw model ID must remain searchable and selectable")
+	}
+}
+
+func TestAgentModelPickerWorkspaceActions(t *testing.T) {
+	hs, _ := agentRoleHarness(t, "thinking-mixed")
+	hs.tt.SetDark(false)
+	hs.tt.SetSize(1320, 860)
+	connectAgentModelTest(t, hs)
+	chat := hs.a.agent
+	chat.draft = "Keep this draft"
+	hs.settle()
+	hs.clickDetail(locales.AgentModel())
+	hs.shot("workspace-model-actions")
+	hs.clickDetail(locales.WorkspaceMode())
+	hs.clickDetail("Plan")
+	hs.untilLong("model picker mode change", func() bool { return agentGenericMode(chat) == "plan" && !chat.configuring })
+	hs.settle()
+	if chat.draft != "Keep this draft" || chat.mode != "medium" {
+		t.Fatal("switching modes modified the draft or thinking level")
+	}
+	if !chat.modelPicker.open {
+		hs.clickDetail(locales.AgentModel())
+	}
+	hs.clickDetail(locales.WorkspaceManageModels())
+	if !slices.Contains(hs.h.settingsShown, "agent:agentServers") || chat.modelPicker.open {
+		t.Fatal("model management should open agent settings and dismiss the picker")
+	}
+}
+
 func TestAgentModelPickerSearchAndGroups(t *testing.T) {
 	choices := []acp.ModelChoice{
 		{ID: "vendor-a/code-1", Name: "Code One", Description: "Fast editor", Group: "Coding"},

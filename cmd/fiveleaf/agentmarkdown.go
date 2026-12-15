@@ -75,7 +75,7 @@ func agentMarkdown(c *ui.Context, key any, text string, p *palette, s *settings.
 
 func agentMarkdownTheme(p *palette, s *settings.Settings, code *mdeditor.Theme) markdown.Theme {
 	theme := markdown.Theme{
-		FontSize:            s.FontSize,
+		FontSize:            max(15, s.FontSize),
 		CodeFont:            s.FontFamily,
 		LineHeight:          max(s.LineHeight, 1.45),
 		CodeLineHeight:      max(s.LineHeight, 1.4),

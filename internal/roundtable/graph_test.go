@@ -39,6 +39,20 @@ func TestTaskGraphIncludesActiveAndInterruptedRecipients(t *testing.T) {
 	}
 }
 
+func TestInteractionGraphTracksWorkWithoutPlanEvents(test *testing.T) {
+	first := Message{ID: "one", AgentID: "chair", Role: "assistant", Task: &Task{TurnID: "a", Status: Completed}}
+	failed := Message{ID: "two", AgentID: "review", Role: "task", Task: &Task{TurnID: "a", Status: Failed}}
+	live := Message{ID: "three", AgentID: "chair", Role: "task", Task: &Task{TurnID: "b", Status: Running}}
+	snapshot := Snapshot{Messages: []Message{first, failed}, ActiveTask: live, Plan: &Plan{ID: "plan", Steps: []PlanStep{{ID: "draft", Match: &RoleMatch{Owner: "chair"}}}}}
+	for range 2 {
+		graph := BuildInteractionGraph(snapshot)
+		if !slices.Equal(graph.Order, []string{"one", "two", "three"}) || !slices.Equal(graph.Edges, []GraphEdge{{From: "one", To: "two", Kind: GraphHandoff}}) {
+			test.Fatalf("unexpected tasks or cross-turn handoff: %+v", graph)
+		}
+		snapshot.Messages = append(snapshot.Messages, live)
+	}
+}
+
 func TestGraphProjectsSingleTaskAndOwnsTools(t *testing.T) {
 	start := time.Unix(1000, 0)
 	end := start.Add(1250 * time.Millisecond)

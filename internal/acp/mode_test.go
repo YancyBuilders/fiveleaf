@@ -123,6 +123,9 @@ func TestACPModeKeepsIndependentGenericSelector(t *testing.T) {
 	if state.Current != "medium" || state.GenericCurrent != "ask" || len(state.GenericAvailable) != 2 {
 		t.Fatalf("independent mode selector lost: %+v", state)
 	}
+	if state.GenericAvailable[0].Description != "Ask before editing" || state.GenericAvailable[0].Group != "Built-in" || state.GenericAvailable[1].Group != "" {
+		t.Fatalf("generic mode descriptions or optional group metadata lost: %+v", state.GenericAvailable)
+	}
 	state.GenericAvailable[0].ID = "mutated"
 	state, _ = c.ModeState(id)
 	if state.GenericAvailable[0].ID != "ask" {
@@ -250,7 +253,9 @@ func TestACPModeProcess(t *testing.T) {
 			}
 			result := map[string]any{"sessionId": "mode-session", "modes": map[string]any{"currentModeId": mode, "availableModes": modes}}
 			if scenario == "mixed" {
-				modes = append(modes, map[string]string{"id": "ask", "name": "Ask"}, map[string]string{"id": "high", "name": "High priority"})
+				modes = append(modes,
+					map[string]any{"id": "ask", "name": "Ask", "description": "Ask before editing", "_meta": map[string]any{"group": "Built-in"}},
+					map[string]any{"id": "high", "name": "High priority", "_meta": map[string]any{"group": 42}})
 				result["modes"] = map[string]any{"currentModeId": genericMode, "availableModes": modes}
 			}
 			if !legacy {

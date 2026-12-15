@@ -144,6 +144,7 @@ func TestAgentComposerContextOverlaysInputBorder(t *testing.T) {
 				if !found || math.Abs(float64(percentage.X-track.X)) > 0.1 || percentage.X+percentage.W >= capacity.X || percentage.Y+percentage.H > track.Y-m.gap/2+0.1 {
 					t.Fatalf("percentage does not sit above the rail's left end: percentage=%+v capacity=%+v track=%+v", percentage, capacity, track)
 				}
+				hs.shot(fmt.Sprintf("agent-context-edge-dark-%v-width-%v", dark, width))
 				assertPixel := func(x, y float32, want ui.Color) {
 					t.Helper()
 					pixel := img.RGBAAt(int(math.Round(float64(x))), int(math.Round(float64(y))))
@@ -167,7 +168,6 @@ func TestAgentComposerContextOverlaysInputBorder(t *testing.T) {
 					t.Fatal("the context hand cursor extends into the draft")
 				}
 				t.Logf("width=%v input=%+v context rail=%+v capacity=%+v", width, input, track, capacity)
-				hs.shot(fmt.Sprintf("agent-context-edge-dark-%v-width-%v", dark, width))
 				// The visible rail is still the details button, including the
 				// pixel it shares with the compose border.
 				hs.tt.ClickAt(track.X+track.W/2, track.Y+0.5)
@@ -176,10 +176,18 @@ func TestAgentComposerContextOverlaysInputBorder(t *testing.T) {
 					t.Fatal("clicking the rail on the input border did not open context details")
 				}
 				hs.key(0, ui.KeyEscape)
+				if s.contextDetailsOpen || hs.tt.HasText(locales.AgentContextFreeSpace()) {
+					t.Fatalf("context details remained after Escape at %v (open=%v)", width, s.contextDetailsOpen)
+				}
 				if width == 900 {
 					cwd, found := hs.tt.Find(locales.AgentWorkspaceDirectory())
+					hs.clickDetail(locales.AgentWorkspaceDirectory())
 					if !found || cwd.Y < input.Y+input.H || !hs.tt.HasText(shortenHome(hs.root)) {
 						t.Fatal("wide composer omitted the actual ACP workspace directory")
+					}
+					hs.key(0, ui.KeyEscape)
+					if hs.tt.HasText(shortenHome(hs.root)) {
+						t.Fatal("workspace path stayed open after Escape")
 					}
 				}
 			}

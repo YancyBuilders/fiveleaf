@@ -15,10 +15,10 @@ import (
 
 func (w *prefsWindow) micaPresetControls(c *ui.Context) {
 	compactActionRow(c.Key("mica-presets"), ui.Start).Children(func() {
-		if actionButton(c.Key("import"), locales.PrefsMicaImport(), uiicons.Download()).Disabled(w.micaBusy).Clicked() {
+		if settingsAction(c.Key("import"), locales.PrefsMicaImport(), uiicons.Download()).Disabled(w.micaBusy).Clicked() {
 			w.importMicaPreset()
 		}
-		if actionButton(c.Key("export"), locales.PrefsMicaExport(), uiicons.Upload()).Disabled(w.micaBusy).Clicked() {
+		if settingsAction(c.Key("export"), locales.PrefsMicaExport(), uiicons.Upload()).Disabled(w.micaBusy).Clicked() {
 			w.exportMicaPreset()
 		}
 	})

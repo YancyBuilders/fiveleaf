@@ -533,10 +533,11 @@ func helixReset(d *editor) {
 // toggleHelix turns Helix's keys on, or off. Vim's keys go off with it.
 func (a *app) toggleHelix() {
 	a.setPref("editorMode", func(p *settings.Prefs) {
+		p.Vim = false
 		if editorMode(p) == "helix" {
 			p.EditorMode = ""
 		} else {
-			p.EditorMode, p.Vim = "helix", false
+			p.EditorMode = "helix"
 		}
 	})
 	a.invalidate()

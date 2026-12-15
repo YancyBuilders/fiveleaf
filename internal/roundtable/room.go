@@ -82,6 +82,7 @@ type Options struct {
 type Snapshot struct {
 	Messages       []Message
 	ActiveTask     Message
+	ParallelTasks  []Message
 	HasEarlier     bool
 	Busy           bool
 	HumanChair     bool
@@ -622,6 +623,13 @@ func (r *Room) Snapshot() Snapshot {
 	if r.active != nil {
 		snapshot.ActiveAgent = r.active.ID
 		snapshot.ActiveTask = r.chain.task
+		for _, call := range r.chain.parallel {
+			message := call.task
+			if !call.pending {
+				message = call.finished
+			}
+			snapshot.ParallelTasks = append(snapshot.ParallelTasks, message)
+		}
 	}
 	return snapshot
 }
@@ -640,6 +648,9 @@ func (r *Room) stopLocked() {
 	r.generation++
 	if r.chain != nil {
 		r.chain.cancel()
+		if len(r.chain.parallel) > 0 {
+			r.storeParallelTasksLocked(r.chain)
+		}
 		r.finishTaskLocked(Stopped, "")
 	}
 	r.chain, r.active = nil, nil
@@ -730,6 +741,7 @@ func (r *Room) contextLocked() []Message {
 		}
 	}
 	slices.Reverse(messages)
+	messages = LimitHistory(messages, r.memory.historyLimit())
 	bytes := 0
 	for i := len(messages) - 1; i >= 0; i-- {
 		bytes += len(messages[i].Text)
@@ -896,8 +908,9 @@ func (r *Room) dispatch() {
 	}
 	r.notifyLocked()
 	result := reply{generation: c.generation, member: member, hop: c.hop}
+	budget := r.memory.Budget
 	go func() {
-		result.message, result.err = callAdapter(call, member.Adapter, messages)
+		result.message, result.err = callAdapter(call, member.Adapter, messages, budget)
 		select {
 		case r.results <- result:
 		case <-c.ctx.Done():
@@ -1012,9 +1025,11 @@ func (r *Room) dispatchParallelLocked(c *chain, work *discussion) {
 			}
 		}
 		calls = append(calls, &parallelCall{step: index, member: member, hop: c.hop, task: message, pending: true})
+		c.parallel = calls
+		budget := r.memory.Budget
 		go func(call *parallelCall) {
 			ctx := context.WithValue(c.ctx, taskContextKey{}, taskReporter{r, call.task.ID})
-			text, err := callAdapter(ctx, call.member.Adapter, []Message{{Role: "user", Text: prompt}})
+			text, err := callAdapter(ctx, call.member.Adapter, []Message{{Role: "user", Text: prompt}}, budget)
 			select {
 			case r.results <- reply{generation: c.generation, member: call.member, hop: call.hop, message: text, err: err}:
 			case <-c.ctx.Done():
@@ -1022,7 +1037,6 @@ func (r *Room) dispatchParallelLocked(c *chain, work *discussion) {
 			}
 		}(calls[len(calls)-1])
 	}
-	c.parallel = calls
 	c.inflight = true
 	r.active = &calls[0].member
 	r.notifyLocked()
@@ -1060,27 +1074,26 @@ func (r *Room) acceptParallelLocked(c *chain, result reply) {
 	call := c.parallel[index]
 	call.pending = false
 	call.reply = result
-	if err := result.err; err != nil {
-		r.err = result.member.Name + ": " + boundedText(err.Error(), MaxStderrBytes)
-		r.finishParallelTasksLocked(c, Failed)
+	call.finished = call.task
+	finished := *call.task.Task
+	finished.Finished, finished.Status = time.Now(), Completed
+	call.finished.Task = &finished
+	var failure string
+	switch {
+	case result.err != nil:
+		failure = result.member.Name + ": " + boundedText(result.err.Error(), MaxStderrBytes)
+	case len(result.message.Text) > MaxMessageBytes:
+		failure = ErrTooLarge.Error()
+	case strings.TrimSpace(result.message.Text) == "" && !result.message.ToolOnly:
+		failure = ErrNoAnswer.Error()
+	}
+	if failure != "" {
+		r.err, finished.Status, call.finished.Text = failure, Failed, failure
 		r.stopLocked()
 		r.notifyLocked()
 		return
 	}
-	if len(result.message.Text) > MaxMessageBytes {
-		r.err = ErrTooLarge.Error()
-		r.finishParallelTasksLocked(c, Failed)
-		r.stopLocked()
-		r.notifyLocked()
-		return
-	}
-	if strings.TrimSpace(result.message.Text) == "" && !result.message.ToolOnly {
-		r.err = ErrNoAnswer.Error()
-		r.finishParallelTasksLocked(c, Failed)
-		r.stopLocked()
-		r.notifyLocked()
-		return
-	}
+	call.finished.Text, finished.NoAnswer = result.message.Text, result.message.ToolOnly
 	for _, call := range c.parallel {
 		if call.pending {
 			r.notifyLocked()
@@ -1091,20 +1104,18 @@ func (r *Room) acceptParallelLocked(c *chain, result reply) {
 	r.notifyLocked()
 }
 
-func (r *Room) finishParallelTasksLocked(c *chain, status string) {
+func (r *Room) storeParallelTasksLocked(c *chain) {
 	for _, call := range c.parallel {
-		if !call.pending {
-			continue
+		if call.pending {
+			stopped := *call.task.Task
+			stopped.Status, stopped.Finished = Stopped, time.Now()
+			call.finished = call.task
+			call.finished.Task = &stopped
 		}
-		finished := *call.task.Task
-		finished.Status = status
-		finished.Finished = time.Now()
-		call.task.Task = &finished
-		call.finished = call.task
 		if r.archive != nil {
-			_ = r.archive.append(call.task)
+			_ = r.archive.append(call.finished)
 		}
-		r.appendLocked(call.task)
+		r.appendLocked(call.finished)
 	}
 	c.parallel = nil
 }
@@ -1113,18 +1124,9 @@ func (r *Room) finishParallelBatchLocked(c *chain, work *discussion) {
 	passed := true
 	start := work.step
 	retryTarget := ""
-	for _, call := range c.parallel {
-		finished := *call.task.Task
-		finished.Status = Completed
-		finished.Finished = time.Now()
-		call.task.Task = &finished
-		call.finished = call.task
-		if r.archive != nil {
-			_ = r.archive.append(call.task)
-		}
-		r.appendLocked(call.task)
-	}
-	for _, call := range c.parallel {
+	calls := c.parallel
+	r.storeParallelTasksLocked(c)
+	for _, call := range calls {
 		text := call.reply.message.Text
 		step := work.playbook.Steps[call.step]
 		if call.finished.Task != nil {
@@ -1220,8 +1222,7 @@ func (r *Room) finishParallelBatchLocked(c *chain, work *discussion) {
 		r.stopLocked()
 		return
 	}
-	count := len(c.parallel)
-	c.parallel = nil
+	count := len(calls)
 	c.inflight = false
 	r.active = nil
 	if passed {
@@ -1245,7 +1246,16 @@ func (r *Room) finishParallelBatchLocked(c *chain, work *discussion) {
 	r.scheduleLocked()
 }
 
-func callAdapter(ctx context.Context, adapter Adapter, messages []Message) (message Message, err error) {
+func callAdapter(ctx context.Context, adapter Adapter, messages []Message, budget InputBudget) (message Message, err error) {
+	if budget.Total > 0 {
+		size := 0
+		for _, item := range messages {
+			size += len(item.Text)
+		}
+		if size > budget.Total*4 {
+			return Message{}, fmt.Errorf("group input exceeds budget (~%d / %d tokens), increase the budget or shorten the task", (size+3)/4, budget.Total)
+		}
+	}
 	defer func() {
 		if value := recover(); value != nil {
 			err = fmt.Errorf("agent adapter panicked: %v", value)

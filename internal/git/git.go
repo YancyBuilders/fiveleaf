@@ -968,6 +968,52 @@ type CommitFile struct {
 	Status     byte
 }
 
+func CloneRepository(ctx context.Context, parent, address, destination string) error {
+	_, err := runContext(ctx, parent, nil, "clone", "--", address, destination)
+	return err
+}
+
+type CommitStat struct {
+	Path           string
+	Added, Removed int
+	Binary         bool
+}
+
+func (r *Repo) CommitStats(commit Commit) ([]CommitStat, error) {
+	args := []string{"diff-tree", "-r", "--no-commit-id", "--numstat", "-z", "--no-renames"}
+	if len(commit.Parents) == 0 {
+		args = append(args, "--root")
+	} else {
+		args = append(args, commit.Parents[0])
+	}
+	out, err := r.run(nil, append(args, commit.Hash, "--")...)
+	if err != nil {
+		return nil, err
+	}
+	var stats []CommitStat
+	for _, line := range strings.Split(string(out), "\x00") {
+		if line == "" {
+			continue
+		}
+		added, rest, _ := strings.Cut(line, "\t")
+		removed, path, ok := strings.Cut(rest, "\t")
+		if !ok {
+			return nil, errors.New("invalid git numstat record")
+		}
+		stat := CommitStat{Path: path, Binary: added == "-" && removed == "-"}
+		if !stat.Binary {
+			if stat.Added, err = strconv.Atoi(added); err != nil {
+				return nil, err
+			}
+			if stat.Removed, err = strconv.Atoi(removed); err != nil {
+				return nil, err
+			}
+		}
+		stats = append(stats, stat)
+	}
+	return stats, nil
+}
+
 // CommitFiles returns the files a commit changed from its first parent,
 // or that the first commit added, by path.
 func (r *Repo) CommitFiles(c Commit) ([]CommitFile, error) {
@@ -1024,6 +1070,17 @@ func (r *Repo) Pull() error {
 // Sync fast-forwards from the current branch's upstream, then pushes
 // any local commits back to that same branch, regardless of push defaults.
 func (r *Repo) Sync() error {
+	return r.syncUpstream("", "")
+}
+
+func (r *Repo) MergeAndPush(branch, upstream string) error {
+	if branch == "" || upstream == "" {
+		return errors.New("a branch and upstream are required to merge and push")
+	}
+	return r.syncUpstream(branch, upstream)
+}
+
+func (r *Repo) syncUpstream(expectedBranch, expectedUpstream string) error {
 	out, err := r.run(nil, "for-each-ref", "--format=%(HEAD)%1f%(refname)%1f%(upstream:remotename)%1f%(upstream:remoteref)", "refs/heads")
 	if err != nil {
 		return err
@@ -1042,7 +1099,18 @@ func (r *Repo) Sync() error {
 	if remote == "" || upstream == "" {
 		return errors.New("the current branch has no upstream to synchronize with")
 	}
-	if _, err := r.run(nil, "pull", "--ff-only", "--", remote, upstream); err != nil {
+	args := []string{"pull", "--ff-only"}
+	if expectedBranch != "" {
+		status, err := r.Status()
+		if err != nil {
+			return err
+		}
+		if branch != "refs/heads/"+expectedBranch || status.Branch != expectedBranch || status.Upstream != expectedUpstream {
+			return errors.New("branch or upstream changed before sync")
+		}
+		args = []string{"pull", "--no-rebase", "--ff", "--no-edit"}
+	}
+	if _, err := r.run(nil, append(args, "--", remote, upstream)...); err != nil {
 		return err
 	}
 	// FETCH_HEAD includes remote changes not yet known when sync began.

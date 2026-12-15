@@ -1,8 +1,8 @@
 package main
 
 import (
-	"bytes"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -11,6 +11,42 @@ import (
 	"fiveleaf/locales"
 	"github.com/egoist/mygo/ui"
 )
+
+var pytestResult = regexp.MustCompile(`^([1-9][0-9]*) passed in [0-9]+(?:\.[0-9]+)?s$`)
+
+func passedTests(tool *agentTool) int {
+	if tool == nil || tool.status != "completed" || tool.targetKind != "command" {
+		return 0
+	}
+	command := strings.Fields(tool.target)
+	if len(command) == 0 {
+		return 0
+	}
+	output := strings.TrimSpace(tool.outputText())
+	switch filepath.Base(command[0]) {
+	case "pytest":
+		last := output[strings.LastIndexByte(output, '\n')+1:]
+		if match := pytestResult.FindStringSubmatch(strings.Trim(last, "= ")); match != nil {
+			if count, err := strconv.Atoi(match[1]); err == nil {
+				return count
+			}
+		}
+	case "go":
+		if len(command) < 2 || command[1] != "test" || !strings.HasPrefix(output[strings.LastIndexByte(output, '\n')+1:], "ok \t") {
+			return 0
+		}
+		passed := 0
+		for line := range strings.SplitSeq(output, "\n") {
+			if strings.HasPrefix(line, "--- PASS: Test") {
+				passed++
+			} else if strings.HasPrefix(line, "FAIL") || strings.HasPrefix(line, "--- FAIL:") {
+				return 0
+			}
+		}
+		return passed
+	}
+	return 0
+}
 
 func agentToolExpanded(tool *agentTool, grouped, live bool) bool {
 	if tool.expansionSet {
@@ -59,26 +95,20 @@ func agentToolKindLabel(tool *agentTool) string {
 	return "Tool"
 }
 
-func agentToolIcon(tool *agentTool) *ui.SVG {
-	if agentToolKindLabel(tool) == "MCP" {
-		return iconPlug
+func agentToolBadge(label string, pal *palette) (ui.Color, ui.Color) {
+	tone := pal.accent
+	switch label {
+	case "Edit":
+		tone = ui.RGB(204, 103, 12)
+	case "Read", "Fetch":
+		tone = pal.changed
+	case "Bash":
+		tone = pal.added
+	case "Search":
+		tone = pal.modified
 	}
-	kind := ""
-	if tool != nil {
-		kind = strings.ToLower(strings.TrimSpace(tool.kind))
-	}
-	switch kind {
-	case "read":
-		return iconFileText
-	case "search":
-		return iconSearch
-	case "execute", "terminal":
-		return iconTerminal
-	case "edit", "delete", "move":
-		return iconPencil
-	default:
-		return iconFileCode
-	}
+	fill := tone.Alpha(0.13).Over(pal.surface)
+	return legible(tone, pal.dark, fill), fill
 }
 
 func agentToolElapsed(tool *agentTool) string {
@@ -112,7 +142,8 @@ func agentToolTargetLabel(target, kind string) string {
 		}
 	}
 	if len(target) > 160 {
-		target = target[:96] + "…"
+		prefix, _ := agentVisibleText(target, 96)
+		target = prefix + "…"
 	}
 	return target
 }
@@ -139,33 +170,86 @@ func agentToolPreview(output string) string {
 	return preview
 }
 
-func agentToolChangeCounts(changes []agentChange) (added, removed int) {
-	for _, change := range changes {
-		oldLines := strings.Count(strings.TrimSuffix(change.oldText, "\n"), "\n") + 1
-		newLines := strings.Count(strings.TrimSuffix(change.newText, "\n"), "\n") + 1
-		if strings.TrimSpace(change.oldText) == "" {
-			oldLines = 0
-		}
-		if strings.TrimSpace(change.newText) == "" {
-			newLines = 0
-		}
-		switch {
-		case newLines > oldLines:
-			added += newLines - oldLines
-		case oldLines > newLines:
-			removed += oldLines - newLines
-		default:
-			added += newLines
-			removed += oldLines
-		}
-	}
-	return added, removed
+type agentChangeSummary struct {
+	added, removed int
+	target, diff   string
+	sections       []agentDiffSection
+	numbers        []int
 }
 
-func toolTargetTooltip(title string, tool *agentTool, output string) string {
+func agentLineRange(first, last int) string {
+	if last <= first {
+		return strconv.Itoa(first)
+	}
+	return strconv.Itoa(first) + "-" + strconv.Itoa(last)
+}
+
+func (tool *agentTool) summarizeChanges() *agentChangeSummary {
+	if tool.changeSummary != nil {
+		return tool.changeSummary
+	}
+	summary := &agentChangeSummary{}
+	var files []string
+	var diff strings.Builder
+	appendLine := func(prefix, line string, number int) {
+		if diff.Len()+len(prefix)+1 > 8*1024 {
+			return
+		}
+		if diff.Len() > 0 {
+			diff.WriteByte('\n')
+		}
+		diff.WriteString(prefix)
+		summary.numbers = append(summary.numbers, number)
+		text, _ := agentVisibleText(line, 8*1024-diff.Len())
+		diff.WriteString(text)
+	}
+	for _, change := range tool.changes {
+		before, after := splitLines(change.oldText, change.existed), splitLines(change.newText, true)
+		startByte := diff.Len()
+		var spans []string
+		for _, hunk := range linediff.Hunks(before, after) {
+			summary.added += hunk.BLen
+			summary.removed += hunk.ALen
+			start, count := hunk.B, hunk.BLen
+			if count == 0 {
+				start, count = hunk.A, hunk.ALen
+			}
+			if len(spans) < 3 {
+				spans = append(spans, agentLineRange(start+1, start+count))
+			} else if len(spans) == 3 {
+				spans = append(spans, "…")
+			}
+			for offset, line := range before[hunk.A : hunk.A+hunk.ALen] {
+				appendLine("- ", line, hunk.A+offset+1)
+			}
+			for offset, line := range after[hunk.B : hunk.B+hunk.BLen] {
+				appendLine("+ ", line, hunk.B+offset+1)
+			}
+		}
+		if diff.Len() > startByte {
+			summary.sections = append(summary.sections, agentDiffSection{path: change.path, end: diff.Len()})
+		}
+		if change.path != "" && len(files) < 3 {
+			name := filepath.Base(change.path)
+			if len(spans) > 0 {
+				name += ":" + strings.Join(spans, ",")
+			}
+			files = append(files, name)
+		}
+	}
+	if len(tool.changes) > 3 {
+		files = append(files, "…")
+	}
+	summary.target = strings.Join(files, " · ")
+	summary.diff = diff.String()
+	tool.changeSummary = summary
+	return summary
+}
+
+func toolTargetTooltip(title string, heading agentToolHeading, output string) string {
 	parts := []string{title}
-	if tool.target != "" && tool.target != agentToolTargetLabel(tool.target, tool.targetKind) {
-		parts = append(parts, tool.target)
+	if heading.target != "" && heading.target != title {
+		parts = append(parts, heading.target)
 	}
 	if output != "" {
 		parts = append(parts, agentToolPreview(output))
@@ -195,16 +279,50 @@ func agentToolRunStatus(tools []*agentTool) (status string, open bool) {
 	return status, open || status != ""
 }
 
-func (a *app) agentToolRun(c *ui.Context, tools []*agentTool, p *palette, liveTail, reading bool) {
+func (a *app) showAgentSteps(chat *agentChat, turn uint64) bool {
+	switch a.settings.AgentStepCollapse {
+	case "nextInput":
+		return turn == chat.turn
+	case "never":
+		return true
+	}
+	return chat.busy && turn == chat.turn
+}
+
+func agentLookup(tool *agentTool) bool {
+	return len(tool.changes) == 0 && (tool.kind == "read" || tool.kind == "search")
+}
+
+func (a *app) agentToolRun(c *ui.Context, chat *agentChat, tools []*agentTool, p *palette, liveTail, reading bool) {
+	for len(tools) > 0 {
+		lookup := agentLookup(tools[0])
+		end := 1
+		for end < len(tools) && agentLookup(tools[end]) == lookup && passedTests(tools[0]) == 0 && passedTests(tools[end]) == 0 {
+			end++
+		}
+		if lookup {
+			for _, tool := range tools[:end] {
+				if tool.status != "completed" {
+					lookup = false
+					break
+				}
+			}
+		}
+		a.agentToolGroup(c, chat, tools[:end], p, liveTail && end == len(tools), reading, lookup)
+		tools = tools[end:]
+	}
+}
+
+func (a *app) agentToolGroup(c *ui.Context, chat *agentChat, tools []*agentTool, p *palette, liveTail, reading, lookup bool) {
 	if len(tools) == 0 {
 		return
 	}
 	metrics := p.metricsOr()
 	group := ui.Column(c.Key(tools[0])).FillWidth().MinWidth(0).Gap(metrics.gap + 2)
 	group.Children(func() {
-		// Tern groups every run of two or more calls; a single call stays a
-		// plain card so its own progress lines read in place.
-		grouped := len(tools) >= 2
+		style := a.settings.AgentSteps
+		show := a.showAgentSteps(chat, tools[0].turn)
+		grouped := len(tools) >= 2 || style == "compact"
 		open := true
 		if grouped {
 			status, wanted := agentToolRunStatus(tools)
@@ -212,10 +330,13 @@ func (a *app) agentToolRun(c *ui.Context, tools []*agentTool, p *palette, liveTa
 			if disclosure.chosen {
 				open = disclosure.open
 			} else {
-				open = wanted || liveTail || reading || group.FocusWithin() || disclosure.open
+				if reading && disclosure.open {
+					disclosure.chosen = true
+				}
+				open = status == "failed" || disclosure.chosen || disclosure.open && group.FocusWithin() || style != "compact" && (wanted || !lookup && (liveTail || show))
 				disclosure.open = open
 			}
-			if agentToolRunHeader(c, p, len(tools), status, open).Clicked() {
+			if agentToolRunHeader(c, p, tools, status, open, lookup).Clicked() {
 				disclosure.open, disclosure.chosen = !open, true
 				a.invalidate()
 			}
@@ -229,15 +350,31 @@ func (a *app) agentToolRun(c *ui.Context, tools []*agentTool, p *palette, liveTa
 		}
 		items.Children(func() {
 			for _, tool := range tools {
-				a.agentToolView(c, tool, p, grouped, liveTail && len(tools) == 1)
+				a.agentToolView(c, tool, p, grouped, liveTail && len(tools) == 1, show)
 			}
 		})
 	})
 }
 
-func agentToolRunHeader(c *ui.Context, p *palette, tools int, status string, open bool) ui.Element {
+func agentToolRunHeader(c *ui.Context, p *palette, tools []*agentTool, status string, open, lookup bool) ui.Element {
 	metrics := p.metricsOr()
-	label, count := locales.AgentToolCalls(), locales.AgentToolCallsCount(tools)
+	label, count := locales.AgentToolCalls(), locales.AgentToolCallsCount(len(tools))
+	if lookup {
+		reads := 0
+		for _, tool := range tools {
+			if tool.kind == "read" {
+				reads++
+			}
+		}
+		var parts []string
+		if reads > 0 {
+			parts = append(parts, locales.WorkspaceReads(reads))
+		}
+		if reads < len(tools) {
+			parts = append(parts, locales.WorkspaceSearches(len(tools)-reads))
+		}
+		count = strings.Join(parts, " · ")
+	}
 	state, ink := "", p.muted
 	if status != "" && !open {
 		state = agentStatusLabel(status)
@@ -252,9 +389,13 @@ func agentToolRunHeader(c *ui.Context, p *palette, tools int, status string, ope
 		button.Background(p.hover)
 	}
 	button.Children(func() {
-		ui.Icon(c, iconToolbox).FontSize(metrics.textBody).TextColor(p.muted).Shrink(0)
-		ui.Text(c, label).FontSize(metrics.textSmall).FontWeight(metrics.weightMedium).TextColor(p.text).
-			SingleLine().MinWidth(0).Shrink(1)
+		if lookup {
+			ui.Text(c, "✓").FontSize(13).TextColor(p.addedFg).Shrink(0)
+		} else {
+			ui.Icon(c, iconToolbox).FontSize(metrics.textBody).TextColor(p.muted).Shrink(0)
+			ui.Text(c, label).FontSize(metrics.textSmall).FontWeight(metrics.weightMedium).TextColor(p.text).
+				SingleLine().MinWidth(0).Shrink(1)
+		}
 		if state != "" {
 			ui.Text(c, state).FontSize(metrics.textSmall).TextColor(ink).SingleLine().MinWidth(0).Shrink(1)
 		}
@@ -268,7 +409,11 @@ func agentToolRunHeader(c *ui.Context, p *palette, tools int, status string, ope
 	return button
 }
 
-func (a *app) agentToolView(c *ui.Context, tool *agentTool, p *palette, grouped, live bool) {
+func (a *app) agentToolView(c *ui.Context, tool *agentTool, p *palette, grouped, live, show bool) {
+	a.agentToolCard(c, tool, p, grouped, live, show, false)
+}
+
+func (a *app) agentToolCard(c *ui.Context, tool *agentTool, p *palette, grouped, live, show, trace bool) {
 	if tool == nil {
 		return
 	}
@@ -279,81 +424,102 @@ func (a *app) agentToolView(c *ui.Context, tool *agentTool, p *palette, grouped,
 	}
 	output := tool.outputText()
 	open := agentToolExpanded(tool, grouped, live)
-	statusInk := p.muted
-	barInk := p.faint
-	switch tool.status {
-	case "failed":
-		statusInk, barInk = p.dangerFg, p.dangerFg
-	case "in_progress", "running":
-		statusInk, barInk = p.accent, p.accent
-	case "completed":
-		barInk = p.addedFg
-	}
-	target := ""
-	if tool.target != "" && tool.target != title &&
-		!(tool.targetKind == "path" && filepath.Base(strings.SplitN(tool.target, ":", 2)[0]) == title) {
-		target = agentToolTargetLabel(tool.target, tool.targetKind)
-	}
-	pathOnly := target == "" && tool.targetKind == "path"
-	if pathOnly && len(tool.changes) == 1 {
-		target = filepath.Base(tool.changes[0].path)
-	}
-	kindLabel := agentToolKindLabel(tool)
-	summary := title
-	if strings.EqualFold(strings.TrimSpace(summary), kindLabel) ||
-		strings.HasPrefix(strings.ToLower(strings.TrimSpace(summary)), strings.ToLower(kindLabel)+" ") {
-		summary = ""
-	}
-	if target != "" && target != summary {
-		if summary == "" {
-			summary = target
-		} else {
-			summary += " " + target
+	if !tool.expansionSet && tool.status != "failed" {
+		switch a.settings.AgentSteps {
+		case "compact":
+			open = false
+		case "detailed":
+			open = show && (len(tool.changes) > 0 || tool.status == "running" || tool.status == "in_progress")
+		case "verbose":
+			open = show
+		default:
+			open = open || show && a.settings.AgentStepCollapse != "" && !grouped
 		}
 	}
+	statusInk := p.muted
+	border := p.border
+	switch tool.status {
+	case "failed":
+		statusInk, border = p.dangerFg, p.dangerFg.Alpha(0.45)
+	case "in_progress", "running":
+		statusInk, border = p.accent, p.accent.Alpha(0.45)
+	}
+	kindLabel := agentToolKindLabel(tool)
+	badgeInk, badgeFill := agentToolBadge(kindLabel, p)
+	heading := a.toolHeading(tool, kindLabel, title)
+	tooltip := toolTargetTooltip(title, heading, output)
 	container := ui.Column(c.Key(tool)).FillWidth().MinWidth(0)
+	expanded, chosen := &tool.expanded, &tool.expansionSet
+	if trace {
+		disclosure := ui.Local(container, "trace-disclosure", func() agentToolRunDisclosure { return agentToolRunDisclosure{} })
+		expanded, chosen = &disclosure.open, &disclosure.chosen
+		open = kindLabel == "Bash" || len(tool.changes) > 0 || tool.status == "failed"
+		if *chosen {
+			open = *expanded
+		}
+	}
 	container.Children(func() {
+		if count := passedTests(tool); !trace && !open && count > 0 && len(tool.changes) == 0 && tool.note == "" {
+			label := locales.WorkspacePassed(count)
+			button := ui.ButtonBase(c.Key("test-result")).Label(label).Tooltip(tooltip).AlignSelf(ui.Start).MaxWidthPercent(100).AlignItems(ui.Center).Gap(10).Padding(7, 4).Radius(8).Cursor(ui.CursorPointer)
+			if button.Hovered() || button.FocusVisible() {
+				button.Background(p.hover)
+			}
+			button.Children(func() {
+				ui.Box(c).Size(13, 13).Radius(7).Background(p.addedFg).Shrink(0)
+				ui.Text(c, label).FontSize(14).FontWeight(600).TextColor(p.text).SingleLine().MinWidth(0)
+				if elapsed := agentToolElapsed(tool); elapsed != "" {
+					ui.Text(c, "·  "+elapsed).FontSize(13).TextColor(p.muted).SingleLine()
+				}
+				ui.Icon(c, iconChevronRight).FontSize(12).TextColor(p.muted)
+			})
+			if button.Clicked() {
+				tool.expanded, tool.expansionSet = true, true
+				a.invalidate()
+			}
+			return
+		}
 		card := ui.Column(c.Key("tool-card")).FillWidth().MinWidth(0).Gap(0).
-			Radius(metrics.radiusCard).Background(p.surface).Border(1, barInk.Alpha(0.35)).Clip()
+			Radius(12).Background(p.surface).Border(1, border).Clip()
+		if !open && tool.status == "completed" && (kindLabel == "Read" || kindLabel == "Search") {
+			card.Background(ui.Transparent).BorderColor(ui.Transparent)
+		}
 		card.Children(func() {
-			row := ui.ButtonBase(c.Key("toggle")).FillWidth().MinWidth(0).Padding(metrics.gap+2, metrics.pad).
-				Radius(metrics.radius).AlignItems(ui.Center).Label(strings.TrimSpace(kindLabel + " " + summary)).Tooltip(toolTargetTooltip(title, tool, output)).
+			row := ui.ButtonBase(c.Key("toggle")).FillWidth().MinWidth(0).MinHeight(46).Padding(metrics.pad, metrics.pad+6).
+				Radius(metrics.radius).AlignItems(ui.Center).Label(strings.TrimSpace(kindLabel + " " + heading.summary)).Tooltip(tooltip).
 				Expanded(open)
 			if row.Hovered() || row.FocusVisible() {
 				row.Background(p.hover)
 			}
 			if row.Clicked() {
-				tool.expanded, tool.expansionSet = !open, true
+				*expanded, *chosen = !open, true
 				a.invalidate()
 			}
 			row.Children(func() {
-				ui.Icon(c.Key("tool-icon"), agentToolIcon(tool)).FontSize(13).TextColor(statusInk).Shrink(0).
-					Margin(0, metrics.gap/2, 0, 0)
 				ui.Text(c.Key("kind"), kindLabel).FontSize(metrics.textBody).FontWeight(metrics.weightMedium).
-					TextColor(p.text).SingleLine().Shrink(0).Width(48).Margin(0, metrics.gap/2, 0, 0)
+					TextColor(badgeInk).Background(badgeFill).Radius(metrics.radius-1).Padding(2, metrics.pad+1).
+					SingleLine().Shrink(0).Margin(0, metrics.pad+2, 0, 0)
 				line := ui.Row(c.Key("line")).Grow(1).MinWidth(0).Gap(metrics.pad).AlignItems(ui.Center)
 				line.Children(func() {
-					if tool.subagent != nil {
-						ui.Text(c.Key("subagent"), agentSubagentLabel(tool.subagent)).FontSize(metrics.textSmall).
-							TextColor(p.muted).SingleLine().Shrink(0)
-					}
-					if summary != "" {
-						ui.Text(c.Key("title"), summary).Font(a.settings.FontFamily).FontSize(metrics.textSmall).
-							TextColor(p.muted).SingleLine().Grow(1).MinWidth(0).Ellipsis("…").Tooltip(toolTargetTooltip(title, tool, output)).
+					if heading.summary != "" {
+						ui.Text(c.Key("title"), heading.summary).Font(a.settings.FontFamily).FontSize(max(14, metrics.textBody)).
+							TextColor(p.text).SingleLine().Grow(1).MinWidth(0).Ellipsis("…").Tooltip(tooltip).
 							Margin(0, metrics.gap/2, 0, 0)
 					}
 				})
-				ui.Spacer(c).Grow(1).MinWidth(0)
-				meta := ui.Row(c.Key("meta")).Shrink(0).Gap(metrics.gap).AlignItems(ui.Center)
+				meta := ui.Row(c.Key("meta")).MinWidth(0).Shrink(1).Gap(metrics.pad + 2).AlignItems(ui.Center).Clip()
 				meta.Children(func() {
 					if len(tool.changes) > 0 {
-						added, removed := agentToolChangeCounts(tool.changes)
-						ui.Row(c.Key("change-counts")).Shrink(0).Gap(4).AlignItems(ui.Center).Children(func() {
-							ui.Text(c.Key("added"), "+"+strconv.Itoa(added)).FontSize(metrics.textSmall).
+						summary := tool.summarizeChanges()
+						ui.Row(c.Key("change-counts")).Shrink(0).Gap(metrics.pad + 2).AlignItems(ui.Center).Children(func() {
+							ui.Text(c.Key("added"), "+"+strconv.Itoa(summary.added)).FontSize(metrics.textBody).FontWeight(metrics.weightMedium).
 								FontFeatures("tnum").TextColor(p.addedFg).Shrink(0)
-							ui.Text(c.Key("removed"), "-"+strconv.Itoa(removed)).FontSize(metrics.textSmall).
+							ui.Text(c.Key("removed"), "-"+strconv.Itoa(summary.removed)).FontSize(metrics.textBody).FontWeight(metrics.weightMedium).
 								FontFeatures("tnum").TextColor(p.removedFg).Shrink(0)
 						})
+					}
+					if tool.status == "completed" && len(tool.changes) > 0 {
+						return
 					}
 					if elapsed := agentToolElapsed(tool); elapsed != "" {
 						ui.Text(c, elapsed).FontSize(metrics.textSmall).FontFeatures("tnum").TextColor(p.muted).Shrink(0)
@@ -379,24 +545,31 @@ func (a *app) agentToolView(c *ui.Context, tool *agentTool, p *palette, grouped,
 				if open {
 					chevron = iconChevronDown
 				}
-				ui.Icon(c.Key("chevron"), chevron).FontSize(metrics.textSmall).TextColor(p.muted).Shrink(0)
+				ui.Icon(c.Key("chevron"), chevron).FontSize(metrics.textBody).TextColor(p.muted).Shrink(0).Margin(0, 0, 0, metrics.gap)
 			})
 			if open {
-				a.agentToolBody(c, tool, p, title, output, statusInk)
+				a.agentToolBody(c, tool, p, title, output, heading, statusInk)
 			}
 			for i, change := range tool.changes {
-				if i == 0 && pathOnly {
-					continue
-				}
-				b := ui.ButtonBase(c.Key(i)).FillWidth().MinWidth(0).Padding(5, 6).Radius(4).Gap(5).AlignItems(ui.Center).
+				b := ui.ButtonBase(c.Key(i)).FillWidth().MinWidth(0).MinHeight(39).Cursor(ui.CursorPointer).Padding(metrics.pad, 14).Radius(metrics.radius).Gap(metrics.pad).AlignItems(ui.Center).
 					Label(locales.AgentReviewChange() + ": " + a.relPath(change.path)).Tooltip(a.relPath(change.path))
-				if b.Hovered() {
+				if b.Hovered() || b.FocusVisible() {
 					b.Background(p.hover)
 				}
 				b.Children(func() {
-					ui.Icon(c, iconFileCode).FontSize(12).TextColor(p.muted).Shrink(0)
-					ui.Text(c, filepath.Base(change.path)).FontSize(12).TextColor(p.text).SingleLine().Grow(1).MinWidth(0)
-					ui.Icon(c, iconArrowRight).FontSize(12).TextColor(p.muted).Shrink(0)
+					label := locales.WorkspaceInspect()
+					if len(tool.changes) > 1 {
+						label = filepath.Base(change.path) + " · " + label
+					}
+					ui.Icon(c, iconFileCode).FontSize(14).TextColor(p.accent).Shrink(0)
+					ui.Text(c, label).FontSize(13).FontWeight(metrics.weightMedium).TextColor(p.accent).SingleLine().Ellipsis("…").Grow(1).MinWidth(0)
+					if tool.status == "completed" {
+						state := agentStatusLabel(tool.status)
+						if tool.editorWrite {
+							state = locales.WorkspaceWritten()
+						}
+						ui.Text(c, state).FontSize(12).TextColor(p.muted).SingleLine().Tooltip(agentToolElapsed(tool))
+					}
 				})
 				if b.Clicked() {
 					a.post(func() { a.reviewAgentChange(change) })
@@ -406,92 +579,48 @@ func (a *app) agentToolView(c *ui.Context, tool *agentTool, p *palette, grouped,
 	})
 }
 
-func agentToolLanguage(text string) string {
-	trimmed := strings.TrimSpace(text)
-	switch {
-	case strings.HasPrefix(trimmed, "$"), strings.HasPrefix(trimmed, "go "), strings.Contains(trimmed, "go test"):
-		return "bash"
-	case strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "["):
-		return "json"
-	case strings.Contains(text, "package ") || strings.Contains(text, "func "):
-		return "go"
-	default:
-		return ""
-	}
-}
-
-func (a *app) agentToolBody(c *ui.Context, tool *agentTool, p *palette, title, output string, statusInk ui.Color) {
+func (a *app) agentToolBody(c *ui.Context, tool *agentTool, p *palette, title, output string, heading agentToolHeading, statusInk ui.Color) {
 	metrics := p.metricsOr()
-	input := a.agentToolInputSummary(tool)
-	ui.Column(c.Key("tool-body")).FillWidth().MinWidth(0).Gap(metrics.gap).Padding(metrics.gap+4, metrics.gap).
-		Children(func() {
-			if tool.note != "" {
-				ui.Text(c, tool.note).FontSize(metrics.textSmall).TextColor(statusInk).Selectable()
-			}
-			if input != "" {
-				text, _ := agentVisibleText(input, 8*1024)
-				a.agentToolCodeBlock(c, p, "input", locales.AgentToolInput(), text, 96, p.text)
-			}
-			if output != "" {
-				text, _ := agentVisibleText(output, 8*1024)
-				a.agentToolCodeBlock(c, p, "output", title, text, 220, statusInk)
-			}
-			if len(tool.changes) > 0 && tool.kind != "read" {
-				a.agentToolDiff(c, tool, p)
-			}
-			if input == "" && output == "" && tool.note == "" && len(tool.changes) == 0 {
-				detail := locales.AgentToolNoDetails()
-				switch tool.status {
-				case "", "pending", "in_progress", "running":
-					detail = locales.AgentToolWaitingDetails()
-				}
-				ui.Text(c, detail).FontSize(metrics.textSmall).TextColor(p.muted).MinWidth(0)
-			}
-		})
-}
-
-func (a *app) agentToolDiff(c *ui.Context, tool *agentTool, p *palette) {
-	var body bytes.Buffer
-	for _, change := range tool.changes {
-		oldLines := strings.Split(strings.TrimSuffix(change.oldText, "\n"), "\n")
-		newLines := strings.Split(strings.TrimSuffix(change.newText, "\n"), "\n")
-		if change.oldText == "" {
-			oldLines = nil
+	input := a.toolInputs(tool, heading)
+	bottom := metrics.gap
+	if len(tool.changes) > 0 {
+		bottom = 1
+	}
+	body := ui.Column(c.Key("tool-body")).FillWidth().MinWidth(0).Gap(metrics.gap).Padding(0, metrics.pad+1, bottom, metrics.pad+1)
+	if len(tool.changes) > 0 && input == "" && output == "" && tool.note == "" {
+		body.Padding(0)
+	}
+	body.Children(func() {
+		if tool.note != "" {
+			ui.Text(c, tool.note).FontSize(metrics.textSmall).TextColor(statusInk).Selectable()
 		}
-		if change.newText == "" {
-			newLines = nil
-		}
-		for _, hunk := range linediff.Hunks(oldLines, newLines) {
-			for i := hunk.A; i < hunk.A+hunk.ALen; i++ {
-				body.WriteString("- " + oldLines[i] + "\n")
+		if input != "" {
+			path := ""
+			if heading.kind == "command" && strings.HasPrefix(input, heading.target) {
+				path = "command.sh"
 			}
-			for i := hunk.B; i < hunk.B+hunk.BLen; i++ {
-				body.WriteString("+ " + newLines[i] + "\n")
+			a.agentToolCodeBlock(c, p, "input", locales.AgentToolInput(), input, path, 96, nil)
+		}
+		if output != "" {
+			visible := strings.TrimSuffix(strings.TrimSuffix(output, "\n"), "\r")
+			path := ""
+			if tool.kind == "read" && heading.kind == "path" && tool.status == "completed" {
+				path = heading.target
+			}
+			a.agentToolCodeBlock(c, p, "output", title, visible, path, 220, nil)
+		}
+		if len(tool.changes) > 0 && tool.kind != "read" {
+			if summary := tool.summarizeChanges(); summary.diff != "" {
+				a.agentToolCodeBlock(c, p, "diff", locales.DiffChangesName(), summary.diff, "", 220, summary)
 			}
 		}
-	}
-	if body.Len() == 0 {
-		return
-	}
-	text, _ := agentVisibleText(body.String(), 8*1024)
-	a.agentToolCodeBlock(c, p, "diff", locales.DiffChangesName(), text, 220, p.text)
-}
-
-func (a *app) agentToolCodeBlock(c *ui.Context, p *palette, key, title, text string, height float32, inks ...ui.Color) {
-	metrics := p.metricsOr()
-	ink := p.text
-	if len(inks) > 0 {
-		ink = inks[0]
-	}
-	block := ui.Column(c.Key(key)).FillWidth().MinWidth(0).Radius(metrics.radius).Clip().
-		Background(p.editor).Border(1, p.border).Children(func() {
-		body, clipped := agentVisibleText(text, 8*1024)
-		_ = clipped
-		ui.ScrollBoth(c.Key("lines")).FillWidth().MinWidth(0).MaxHeight(height).Padding(metrics.gap, metrics.inset).
-			Label(locales.AgentTools() + ": " + title).Children(func() {
-			ui.Text(c, body).Font(a.settings.FontFamily).FontSize(metrics.textSmall).
-				TextColor(ink).NoWrap().Selectable()
-		})
+		if input == "" && output == "" && tool.note == "" && len(tool.changes) == 0 {
+			detail := locales.AgentToolNoDetails()
+			switch tool.status {
+			case "", "pending", "in_progress", "running":
+				detail = locales.AgentToolWaitingDetails()
+			}
+			ui.Text(c, detail).FontSize(metrics.textSmall).TextColor(p.muted).MinWidth(0)
+		}
 	})
-	block.Label(locales.AgentTools() + ": " + title)
 }

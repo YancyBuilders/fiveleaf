@@ -103,11 +103,41 @@ func (w *prefsWindow) themeTiles(c *ui.Context, chosen string, apply func(any)) 
 	}
 }
 
+const (
+	settingsControlHeight = 34
+	settingsControlRadius = 8
+	settingsCardRadius    = 12
+)
+
+func settingsAction(c *ui.Context, label string, icon *ui.SVG) ui.Element {
+	return settingsButton(actionButton(c, label, icon))
+}
+
+func settingsButton(control ui.Element) ui.Element {
+	return control.MinHeight(settingsControlHeight).Radius(settingsControlRadius).FontSize(14).FocusRing(true)
+}
+
 // toggle is a switch of the window: MyGo's, which slides its knob and
 // fills its track with the theme's accent, on the grid the window's theme
 // derives from the palette.
 func (w *prefsWindow) toggle(c *ui.Context, on *bool) ui.Element {
-	return ui.Switch(c, on)
+	return ui.Switch(c, on).Size(40, 23).Radius(12).Shrink(0).FocusRing(true).Cursor(ui.CursorPointer)
+}
+
+func (w *prefsWindow) settingsField(control ui.Element) ui.Element {
+	return w.settingsFrame(control.Height(settingsControlHeight))
+}
+
+func (w *prefsWindow) settingsFrame(control ui.Element) ui.Element {
+	control.Radius(settingsControlRadius).FontSize(14).Border(1, w.pal.border).Transition(fieldFocus)
+	if control.IsDisabled() {
+		control.Background(w.pal.text.Alpha(.04)).TextColor(w.pal.faint).Cursor(ui.CursorDefault)
+	} else if control.Focused() || control.FocusVisible() || control.FocusWithin() || control.Pressed() {
+		control.BorderColor(w.pal.accent)
+	} else if control.Hovered() {
+		control.BorderColor(w.pal.accent.Alpha(.5))
+	}
+	return control
 }
 
 // segmented chooses one of labels, as a segmented control does: the
@@ -301,18 +331,13 @@ func (w *prefsWindow) fontPicker(c *ui.Context, f settings.Field, v string, buf 
 	// the arrow that opens them floats over its end.
 	ui.Box(c.Key("prefs-control-" + f.Key)).Width(240).Children(func() {
 		cb = ui.ComboboxBase(c.Key("font"), buf)
-		focused := cb.Input.Focused()
-		edge := p.border
-		if focused {
-			edge = p.accent
-		}
-		in := w.first(cb.Input.Height(30).Padding(0, 30, 0, 10).Radius(6).Background(t.Surface).Border(1, edge).Transition(fieldFocus).
-			Font(monoFallback(v)).FontSize(12.5).TextColor(p.text).Label(prefTitle(f.Key)))
+		in := w.first(w.settingsField(cb.Input).Padding(0, 32, 0, 10).Background(t.Surface).
+			Font(monoFallback(v)).TextColor(p.text).Label(prefTitle(f.Key)))
 		if ph := prefText("prefHint", f.Key); ph != prefKey("prefHint", f.Key) {
 			in.Placeholder(ph)
 		}
 		open := cb.Open()
-		arrow := ui.ButtonBase(c.Key("arrow")).Absolute().Right(4).Top(4).Size(22, 22).Radius(5).AlignItems(ui.Center).
+		arrow := ui.ButtonBase(c.Key("arrow")).Absolute().Right(4).Top(4).Size(26, 26).Radius(6).AlignItems(ui.Center).
 			Justify(ui.Center).Label(locales.PrefsFontsShow()).KeepFocus()
 		if arrow.Hovered() {
 			arrow.Background(p.hover)
@@ -361,7 +386,12 @@ func (w *prefsWindow) fontPicker(c *ui.Context, f settings.Field, v string, buf 
 			}
 		})
 	})
+	preview := &w.peek
+	if f.Key == "terminalFontFamily" {
+		preview = &w.terminalPeek
+	}
 	if name, ok := cb.Chosen(); ok {
+		*preview = ""
 		// The font chosen, not what was typed before it.
 		*buf = name
 		w.editing[f.Key], w.drawn[f.Key] = false, true
@@ -371,8 +401,8 @@ func (w *prefsWindow) fontPicker(c *ui.Context, f settings.Field, v string, buf 
 		}
 		return
 	}
-	if f.Key == "fontFamily" && peek != w.peek {
-		w.peek = peek
+	if peek != *preview {
+		*preview = peek
 		w.invalidate()
 	}
 	w.draft(f.Key, v, buf, focused, cb.Input.Submitted(), func(x any) {
@@ -423,7 +453,7 @@ func (w *prefsWindow) fontPreview(c *ui.Context) {
 	// leaves be, rather than move the slider away from the pointer: the
 	// preview takes its new height as it is let go.
 	height := 20 + float32(len(lines))*float32(int(s.FontSize*s.LineHeight+0.5))
-	ui.Column(c.Key("prefs-preview")).Radius(p.metricsOr().radiusCard).Clip().Background(p.editor).Border(1, p.border).
+	ui.Column(c.Key("prefs-preview")).Radius(settingsCardRadius).Clip().Background(p.editor).Border(1, p.border).
 		Transition(ui.ElementTransition{Size: true, Duration: motionShow}).Children(func() {
 		ui.Row(c.Key("bar")).Height(30).Padding(0, 12).Gap(7).AlignItems(ui.Center).Background(p.chrome).
 			BorderWidth(0, 0, 1, 0).BorderColor(p.border).Children(func() {

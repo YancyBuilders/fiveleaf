@@ -12,6 +12,93 @@ import (
 	"time"
 )
 
+func TestMemoryInputBudget(t *testing.T) {
+	budget := InputBudget{Total: 8000}
+	if budget.Allocation() != [5]int{800, 2400, 1600, 1200, 2000} {
+		t.Fatal(budget.Allocation())
+	}
+	called := false
+	adapter := AdapterFunc(func(context.Context, []Message) (Message, error) { called = true; return Message{}, nil })
+	messages := []Message{{Text: strings.Repeat("x", 32000)}, {Text: "!"}}
+	if _, err := callAdapter(t.Context(), adapter, messages, budget); err == nil || called {
+		t.Fatal("oversize call reached adapter")
+	}
+	if _, err := callAdapter(t.Context(), adapter, messages[:1], budget); err != nil || !called {
+		t.Fatal("exact budget rejected")
+	}
+}
+
+func TestMemoryHistoryBudget(t *testing.T) {
+	messages := []Message{{Role: "user", Text: "old"}, {Role: "assistant", Text: "reply"}, {Role: "user", Text: "current request"}}
+	if got := LimitHistory(messages, 1); len(got) != 1 || got[0].Text != "current request" {
+		t.Fatal(got)
+	}
+	if len(LimitHistory(messages, 2)) != 3 || len(LimitHistory(messages, 0)) != 3 {
+		t.Fatal("complete turns should fit")
+	}
+	library, err := ProjectLibrary(t.TempDir(), t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"first", "second"} {
+		group, err := library.Create(name, []Participant{{"person", "Member", "local"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		room, err := library.OpenRoom(group, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if name == "second" {
+			defer room.Close()
+			if room.Memory().HistoryTokens != 0 || room.Memory().Budget.Total != 0 {
+				t.Fatal("history budget leaked across groups")
+			}
+			continue
+		}
+		if room.SetHistoryTokens(-1) == nil || room.SetHistoryTokens(8000) != nil {
+			t.Fatal("history budget validation failed")
+		}
+		budget := InputBudget{Total: 8000, Strict: true}
+		if room.SetInputBudget(InputBudget{Total: -1}) == nil || room.SetInputBudget(budget) != nil {
+			t.Fatal("invalid budget handling")
+		}
+		room.Close()
+		reopened, err := library.OpenRoom(group, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer reopened.Close()
+		if reopened.Memory().HistoryTokens != 8000 || reopened.Memory().Budget != budget {
+			t.Fatal("history budget not restored")
+		}
+	}
+}
+
+func TestMemoryBudgetForMember(t *testing.T) {
+	worker, calls := heldAdapter()
+	room := New([]Member{{ID: "tester", Enabled: true, Adapter: worker}}, Options{})
+	defer room.Close()
+	if err := room.SetHistoryTokens(1); err != nil {
+		t.Fatal(err)
+	}
+	if err := room.AddMemory("pinned rule", ""); err != nil {
+		t.Fatal(err)
+	}
+	for _, goal := range []string{"earlier question", "current question"} {
+		if err := room.Discuss("Review", goal, "tester"); err != nil {
+			t.Fatal(err)
+		}
+		call := nextCall(t, calls)
+		prompt := FormatPrompt(call.messages)
+		if !strings.Contains(prompt, goal) || !strings.Contains(prompt, "pinned rule") || strings.Contains(prompt, "earlier reply") {
+			t.Fatal(prompt)
+		}
+		call.answer <- Message{Text: "earlier reply"}
+		awaitRoom(t, room, func(snapshot Snapshot) bool { return !snapshot.Busy })
+	}
+}
+
 func TestMemoryRecalledInActualMemberCalls(t *testing.T) {
 	worker, calls := heldAdapter()
 	room := New([]Member{{ID: "tester", Enabled: true, Adapter: worker}}, Options{})

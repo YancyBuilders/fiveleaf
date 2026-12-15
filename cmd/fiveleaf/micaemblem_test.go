@@ -191,6 +191,41 @@ func TestMicaEmblemTracksWindowPointer(t *testing.T) {
 	}
 }
 
+func TestMicaEmblemKeepsCardBackgroundEven(t *testing.T) {
+	const width, height = 640, 540
+	bounds := micaEmblemBounds(ui.Rect{W: width, H: height})
+	prefs := settings.Default().Prefs
+	prefs.MicaEnabled, prefs.MicaAnimation = true, false
+	prefs.MicaIntensity, prefs.MicaFrost = 0.8, 0.65
+	for _, scale := range []float32{1, 2} {
+		var reading ui.Handle
+		tester := ui.NewTester(func(context *ui.Context) {
+			material := materialOf(context)
+			material.configure(&prefs)
+			ui.Column(context).Fill().Background(darkPal.editor).Children(func() {
+				micaChatViewport(context, &reading, darkPal, &prefs, func() {
+					ui.Box(context).Fill().Bind(&reading).Background(material.insetColor(darkPal.editor))
+				})
+			})
+		}, width, height)
+		tester.SetScale(scale)
+		tester.Frame()
+		frame := tester.Image()
+		ground := frame.RGBAAt(0, 0)
+		check := func(column, row int) {
+			if pixel := frame.RGBAAt(column, row); pixel != ground {
+				t.Errorf("scale %v: card at (%d,%d) changed from %v to %v", scale, column, row, ground, pixel)
+			}
+		}
+		for _, delta := range []int{-1, 0} {
+			check(int(bounds.X*scale)+delta, frame.Rect.Dy()/2)
+			check(int((bounds.X+bounds.W)*scale)+delta, frame.Rect.Dy()/2)
+			check(frame.Rect.Dx()/2, int(bounds.Y*scale)+delta)
+			check(frame.Rect.Dx()/2, int((bounds.Y+bounds.H)*scale)+delta)
+		}
+	}
+}
+
 func TestMicaEmblemBehindTranscriptStaysReadable(t *testing.T) {
 	for _, dark := range []bool{false, true} {
 		prefs := settings.Default().Prefs

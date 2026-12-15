@@ -2040,10 +2040,11 @@ func TestPlaybookRetryRunsSameStepAgain(t *testing.T) {
 	}
 }
 
-func TestParallelPlanStartsBatchTogether(t *testing.T) {
-	lib, err := ProjectLibrary(t.TempDir(), t.TempDir())
+func startParallelPlanBatch(test *testing.T, releaseDraft, releaseResearch <-chan struct{}) *Room {
+	test.Helper()
+	lib, err := ProjectLibrary(test.TempDir(), test.TempDir())
 	if err != nil {
-		t.Fatal(err)
+		test.Fatal(err)
 	}
 	group, err := lib.Create("Parallel", []Participant{
 		{ID: "role_product_draft_neutral_v1", Name: "Draft", Provider: "local"},
@@ -2052,27 +2053,30 @@ func TestParallelPlanStartsBatchTogether(t *testing.T) {
 		{ID: "role_writer_close_neutral_v1", Name: "Close", Provider: "local"},
 	})
 	if err != nil {
-		t.Fatal(err)
+		test.Fatal(err)
 	}
 	started := make(chan string, 2)
-	release := make(chan struct{})
-	adapter := func(id, answer string) Adapter {
-		return AdapterFunc(func(context.Context, []Message) (Message, error) {
+	adapter := func(id, answer string, release <-chan struct{}) Adapter {
+		return AdapterFunc(func(ctx context.Context, _ []Message) (Message, error) {
 			started <- id
-			<-release
-			return Message{Text: answer}, nil
+			select {
+			case <-release:
+				return Message{Text: answer}, nil
+			case <-ctx.Done():
+				return Message{}, ctx.Err()
+			}
 		})
 	}
 	room, err := lib.OpenRoom(group, []Member{
-		{ID: "role_product_draft_neutral_v1", Name: "Draft", Enabled: true, Adapter: adapter("draft", "drafted")},
-		{ID: "role_research_analyze_neutral_v1", Name: "Research", Enabled: true, Adapter: adapter("research", "researched")},
+		{ID: "role_product_draft_neutral_v1", Name: "Draft", Enabled: true, Adapter: adapter("draft", "drafted", releaseDraft)},
+		{ID: "role_research_analyze_neutral_v1", Name: "Research", Enabled: true, Adapter: adapter("research", "researched", releaseResearch)},
 		{ID: "role_qa_verify_conservative_v1", Name: "Verify", Enabled: true, Adapter: answer("pass: verified")},
 		{ID: "role_writer_close_neutral_v1", Name: "Close", Enabled: true, Adapter: answer("closed")},
 	})
 	if err != nil {
-		t.Fatal(err)
+		test.Fatal(err)
 	}
-	t.Cleanup(room.Close)
+	test.Cleanup(room.Close)
 	plan := Plan{ID: "plan", Title: "Parallel", Status: PlanDraft, Parallel: true, Steps: []PlanStep{
 		{ID: "draft", Title: "Draft", Owner: "role_product_draft_neutral_v1", Task: "Draft", Acceptance: []Acceptance{{ID: "a", Check: CheckManual, Text: "drafted"}}},
 		{ID: "research", Title: "Research", Owner: "role_research_analyze_neutral_v1", Task: "Research", Acceptance: []Acceptance{{ID: "b", Check: CheckManual, Text: "researched"}}},
@@ -2080,25 +2084,62 @@ func TestParallelPlanStartsBatchTogether(t *testing.T) {
 		{ID: "close", Title: "Close", Owner: "role_writer_close_neutral_v1", Task: "Close", DependsOn: []string{"verify"}, Acceptance: []Acceptance{{ID: "d", Check: CheckManual, Text: "closed"}}},
 	}}
 	if _, err := room.SetPlan(plan); err != nil {
-		t.Fatal(err)
+		test.Fatal(err)
 	}
 	if _, err := room.ConfirmPlan(); err != nil {
-		t.Fatal(err)
+		test.Fatal(err)
 	}
 	if _, err := room.StartConfirmedPlan(); err != nil {
-		t.Fatal(err)
+		test.Fatal(err)
 	}
 	if err := room.Discuss("Parallel", "Run", ""); err != nil {
-		t.Fatal(err)
+		test.Fatal(err)
 	}
 	first, second := <-started, <-started
 	if first == second {
-		t.Fatalf("parallel batch started only %q", first)
+		test.Fatalf("parallel batch started only %q", first)
 	}
+	return room
+}
+
+func TestParallelStopPreservesFinishedReply(test *testing.T) {
+	drafted := make(chan struct{})
+	room := startParallelPlanBatch(test, drafted, nil)
+	close(drafted)
+	live := awaitRoom(test, room, func(snapshot Snapshot) bool {
+		return len(snapshot.ParallelTasks) == 2 && snapshot.ParallelTasks[0].Task.Status == Completed
+	})
+	room.Stop()
+	stopped := room.Snapshot()
+	flow := BuildInteractionGraph(stopped)
+	if stopped.Busy || len(stopped.ParallelTasks) != 0 || len(flow.Nodes) != 2 || flow.Handoffs() != 0 {
+		test.Fatalf("unexpected stopped tasks: %+v", flow)
+	}
+	if flow.Nodes[0].Status != Completed || flow.Nodes[0].Text != "drafted" || !flow.Nodes[0].End.Equal(live.ParallelTasks[0].Task.Finished) || flow.Nodes[1].Status != Stopped || flow.Nodes[1].End.IsZero() {
+		test.Fatalf("stopping a parallel batch lost a finished reply or left a pending task: %+v", flow.Nodes)
+	}
+}
+
+func TestParallelPlanStartsBatchTogether(t *testing.T) {
+	release := make(chan struct{})
+	room := startParallelPlanBatch(t, release, release)
+	live := BuildInteractionGraph(room.Snapshot())
 	close(release)
+	if len(live.Nodes) != 2 || live.Handoffs() != 0 || live.Nodes[0].Status != Running || live.Nodes[1].Status != Running {
+		t.Fatalf("independent live tasks were missing or linked: %+v", live)
+	}
 	snapshot := awaitRoom(t, room, func(snapshot Snapshot) bool {
 		return !snapshot.Busy && snapshot.Plan != nil && snapshot.Plan.Status == PlanDone
 	})
+	flow := BuildInteractionGraph(snapshot)
+	if len(flow.Nodes) != 4 || flow.Nodes[0].Text != "drafted" || flow.Nodes[1].Text != "researched" {
+		t.Fatalf("missing parallel outputs: %+v", flow.Nodes)
+	}
+	for _, edge := range flow.Edges {
+		if edge.From == flow.Nodes[0].ID && edge.To == flow.Nodes[1].ID {
+			t.Fatal("parallel siblings must not hand off to each other")
+		}
+	}
 	if len(snapshot.Plan.Results) != 4 || snapshot.Plan.Results[0].StepID != "draft" || snapshot.Plan.Results[1].StepID != "research" {
 		t.Fatalf("results order = %+v", snapshot.Plan.Results)
 	}

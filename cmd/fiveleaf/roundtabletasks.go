@@ -111,6 +111,11 @@ func (w *roundtableWindow) taskHistory(c *ui.Context, snapshot roundtable.Snapsh
 	if active := snapshot.ActiveTask; active.AgentID == w.memberID && active.ID != "" {
 		tasks = append(tasks, active)
 	}
+	for _, message := range snapshot.ParallelTasks {
+		if message.AgentID == w.memberID {
+			tasks = append(tasks, message)
+		}
+	}
 	for index := len(snapshot.Messages) - 1; index >= 0; index-- {
 		message := snapshot.Messages[index]
 		if message.AgentID == w.memberID {

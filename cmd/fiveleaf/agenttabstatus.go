@@ -32,13 +32,24 @@ func (state agentTaskState) mark(p *palette) (string, *ui.SVG, ui.Color) {
 	return label, icon, ink
 }
 
+func (receipt notificationReceipt) unread() bool {
+	return receipt.store != nil && receipt.store.NotificationIndex(receipt.id) >= 0
+}
+
 func (a *app) chatTabStatus(c *ui.Context, chat *agentChat, surface ui.Color) {
 	const size = 14
 	state := chat.taskState()
 	label, icon, ink := state.mark(a.pal)
 	slot := c.Key("task-status")
 	var indicator ui.Element
-	if state == agentTaskRunning && !c.Preferences().ReduceMotion {
+	if state == agentTaskIdle || state == agentTaskCompleted {
+		indicator = ui.Box(slot).Role(ui.RoleImage).Justify(ui.Center).AlignItems(ui.Center)
+		if state == agentTaskCompleted && chat.taskReceipt.unread() {
+			indicator.Children(func() {
+				ui.Box(c).Size(7, 7).Radius(4).Background(chatBadgeColor(ink, surface))
+			})
+		}
+	} else if state == agentTaskRunning && !c.Preferences().ReduceMotion {
 		indicator = ui.Spinner(slot)
 	} else {
 		indicator = ui.Icon(slot, icon).FontSize(size).Role(ui.RoleImage)
@@ -48,6 +59,15 @@ func (a *app) chatTabStatus(c *ui.Context, chat *agentChat, surface ui.Color) {
 
 func (a *app) showChatTaskNotices(c *ui.Context, foreground bool) {
 	for _, chat := range a.allAgentChats() {
+		if foreground && !a.blurred && chat.taskState() == agentTaskCompleted && chat.taskReceipt.unread() && a.chatShown(chat) {
+			chat.taskReceipt.read()
+			if chat.taskNoticePending == nil {
+				c.CloseToast(fmt.Sprintf("agent-task:%p", chat))
+			}
+			if updateAgentIsland != nil && mygo.App.IsReady() {
+				updateAgentIsland(a, chat, agentTaskIdle)
+			}
+		}
 		notice := chat.taskNoticePending
 		if notice == nil {
 			continue
@@ -78,15 +98,44 @@ type agentTaskNotification struct {
 	sending bool
 }
 
+var updateAgentIsland func(*app, *agentChat, agentTaskState)
+var islandNotification func(*app, *agentChat, ui.Toast, notificationReceipt) bool
+
+func routeIslandNotice(owner *app, chat *agentChat, toast ui.Toast, receipt notificationReceipt) bool {
+	if islandNotification == nil || !mygo.App.IsReady() || receipt.store == nil {
+		return false
+	}
+	if chat == nil && (toast.Action != "" || toast.OnAction != nil || toast.OnClose != nil || toast.Timeout < 0 || toast.Type == "progress") {
+		return false
+	}
+	return islandNotification(owner, chat, toast, receipt)
+}
+
 func (a *app) recordTaskChange(chat *agentChat, previous agentTaskState) {
 	state := chat.taskState()
 	if state == previous {
 		return
 	}
+	if previous == agentTaskApproval || previous == agentTaskCompleted {
+		chat.taskReceipt.read()
+	}
+	chat.taskReceipt = notificationReceipt{}
+	if updateAgentIsland != nil && mygo.App.IsReady() {
+		updateAgentIsland(a, chat, state)
+		if state == agentTaskRunning || state == agentTaskIdle {
+			return
+		}
+	}
 	status, kind := state.notification()
 	toast := ui.Toast{ID: fmt.Sprintf("agent-task:%p", chat), Type: kind, Title: agentConversationTitle(chat), Description: status,
 		Timeout: actionNoticeTimeout, Action: locales.AgentViewChat(), OnAction: func() { a.openNotifiedChat(chat) }}
 	receipt := a.rememberNotice(locales.PrefSectionAgent(), toast)
+	if state == agentTaskCompleted || state == agentTaskApproval {
+		chat.taskReceipt = receipt
+	}
+	if routeIslandNotice(a, chat, toast, receipt) {
+		return
+	}
 	toast.Data = receipt
 	chat.taskNoticePending = &toast
 	if chat.systemNotice == nil {
@@ -142,6 +191,9 @@ func (notice *agentTaskNotification) sendLatest() {
 
 func (a *app) discardChat(chat *agentChat, keepDraft bool) {
 	a.disconnectChat(chat)
+	if updateAgentIsland != nil {
+		updateAgentIsland(a, chat, agentTaskIdle)
+	}
 	for path := range chat.sources.pastedImages {
 		if keepDraft && chat.sources.draft.fileIndex(path) >= 0 {
 			chat.sources.pastedImages[path] = false

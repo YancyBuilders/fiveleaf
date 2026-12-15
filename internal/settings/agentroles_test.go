@@ -123,7 +123,7 @@ func TestAgentRolesValidationKeepsPreviousSettings(t *testing.T) {
 
 func TestAgentRolesAreUserOnly(t *testing.T) {
 	field, ok := FieldOf("agentRoles")
-	if !ok || field.Kind != KindJSON || field.Category != CatAgent || field.Folder || slices.Contains(FolderKeys(), "agentRoles") {
+	if !ok || field.Kind != KindJSON || field.Category != CatBots || field.Folder || slices.Contains(FolderKeys(), "agentRoles") {
 		t.Fatalf("agent roles schema = %+v, %v", field, ok)
 	}
 	dir := t.TempDir()

@@ -19,18 +19,38 @@ type commitGraphQuery struct {
 }
 
 type commitGraph struct {
-	root, ref string
-	limit     int
-	asked     *commitGraphQuery
-	loading   bool
-	err       error
-	branches  []git.Branch
-	commits   []git.Commit
-	rows      []graphRow
-	lanes     int
-	more      bool
-	list      ui.ListState
-	selected  int
+	root, ref   string
+	limit       int
+	asked       *commitGraphQuery
+	loading     bool
+	err         error
+	branches    []git.Branch
+	commits     []git.Commit
+	rows        []graphRow
+	lanes       int
+	more        bool
+	list        ui.ListState
+	selected    int
+	search      string
+	previewHash string
+	preview     []git.CommitStat
+	previewErr  error
+	reading     bool
+}
+
+func (graph *commitGraph) previewCommit(ctx *gitContext, commit git.Commit) {
+	if graph.previewHash == commit.Hash || graph.reading {
+		return
+	}
+	graph.previewHash, graph.reading, graph.preview, graph.previewErr = commit.Hash, true, nil, nil
+	repo := ctx.git.repo
+	bg.Go(func() {
+		defer recoverCrash()
+		var stats []git.CommitStat
+		var err error
+		readGit(func() { stats, err = repo.CommitStats(commit) })
+		ctx.app.post(func() { graph.preview, graph.previewErr, graph.reading = stats, err, false })
+	})
 }
 
 func (graph *commitGraph) title() string {
@@ -155,10 +175,8 @@ func (a *app) commitGraphUI(c *ui.Context, graph *commitGraph) {
 	}
 	graph.load(ctx)
 	p := a.pal
-	a.toolBar(c, func() {
-		ui.Icon(c, iconFolderGit).FontSize(15).TextColor(p.muted).Shrink(0)
-		ui.Text(c, ctx.label()).FontSize(13).FontWeight(600).TextColor(p.text).SingleLine().Shrink(1).MinWidth(0).Tooltip(graph.root)
-		ui.Spacer(c)
+	ui.Row(c).FillWidth().Padding(16, 18).Gap(12).AlignItems(ui.Center).Children(func() {
+		ui.Text(c, locales.CommitGraphTitle()).FontSize(22).FontWeight(600).TextColor(p.text).SingleLine().Tooltip(ctx.label())
 		filter := ui.ButtonBase(c.Key("branch-filter")).Height(26).MinWidth(0).MaxWidth(250).Shrink(1).Padding(0, 7).Gap(5).
 			AlignItems(ui.Center).Radius(5).Background(p.hover).Label(locales.CommitGraphFilter()).Tooltip(locales.CommitGraphFilter()).
 			Disabled(graph.loading && len(graph.branches) == 0)
@@ -170,8 +188,15 @@ func (a *app) commitGraphUI(c *ui.Context, graph *commitGraph) {
 		if filter.Clicked() {
 			ctx.pickGraphBranch(graph)
 		}
+		ui.Spacer(c)
+		previous := graph.search
+		a.textKeys(searchInput(c.Key("graph-search"), &graph.search, locales.GraphFind(), iconSearch)).Width(290).MaxWidthPercent(42).Shrink(1).MinWidth(0).Height(32).FontSize(12).Label(locales.GraphFind())
+		if previous != graph.search {
+			graph.selected, graph.list = 0, ui.ListState{Columns: graph.list.Columns}
+		}
 		if a.iconButton(c.Key("refresh"), iconRefresh, locales.Refresh(), false).Disabled(graph.loading).Clicked() {
 			graph.asked = nil
+			graph.previewHash = ""
 		}
 	})
 	switch {
@@ -206,6 +231,16 @@ func (ctx *gitContext) graphTable(c *ui.Context, graph *commitGraph) {
 	}
 	graph.list.Selected = &graph.selected
 	commits := graph.commits
+	query := strings.ToLower(strings.TrimSpace(graph.search))
+	if query != "" {
+		commits = nil
+		for _, commit := range graph.commits {
+			if strings.Contains(strings.ToLower(commit.Subject+"\n"+commit.Author+"\n"+commit.Hash+"\n"+commit.Body), query) {
+				commits = append(commits, commit)
+			}
+		}
+		columns = columns[1:]
+	}
 	graph.list.Key = func(index int) any { return commits[index].Hash }
 	graph.list.Label = func(index int) string { return commits[index].Subject }
 	graph.list.CellMenu = func(menu *ui.Menu, index, _ int) {
@@ -230,8 +265,9 @@ func (ctx *gitContext) graphTable(c *ui.Context, graph *commitGraph) {
 		quiet := *theme
 		quiet.Accent, quiet.AccentText, quiet.SurfaceHover = p.active, p.text, p.hover
 		c.SetTheme(&quiet)
-		table := ui.Table(c.Key("commits"), &graph.list, columns, len(graph.commits), func(index, column int) {
-			commit, row := &graph.commits[index], &graph.rows[index]
+		table := ui.Table(c.Key("commits"), &graph.list, columns, len(commits), func(index, column int) {
+			commit := &commits[index]
+			row := &graph.rows[index]
 			switch columns[column].ID {
 			case "graph":
 				head := ctx.git.status != nil && ctx.git.status.Head == commit.Hash
@@ -249,31 +285,78 @@ func (ctx *gitContext) graphTable(c *ui.Context, graph *commitGraph) {
 			}
 		}).Grow(1).MinHeight(0)
 		c.SetTheme(theme)
+		if len(commits) == 0 {
+			ui.Text(c, locales.PaletteNoMatches()).TextColor(p.muted).Padding(12)
+		}
 		if graph.more {
 			button := ui.Button(c.Key("more"), locales.ScmShowMoreCommits()).AlignSelf(ui.Center).Shrink(0).Disabled(graph.loading)
 			if button.Clicked() {
 				graph.limit += historyPage
 			}
 		}
-		if graph.selected < 0 || graph.selected >= len(graph.commits) {
+		if graph.selected < 0 || graph.selected >= len(commits) {
 			return
 		}
-		commit := graph.commits[graph.selected]
+		commit := commits[graph.selected]
+		graph.previewCommit(ctx, commit)
 		open := func() { ctx.showCommit(commit, true) }
 		if table.Submitted() {
 			a.post(open)
 		}
-		ui.Column(c.Key("detail")).Shrink(0).Padding(8, 14).Gap(3).BorderWidth(1, 0, 0, 0).BorderColor(p.border).Children(func() {
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, commit.Subject).FontSize(13).FontWeight(600).TextColor(p.text).SingleLine().Grow(1).MinWidth(0)
-				if a.toolButton(c, "open", iconDiff, locales.CmdGitOpenChanges()).Clicked() {
-					a.post(open)
+		detail := ui.Row(c.Key("detail")).Shrink(0).Padding(18, 20).Gap(16).BorderWidth(1, 0, 0, 0).BorderColor(p.border)
+		if width < 560 {
+			detail.Column().Gap(6)
+		}
+		detail.Children(func() {
+			summary := ui.Column(c).Gap(9).MinWidth(0)
+			if width >= 560 {
+				summary.WidthPercent(43)
+			}
+			summary.Children(func() {
+				ui.Text(c, commit.Subject).FontSize(16).FontWeight(600).TextColor(p.text).SingleLine().Ellipsis("…").Tooltip(commit.Subject)
+				ui.Text(c, commit.Author+" · "+dateTime(commit.Time)+" · "+commit.Short()).FontSize(12).TextColor(p.muted).SingleLine().Tooltip(commit.Hash)
+				if commit.Body != "" {
+					ui.Text(c, commit.Body).FontSize(12).TextColor(p.text).MaxLines(2).Tooltip(commit.Body)
+				}
+				if graph.previewHash == commit.Hash && !graph.reading && graph.previewErr == nil && len(graph.preview) > 0 {
+					added, removed := 0, 0
+					for _, stat := range graph.preview {
+						added += stat.Added
+						removed += stat.Removed
+					}
+					ui.Row(c).Gap(14).Children(func() {
+						ui.Text(c, "+"+strconv.Itoa(added)).TextColor(p.addedFg)
+						ui.Text(c, "−"+strconv.Itoa(removed)).TextColor(p.dangerFg)
+					})
+				}
+				ui.Row(c).Children(func() {
+					if ui.PrimaryButton(c, locales.CmdGitOpenChanges()).Clicked() {
+						a.post(open)
+					}
+				})
+			})
+			if graph.reading || graph.previewHash != commit.Hash {
+				return
+			}
+			if graph.previewErr != nil {
+				ui.Text(c, graph.previewErr.Error()).SingleLine().TextColor(p.dangerFg).Tooltip(graph.previewErr.Error())
+				return
+			}
+			ui.Scroll(c.Key(commit.Hash)).Height(114).Grow(1).MinWidth(0).Children(func() {
+				for _, stat := range graph.preview {
+					ui.Row(c).FillWidth().Height(36).Gap(10).AlignItems(ui.Center).Children(func() {
+						ui.Icon(c, iconDiff).FontSize(13).TextColor(p.muted)
+						ui.Text(c, filepath.Base(stat.Path)).SingleLine().Grow(1).MinWidth(0).Ellipsis("…").FontSize(13).Tooltip(stat.Path).TextColor(p.text)
+						if dir := filepath.Dir(stat.Path); dir != "." && width >= 680 {
+							ui.Text(c, dir).MaxWidthPercent(35).SingleLine().Ellipsis("…").FontSize(12).TextColor(p.muted).Tooltip(stat.Path)
+						}
+						if !stat.Binary {
+							ui.Text(c, "+"+strconv.Itoa(stat.Added)).FontSize(12).TextColor(p.addedFg)
+							ui.Text(c, "−"+strconv.Itoa(stat.Removed)).FontSize(12).TextColor(p.dangerFg)
+						}
+					})
 				}
 			})
-			ui.Text(c, commit.Author+" · "+dateTime(commit.Time)+" · "+commit.Short()).FontSize(12).TextColor(p.muted).SingleLine().Tooltip(commit.Hash)
-			if commit.Body != "" {
-				ui.Text(c, commit.Body).FontSize(12).TextColor(p.text).MaxLines(2).Tooltip(commit.Body)
-			}
 		})
 	})
 }

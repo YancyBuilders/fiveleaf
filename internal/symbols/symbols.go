@@ -9,6 +9,10 @@ import (
 	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/yuin/goldmark"
+	"github.com/yuin/goldmark/ast"
+	"github.com/yuin/goldmark/parser"
+	"github.com/yuin/goldmark/text"
 )
 
 // Symbol is a declaration of a document, as go to symbol lists it: the
@@ -20,45 +24,162 @@ type Symbol struct {
 	Kind   string
 	Depth  int // how far it is indented, in columns
 	Col    int // where the name starts on its line, in runes
+	Owner  string
+	End    int
 }
 
 // declaration finds the lines that declare something, in most languages:
 // a keyword, after modifiers, then a name.
 var declaration = regexp.MustCompile(`^(\s*)(?:(?:export|pub(?:\([^)]*\))?|public|private|protected|internal|static|async|abstract|final|default|override|open|sealed|data|inline|unsafe|extern|declare)\s+)*(func|def|class|type|fn|function|interface|struct|enum|trait|impl|module|object|protocol|extension|union|macro)\b\s*(.*)$`)
 
-// mdHeading finds a heading of Markdown.
-var mdHeading = regexp.MustCompile(`^(#{1,6})\s+(.+?)\s*#*\s*$`)
-
-// maxLines is the longest document whose symbols are listed.
-const maxLines = 200_000
+const MaxLines = 200_000
 
 // Find lists the declarations of a text, or, in Markdown, its headings.
 func Find(snap ui.TextSnapshot, markdown bool) []Symbol {
-	if snap.LineCount() > maxLines {
+	if snap.LineCount() > MaxLines {
 		return nil
 	}
+	if markdown {
+		return Headings([]byte(snap.String()), 0, goldmark.DefaultParser())
+	}
+	return declarations(snap, false)
+}
+
+func Headings(source []byte, skip int, markdown parser.Parser) []Symbol {
+	root := markdown.Parse(text.NewReader(source))
+	var headings []Symbol
+	line, start := skip, 0
+	_ = ast.Walk(root, func(node ast.Node, entering bool) (ast.WalkStatus, error) {
+		heading, ok := node.(*ast.Heading)
+		if !entering || !ok || heading.Lines().Len() == 0 {
+			return ast.WalkContinue, nil
+		}
+		position := heading.Lines().At(0).Start
+		for cursor := start; cursor < position; cursor++ {
+			if source[cursor] == '\n' {
+				line++
+				start = cursor + 1
+			}
+		}
+		var title strings.Builder
+		_ = ast.Walk(heading, func(child ast.Node, opening bool) (ast.WalkStatus, error) {
+			if opening {
+				switch part := child.(type) {
+				case *ast.Text:
+					title.Write(part.Value(source))
+					if part.SoftLineBreak() || part.HardLineBreak() {
+						title.WriteByte(' ')
+					}
+				case *ast.String:
+					title.Write(part.Value)
+				case *ast.AutoLink:
+					title.Write(part.Label(source))
+				}
+			}
+			return ast.WalkContinue, nil
+		})
+		if name := strings.TrimSpace(title.String()); name != "" {
+			headings = append(headings, Symbol{Line: line, Col: utf8.RuneCount(source[start:position]), Name: name,
+				Kind: "heading", Detail: strings.Repeat("#", heading.Level), Depth: 2 * (heading.Level - 1)})
+		}
+		return ast.WalkSkipChildren, nil
+	})
+	return headings
+}
+
+var scriptMethod = regexp.MustCompile(`^(\s*)(?:(?:public|private|protected|readonly|static|abstract|override|async|[gs]et)\s+)*([#$\pL_][$\pL\pN_]*)\??\s*((?:<[^>]+>)?\s*\(.*)$`)
+var scriptFunction = regexp.MustCompile(`^(\s*)(?:(?:export|default)\s+)*(?:const|let|var)\s+([\pL_$][$\pL\pN_]*)(?:\s*:[^=]+)?\s*=\s*(?:async\s+)?((?:function\b.*|(?:<[^>]+>\s*)?(?:\([^)]*\)|[\w$]+)\s*(?::[^=]+)?=>.*))$`)
+
+func Script(snap ui.TextSnapshot) []Symbol {
+	if snap.LineCount() > MaxLines {
+		return nil
+	}
+	return declarations(snap, true)
+}
+
+type scriptScope struct {
+	owner   string
+	braces  int
+	quote   byte
+	comment bool
+}
+
+func (scope *scriptScope) scan(line string) {
+	for index := 0; index < len(line); index++ {
+		char := line[index]
+		switch {
+		case scope.comment:
+			if strings.HasPrefix(line[index:], "*/") {
+				scope.comment = false
+				index++
+			}
+		case scope.quote != 0:
+			if char == '\\' {
+				index++
+			} else if char == scope.quote {
+				scope.quote = 0
+			}
+		case char == '\'' || char == '"' || char == '`':
+			scope.quote = char
+		case strings.HasPrefix(line[index:], "//"):
+			return
+		case strings.HasPrefix(line[index:], "/*"):
+			scope.comment = true
+			index++
+		case char == '{':
+			scope.braces++
+		case char == '}':
+			scope.braces = max(0, scope.braces-1)
+		}
+	}
+	if scope.quote != '`' {
+		scope.quote = 0
+	}
+}
+
+func declarations(snap ui.TextSnapshot, script bool) []Symbol {
 	var out []Symbol
-	fence := false
-	for i := range snap.LineCount() {
-		s, e := snap.LineRange(i)
-		if e-s > 400 {
+	var scope scriptScope
+	for line := range snap.LineCount() {
+		start, end := snap.LineRange(line)
+		if !script && end-start > 400 {
 			continue
 		}
-		text := snap.Slice(s, e)
-		if markdown {
-			if strings.HasPrefix(text, "```") {
-				fence = !fence
+		text := snap.Slice(start, end)
+		braces := scope.braces
+		if script {
+			hidden := scope.comment || scope.quote != 0
+			scope.scan(text)
+			if braces == 0 {
+				scope.owner = ""
 			}
-			if m := mdHeading.FindStringSubmatch(text); m != nil && !fence {
-				out = append(out, Symbol{Line: i, Name: m[2], Detail: m[1], Kind: "heading", Depth: 2 * (len(m[1]) - 1)})
+			if hidden || end-start > 400 {
+				continue
 			}
-			continue
 		}
-		if sym, ok := declare(text); ok {
-			sym.Line = i
-			if at := strings.Index(text, sym.Name); at >= 0 {
-				sym.Col = utf8.RuneCountInString(text[:at])
+		sym, ok := declare(text)
+		if script {
+			if ok && (sym.Kind == "class" || sym.Kind == "interface") && braces == 0 && scope.braces > 0 {
+				scope.owner = sym.Name
+			} else if !ok {
+				match, kind := scriptFunction.FindStringSubmatchIndex(text), "function"
+				if match == nil && scope.owner != "" && braces == 1 {
+					match, kind = scriptMethod.FindStringSubmatchIndex(text), "method"
+				}
+				if match == nil {
+					continue
+				}
+				detail, _, _ := strings.Cut(text[match[6]:match[7]], "=>")
+				sym = Symbol{Name: text[match[4]:match[5]], Kind: kind, Depth: columns(text[:match[3]]),
+					Col: utf8.RuneCountInString(text[:match[4]]), Detail: strings.TrimRight(detail, " {;")}
+				if kind == "method" {
+					sym.Owner = scope.owner
+				}
+				ok = true
 			}
+		}
+		if ok {
+			sym.Line = line
 			out = append(out, sym)
 		}
 	}
@@ -79,7 +200,7 @@ func declare(text string) (Symbol, bool) {
 			if f := strings.Fields(rest[1:end]); len(f) > 0 {
 				receiver = strings.TrimLeft(f[len(f)-1], "*")
 			}
-			rest = strings.TrimSpace(rest[end+1:])
+			rest = strings.TrimLeftFunc(rest[end+1:], unicode.IsSpace)
 		}
 	}
 	name := rest
@@ -102,7 +223,7 @@ func declare(text string) (Symbol, bool) {
 	switch kw {
 	case "def", "fn", "function", "func":
 		kind = "function"
-		if strings.Contains(m[0], "func (") || len(m[1]) > 0 && kw == "def" {
+		if receiver != "" || len(m[1]) > 0 && kw == "def" {
 			kind = "method"
 		}
 	case "struct", "union", "object", "class", "impl", "extension", "module":
@@ -118,7 +239,7 @@ func declare(text string) (Symbol, bool) {
 			kind = "interface"
 		}
 	}
-	return Symbol{Name: name, Detail: detail, Kind: kind, Depth: columns(m[1])}, true
+	return Symbol{Name: name, Detail: detail, Kind: kind, Depth: columns(m[1]), Owner: receiver, Col: utf8.RuneCountInString(text[:len(text)-len(rest)])}, true
 }
 
 func isWordRune(r rune) bool { return r == '_' || unicode.IsLetter(r) || unicode.IsDigit(r) }

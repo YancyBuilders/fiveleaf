@@ -319,7 +319,7 @@ func TestCrumbsSymbolsFromLivePreview(t *testing.T) {
 		t.Fatalf("%v: %q", err, hs.tt.Menu())
 	}
 	hs.settle()
-	if d.buf.Snapshot().LineAt(d.sel[0]) != 2 {
+	if d.sel != [2]int{10, 10} {
 		t.Fatalf("did not go to the heading: selection=%v", d.sel)
 	}
 	if !hs.tt.Focused("Editor headings.md") {

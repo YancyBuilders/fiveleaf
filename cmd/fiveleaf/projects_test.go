@@ -48,49 +48,96 @@ func railFixture(t testing.TB, dirs ...string) (*frame, []*desktop, *ui.Tester) 
 	m.wins = slices.Clone(hs)
 	tt := ui.NewTester(f.view, 1200, 760)
 	step(tt)
-	railAwake(t, tt)
 	return f, hs, tt
 }
 
-// railAwake brings the rail of projects out with the pointer, as a person
-// does before they reach for a square.
-func railAwake(t testing.TB, tt *ui.Tester) {
-	t.Helper()
-	tt.Move(2, 200)
-	for range 20 {
-		step(tt)
+func TestRailWindowMaterial(test *testing.T) {
+	frame, hosts, tester := railFixture(test, workspaceFixture(test))
+	active := hosts[0].a
+	frame.m.s.WindowOpacity = 0.6
+	frame.m.s.MicaAnimation = false
+	frame.m.s.MicaIntensity = 0.8
+	frame.m.s.MicaFrost = 0.5
+	for _, detached := range []bool{false, true} {
+		column, start := railFixedSpace-railFixedWidth/2, 234
+		if detached {
+			column, start = 10, 176
+			tester = ui.NewTester(func(context *ui.Context) {
+				frame.railWindowContent(context, active, "left")
+			}, railW, 300)
+		}
+		tester.SetVibrancy(true)
+		for _, mica := range []bool{false, true} {
+			frame.m.s.MicaEnabled = mica
+			frame.m.s.MicaHue = 175
+			step(tester)
+			first := micaSnapshot(tester)
+			frame.m.s.MicaHue = 315
+			step(tester)
+			second := tester.Image()
+			changed := false
+			for row := start; row < start+66; row++ {
+				pixel := first.RGBAAt(column, row)
+				if pixel.A < 150 || pixel.A > 165 {
+					test.Errorf("external %v, Mica %v: glass at (%d,%d) has alpha %d", detached, mica, column, row, pixel.A)
+					break
+				}
+				changed = changed || pixel != second.RGBAAt(column, row)
+			}
+			if changed != mica {
+				test.Errorf("external %v, Mica %v: changing hue changed the rail: %v", detached, mica, changed)
+			}
+		}
 	}
 }
 
-// The rail rests out of sight until the pointer comes to the window's
-// left edge, and goes back once it leaves.
-func TestRailHidesUntilHovered(t *testing.T) {
+func TestRailGradientBorder(test *testing.T) {
+	colors := lightPalette()
+	for _, horizontal := range []bool{false, true} {
+		width, height := railSize(horizontal, railW, 300)
+		tester := ui.NewTester(func(context *ui.Context) {
+			rail := ui.Box(context).Fill().Background(white).Radius(railW / 2).Clip()
+			materialOf(context).railSurface(rail, colors, false, true)
+		}, int(width), int(height))
+		tester.Frame()
+		image := tester.Image()
+		edge := func(along float32) color.RGBA {
+			left, top := railSize(horizontal, 0, along)
+			return image.RGBAAt(int(left), int(top))
+		}
+		first, last := edge(75), edge(225)
+		center := image.RGBAAt(int(width/2), int(height/2))
+		if first == last || first == center || last == center {
+			test.Errorf("%vx%v rail: border %v to %v, center %v", width, height, first, last, center)
+		}
+	}
+}
+
+func TestRailStaysVisibleBesideSidebar(t *testing.T) {
 	root, other := workspaceFixture(t), workspaceFixture(t)
-	f, _, tt := railFixture(t, root, other)
-	tt.Move(600, 300)
-	step(tt)
-	tt.Advance(railRest)
-	step(tt)
-	f.m.s.ProjectTabs = false
-	step(tt)
-	f.m.s.ProjectTabs = true
-	step(tt)
-	if _, ok := tt.Find(filepath.Base(other)); ok {
-		t.Fatal("the rail shows while it rests")
+	frame, hosts, tester := railFixture(t, root, other)
+	label := filepath.Base(other)
+	first, found := tester.Find(label)
+	if !found || first.W < railSquare || first.Y < titleBarH {
+		t.Fatalf("project missing on first frame: %+v", first)
 	}
-	railAwake(t, tt)
-	if _, ok := tt.Find(filepath.Base(other)); !ok {
-		t.Fatalf("the rail did not come out at the window's left edge: %v", tt.Texts())
+	for _, position := range []float32{2, 600} {
+		tester.Move(position, 200)
+		tester.Advance(time.Second)
+		if current, ok := tester.Find(label); !ok || current != first {
+			t.Fatalf("project moved or disappeared: %+v, want %+v", current, first)
+		}
 	}
-	tt.Move(600, 300)
-	step(tt)
-	if _, ok := tt.Find(filepath.Base(other)); !ok {
-		t.Fatal("the rail went in before the pointer left it")
+	button := hosts[0].a.withKey(locales.SidebarExplorer(), "view.explorer")
+	withRail, found := tester.Find(button)
+	if !found {
+		t.Fatal("missing explorer")
 	}
-	tt.Advance(railRest)
-	step(tt)
-	if _, ok := tt.Find(filepath.Base(other)); ok {
-		t.Fatal("the rail stays out after the pointer leaves it")
+	frame.m.s.ProjectTabs = false
+	step(tester)
+	withoutRail, found := tester.Find(button)
+	if !found || withRail.X-withoutRail.X < first.W {
+		t.Fatalf("rail overlaps sidebar: with %+v, without %+v", withRail, withoutRail)
 	}
 }
 
@@ -269,6 +316,24 @@ func TestProjectTabsOpenFoldersInTabs(t *testing.T) {
 	}
 }
 
+func TestSettingsSurviveProjectWindowRearrangement(t *testing.T) {
+	m := &fiveleaf{}
+	closing := &frame{m: m}
+	if m.keepSettingsForWindowClose(closing) {
+		t.Fatal("closing the last project window should close settings")
+	}
+	m.arrangingTabs = true
+	if !m.keepSettingsForWindowClose(closing) {
+		t.Fatal("moving projects between windows closed the settings window")
+	}
+	m.arrangingTabs = false
+	other := &frame{m: m, life: lifeOpen}
+	m.frames = []*frame{closing, other}
+	if !m.keepSettingsForWindowClose(closing) {
+		t.Fatal("settings closed while another project window remains open")
+	}
+}
+
 // writeLines writes a file of n numbered lines.
 func writeLines(t *testing.T, path string, n int) {
 	t.Helper()
@@ -295,16 +360,75 @@ func TestProjectWords(t *testing.T) {
 // are the same, and labels names the same alike.
 func TestRailLabels(t *testing.T) {
 	for _, tc := range []struct{ names, want []string }{
-		{[]string{"fiveleaf", "my-app", "go"}, []string{"Fi", "MA", "Go"}},
+		{[]string{"fiveleaf", "my-app", "go"}, []string{"F", "M", "G"}},
 		{[]string{"Downloads", "Documents", "Desktop"}, []string{"Dw", "Dc", "De"}},
 		{[]string{"Downloads", "Downloads", "Desktop"}, []string{"Do", "Do", "De"}},
 		{[]string{"Downloads", "Documents", "Downloads"}, []string{"Dw", "Dc", "Dw"}},
 		{[]string{"app", "apps"}, []string{"Ap", "As"}},
 		{[]string{"my-app", "my-api"}, []string{"Mp", "Mi"}},
-		{[]string{"x", "", "下载"}, []string{"X", "?", "下载"}},
+		{[]string{"x", "", "下载"}, []string{"X", "?", "下"}},
+		{[]string{"🚀ship", "🎉party"}, []string{"🚀", "🎉"}},
 	} {
 		if got := railLabels(tc.names); !slices.Equal(got, tc.want) {
 			t.Errorf("%q: %q, want %q", tc.names, got, tc.want)
+		}
+	}
+}
+
+func TestRailAutoLabel(t *testing.T) {
+	for name, want := range map[string]string{
+		"fiveleaf": "F", "my-app": "M", "FiveLeaf": "F", "1project": "1",
+		"下载": "下", "🚀ship": "🚀", "": "?",
+	} {
+		if got, _ := railAutoLabel(name); got != want {
+			t.Errorf("%q: %q, want %q", name, got, want)
+		}
+	}
+}
+
+func TestRailProjectColorStaysWithTheFolder(t *testing.T) {
+	dirs := []string{"/work/fiveleaf", "/work/miora", "/work/backend", "/work/magpie", "/work/wemeet", "/work/pibot"}
+	f := &frame{}
+	for _, dir := range dirs {
+		a := newApp(&fakeHost{}, settings.Default(), settings.Default().NewWindow())
+		a.root = dir
+		t.Cleanup(a.shutdown)
+		f.tabs = append(f.tabs, &desktop{a: a})
+	}
+	p := darkPalette()
+	first := f.railTileColors(p)
+	seen := map[ui.Color]bool{}
+	for _, col := range first {
+		if seen[col] {
+			t.Fatalf("two projects share a color: %v", first)
+		}
+		seen[col] = true
+	}
+	slices.Reverse(f.tabs)
+	after := f.railTileColors(p)
+	for _, dir := range dirs {
+		if got := after[dir]; got != first[dir] {
+			t.Errorf("%q changed color after reordering: %v, was %v", dir, got, first[dir])
+		}
+	}
+	if contrast(railContrastInk(first[dirs[0]]), first[dirs[0]]) < 4.5 {
+		t.Errorf("selected ink is not legible on %v", first[dirs[0]])
+	}
+}
+
+func TestRailBadgeContrast(test *testing.T) {
+	for _, colors := range []*palette{lightPalette(), darkPalette()} {
+		for _, tint := range railProjectColors(colors) {
+			for _, emphasis := range []float32{0, 1} {
+				for _, heat := range []float32{0, 1} {
+					for _, custom := range []bool{false, true} {
+						badge := projectBadge(colors, tint, emphasis, heat, custom)
+						if min(contrast(badge.ink, badge.light), contrast(badge.ink, badge.shade)) < 4.5 {
+							test.Errorf("low contrast project badge %+v on dark=%v", badge, colors.dark)
+						}
+					}
+				}
+			}
 		}
 	}
 }
@@ -638,15 +762,17 @@ func TestRailDragsSquares(t *testing.T) {
 	}
 	order := func() []*desktop { return slices.Clone(f.tabs) }
 	alpha, _ := tt.Find("railalpha")
-	beta, _ := tt.Find("railbeta")
 	if err := railDragTo(tt, "railbeta", alpha.X+alpha.W/2, alpha.Y+alpha.H/2); err != nil {
 		t.Fatal(err)
 	}
 	if got := order(); !slices.Equal(got, []*desktop{hs[1], hs[0], hs[2]}) {
 		t.Fatalf("dropped on the first: %v, want the second before it", got)
 	}
-	// Below the squares, on the rail itself.
-	if err := railDragTo(tt, "railbeta", beta.X+beta.W/2, 600); err != nil {
+	add, ok := tt.Find(locales.CmdFileOpenFolder())
+	if !ok {
+		t.Fatal("no button that opens another folder on the rail")
+	}
+	if err := railDragTo(tt, "railbeta", add.X+add.W/2, add.Y+add.H/2); err != nil {
 		t.Fatal(err)
 	}
 	if got := order(); !slices.Equal(got, []*desktop{hs[0], hs[2], hs[1]}) {
@@ -763,7 +889,6 @@ func TestRailMarksAttention(t *testing.T) {
 	if hs[1].a.alert == "" {
 		t.Fatal("the mark of a project out of sight went")
 	}
-	railAwake(t, tt)
 	r, _ := tt.Find(filepath.Base(other))
 	tt.Move(r.X+r.W/2, r.Y+r.H/2)
 	tt.Advance(800 * time.Millisecond)
@@ -796,7 +921,6 @@ func TestRailTipsWork(t *testing.T) {
 		hs[1].a.alert, hs[1].a.alertState = "codex: Done", terminal.StatusDone
 	})
 	step(tt)
-	railAwake(t, tt)
 	r, _ := tt.Find(filepath.Base(other))
 	tt.Move(r.X+r.W/2, r.Y+r.H/2)
 	tt.Advance(800 * time.Millisecond)

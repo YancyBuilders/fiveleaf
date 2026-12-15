@@ -78,6 +78,7 @@ type Client struct {
 	stdin   io.WriteCloser
 	stdout  io.ReadCloser
 	root    string
+	locale  string
 	handler Handler
 	ctx     context.Context
 	cancel  context.CancelFunc
@@ -122,7 +123,7 @@ func Start(ctx context.Context, config Config, cwd string, handler Handler) (*Cl
 		return nil, errors.New("ACP workspace must be an existing directory")
 	}
 	life, cancel := context.WithCancel(ctx)
-	c := &Client{root: root, handler: handler, ctx: life, cancel: cancel,
+	c := &Client{root: root, locale: config.Locale, handler: handler, ctx: life, cancel: cancel,
 		done: make(chan struct{}), sessions: make(map[string]*sessionState), pendingChildren: make(map[string][]Update)}
 	c.cmd = exec.Command(config.Command, config.Args...)
 	c.cmd.Dir = root
@@ -333,6 +334,9 @@ func (c *Client) initialize(ctx context.Context, capabilities sdk.ClientCapabili
 			"auth":      capabilities.Auth,
 		},
 	}
+	if c.locale != "" {
+		params["locale"] = c.locale
+	}
 	result, err := request[InitializeResult](c, ctx, "initialize", params)
 	if err != nil {
 		return result, err
@@ -527,6 +531,7 @@ func (c *Client) openSession(ctx context.Context, previousID, method string, nee
 		state.currentMode = string(result.Modes.CurrentModeId)
 		for _, mode := range result.Modes.AvailableModes {
 			choice := ModeChoice{ID: string(mode.Id), Name: mode.Name}
+			choice.Group, _ = mode.Meta["group"].(string)
 			if mode.Description != nil {
 				choice.Description = *mode.Description
 			}
@@ -565,6 +570,7 @@ func (c *Client) PromptWithIdleTimeout(ctx context.Context, sessionID string, bl
 // Callbacks run before PromptWithStop returns. They must not block or call ACP
 // methods, since Written runs while the SDK holds its write lock.
 type PromptEvents struct {
+	Team    *bool
 	Written func()
 	Idle    func()
 }
@@ -585,6 +591,9 @@ func (c *Client) PromptWithStop(ctx context.Context, sessionID string, blocks []
 	stop := &stoppablePrompt{ctx: ctx, cancel: cancel, idle: idle, written: make(chan struct{})}
 	if events != nil {
 		stop.events = *events
+		if events.Team != nil {
+			params.Meta = map[string]any{"fiveleafTeam": *events.Team}
+		}
 	}
 	c.mu.Lock()
 	session.promptStop = stop

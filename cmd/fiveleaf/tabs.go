@@ -2,6 +2,7 @@ package main
 
 import (
 	"slices"
+	"strconv"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -11,12 +12,59 @@ import (
 )
 
 const (
-	tabHeight    = 26
+	tabHeight    = 28
 	tabTitleMaxW = 180
 )
 
 // crossFade is how a tab's cross comes and goes with the pointer.
 var crossFade = ui.ElementTransition{Duration: motionTap, Enter: &ui.Motion{}, Exit: &ui.Motion{}}
+
+func tabCaption(tab *colTab, seen map[string]int) string {
+	title := tab.name()
+	if tab.tool != nil && tab.tool.chat != nil {
+		seen[title]++
+		if seen[title] > 1 {
+			return title + " " + strconv.Itoa(seen[title])
+		}
+	}
+	return title
+}
+
+func (a *app) searchOpenTabs() {
+	var tabs []*colTab
+	var items []pickItem
+	for _, col := range a.cols {
+		seen := make(map[string]int)
+		for _, tab := range col.tabs {
+			item := pickItem{Label: tabCaption(tab, seen)}
+			switch {
+			case tab.tool != nil && tab.tool.chat != nil:
+				chat := tab.tool.chat
+				item.Description, item.icon, _ = chat.taskState().mark(a.pal)
+				if chat.provider != "" {
+					item.Description = chat.provider + " · " + item.Description
+				}
+				if chat.taskState() == agentTaskIdle {
+					item.icon = findChatProvider(chat.provider, a.agentProviders()).chatMark(a.pal)
+				}
+			case tab.term == nil && tab.tool == nil && tab.path() != "":
+				item.Description, item.icon = a.relOrPath(tab.path()), iconFile
+			}
+			if tab == a.activeTab() {
+				item.icon = iconCheck
+			}
+			tabs = append(tabs, tab)
+			items = append(items, item)
+		}
+	}
+	a.openPluginPicker(items, locales.TabSearchOpen(), func(choice int) {
+		if choice >= 0 && choice < len(tabs) {
+			if col, index := a.locate(tabs[choice]); col != nil {
+				a.activate(col, index, true)
+			}
+		}
+	})
+}
 
 // tabWheelGlide is how a notch of the wheel scrolls the tabs, as it scrolls
 // a container elsewhere; tabWheelLand is a touchpad's move, which already
@@ -30,6 +78,7 @@ var (
 // cross closes it, and a dot marks unsaved changes. A tab is dragged
 // along the strip, or to another column, and dropped where it goes.
 func (a *app) tabStrip(c *ui.Context, col *column) {
+	col.gatherTabGroups()
 	p := a.pal
 	m := p.metricsOr()
 	material := materialOf(c)
@@ -60,8 +109,9 @@ func (a *app) tabStrip(c *ui.Context, col *column) {
 	}
 	ui.Row(c).Height(tabStripH).Background(windowBackground(c, a.settings.WindowOpacity, p.strip)).AlignItems(ui.Center).
 		ContextMenu(func(m *ui.Menu) { a.columnLockMenu(m, col) }).Children(func() {
+		windowWidth, _ := c.Size()
 		strip := ui.ScrollHorizontal(c.Key("tabs")).TrackScroll(&col.tabScroll).
-			Grow(1).Height(tabStripH).Margin(0, m.inset).ScrollbarInsets(0, 0, 0, 0)
+			Grow(1).Height(tabStripH).Margin(0, m.inset).ScrollbarInsets(0, windowWidth)
 		strip = strip.HandleInput(func(ev ui.InputEvent) bool { return a.tabWheel(col, ev) })
 		viewport := strip.LayoutBounds().W
 		narrowed := viewport > 0 && viewport < col.tabViewport
@@ -72,34 +122,57 @@ func (a *app) tabStrip(c *ui.Context, col *column) {
 		atEnd = atEnd || strip.FileDragOver()
 		strip.Children(func() {
 			ui.Row(c).Height(tabStripH).AlignItems(ui.Center).Children(func() {
+				seen := make(map[string]int)
 				for i, t := range col.tabs {
+					caption := tabCaption(t, seen)
+					group := t.group
+					first := group != nil && (i == 0 || col.tabs[i-1].group != group)
+					if group != nil && group.collapsed && !first && i != col.active {
+						continue
+					}
 					var gapOver bool
 					var insertLeft float32
-					if i > 0 {
+					if i > 0 && (group == nil || first) {
 						// The space between tabs inserts before the next tab too.
 						gap := ui.Box(c.Key(struct{ gap int }{t.id})).Size(m.gap, tabStripH).Shrink(0)
+						if group == nil && col.tabs[i-1].group == nil && col.active != i && col.active != i-1 {
+							gap.AlignItems(ui.Center).Justify(ui.Center).Children(func() {
+								ui.Box(c).Size(1, 14).Background(p.border.Alpha(0.65)).PassThrough()
+							})
+						}
 						drop(gap, t)
 						_, gapOver = a.dragOver(gap)
 						gapOver = gapOver || gap.FileDragOver()
 						insertLeft = -m.gap/2 - 1
 					}
 					active := i == col.active
+					if first {
+						end := i + 1
+						for end < len(col.tabs) && col.tabs[end].group == group {
+							end++
+						}
+						a.tabGroupHeader(c, col, group, end-i)
+						if group.collapsed && !active {
+							continue
+						}
+					}
 					tip := locales.TabTerminal()
 					switch {
 					case t.isTask():
 						tip = locales.MenuTasks() + " · " + t.term.task.resolved.Task.Label
 					case t.tool != nil:
-						tip = t.name()
+						tip = caption
 					case t.term == nil:
 						tip = a.relOrPath(t.path())
 					}
 					// Reserve the border in every state so choosing a tab never
 					// moves its title, close button or neighbours.
-					tab := ui.ButtonBase(c.Key(t.id)).Height(tabHeight).Padding(0, m.gap, 0, m.pad).Gap(m.gap).
-						AlignItems(ui.Center).Radius(m.radius).Border(1, ui.Transparent).
-						Label(t.name()).Role(ui.RoleTab).Selected(active).
+					tab := ui.ButtonBase(c.Key(t.id)).Height(tabHeight).Padding(0, m.gap/2, 0, m.pad*0.75).Gap(m.gap*0.75).
+						AlignItems(ui.Center).Radius(min(m.radius, 7)).Border(1, ui.Transparent).
+						Label(caption).Role(ui.RoleTab).Selected(active).
 						Transition(tabMotion)
 					chatTab := t.tool != nil && t.tool.chat != nil
+					chatHeading := chatTab && group == nil && len(col.tabs) == 1 && viewport >= 520
 					compactChat := chatTab && viewport > 0 && viewport < 3*m.control
 					if chatTab && viewport > 0 {
 						tab.MaxWidth(viewport)
@@ -107,7 +180,9 @@ func (a *app) tabStrip(c *ui.Context, col *column) {
 					if compactChat {
 						tab.Padding(0, m.gap).Gap(m.gap / 2)
 					}
-					a.dragTab(tab, t)
+					if group == nil || !group.agent {
+						a.dragTab(tab, t)
+					}
 					// The middle button closes the tab, as in a browser.
 					box := tab.LayoutBounds()
 					tab = tab.HandleInput(func(ev ui.InputEvent) bool {
@@ -122,16 +197,29 @@ func (a *app) tabStrip(c *ui.Context, col *column) {
 					hovered := tab.Hovered()
 					under := p.strip
 					switch {
+					case group != nil:
+						last := group.collapsed || i+1 == len(col.tabs) || col.tabs[i+1].group != group
+						divider := !last && col.active != i+1
+						under = group.surface(p)
+						if active {
+							under = p.editor
+						}
+						tab.Height(tabStripH).Padding(0, 12, 0, 14).Radius(0).Draw(func(painter *ui.Painter, bounds ui.Rect) {
+							group.paint(painter, bounds, p, active, false, last, divider, hovered)
+						})
+					case chatHeading:
+						under = p.strip
+						tab.Background(ui.Transparent).BorderColor(ui.Transparent)
 					case active:
 						under = p.active.Over(p.strip)
-						border := p.border.Alpha(0.5)
+						border := p.border.Alpha(0.2)
 						if focused {
-							border = p.border
+							border = p.accent.Alpha(0.16)
 						}
 						if material.mica() {
 							material.glassCard(tab, p, m.radius)
 							if focused {
-								tab.BorderColor(p.accent.Mix(p.muted, 0.52).Alpha(0.55))
+								tab.BorderColor(p.accent.Alpha(0.3))
 							}
 						} else {
 							tab.Background(under).BorderColor(border)
@@ -156,6 +244,9 @@ func (a *app) tabStrip(c *ui.Context, col *column) {
 					}
 					tab.ContextMenu(func(m *ui.Menu) { a.tabMenu(m, col, t, &closing) })
 					tab.Children(func() {
+						if group != nil && group.agent {
+							tip += "\n" + locales.TabGroupReadOnly(group.name)
+						}
 						if over {
 							// Where the tab dragged goes: before this one.
 							ui.Box(c).Absolute().Top(0).Bottom(0).Left(insertLeft).Width(2).Radius(1).Background(p.accent)
@@ -166,7 +257,10 @@ func (a *app) tabStrip(c *ui.Context, col *column) {
 							a.tabStripIcon(c, t, under)
 							tab.Tooltip(tip)
 						}
-						name := ui.Text(c, t.name()).FontSize(m.textBody).SingleLine().MaxWidth(tabTitleMaxW)
+						name := ui.Text(c, caption).FontSize(m.textBody).SingleLine().MaxWidth(tabTitleMaxW)
+						if chatHeading {
+							name.FontSize(16).FontWeight(600).MaxWidth(viewport - 100).Ellipsis("…")
+						}
 						if chatTab {
 							name.MinWidth(0).Shrink(1).Hidden(compactChat)
 						}
@@ -177,7 +271,7 @@ func (a *app) tabStrip(c *ui.Context, col *column) {
 						switch {
 						case t.ed != nil && t.ed.diskGone, t.view != nil && t.view.diskGone:
 							name.TextColor(p.dangerFg).Strikethrough()
-						case active:
+						case active || group != nil:
 							// In color alone: a heavier weight would widen the tab
 							// and move those after it.
 							name.TextColor(p.text)
@@ -186,6 +280,8 @@ func (a *app) tabStrip(c *ui.Context, col *column) {
 						}
 						if chatTab {
 							a.chatTabStatus(c, t.tool.chat, under)
+						} else if group != nil && group.agent {
+							ui.Icon(c.Key("agent-read-only"), iconLock).FontSize(12).TextColor(p.muted).Shrink(0)
 						}
 						// The dot of unsaved changes turns into the cross under the
 						// pointer.
@@ -198,7 +294,7 @@ func (a *app) tabStrip(c *ui.Context, col *column) {
 							switch {
 							case t.ed != nil && t.ed.dirty() && !x.Hovered():
 								ui.Box(c.Key("dot")).Size(8, 8).Radius(4).Background(p.text.Alpha(0.7)).Transition(dotPop)
-							case active || hovered || x.Hovered():
+							case group != nil || active || hovered || x.Hovered():
 								ui.Icon(c.Key("x"), iconX).FontSize(13).TextColor(p.muted).Transition(crossFade)
 							}
 						})
@@ -213,6 +309,11 @@ func (a *app) tabStrip(c *ui.Context, col *column) {
 			})
 		})
 		ui.Row(c).Padding(0, 6, 0, 4).Children(func() {
+			if len(col.tabs) > 1 || len(a.cols) > 1 {
+				if a.iconButton(c.Key("search-tabs"), iconChevronDown, locales.TabSearchOpen(), false).KeepFocus().Clicked() {
+					a.post(a.searchOpenTabs)
+				}
+			}
 			a.chatTabActions(c, col.tab())
 			if col.locked {
 				if a.iconButton(c, iconLock, locales.UnlockColumn(), true).Clicked() {
@@ -245,6 +346,8 @@ func (a *app) tabStripIcon(c *ui.Context, tab *colTab, under ui.Color) {
 	var icon *ui.SVG
 	var tint ui.Color
 	switch {
+	case tab.group != nil && tab.group.agent:
+		icon, tint = a.fileIcon(tab.name())
 	case tab.isTask():
 		icon, tint = iconClipboardList, p.muted
 	case tab.term != nil:
@@ -345,6 +448,13 @@ func (a *app) tabMenu(m *ui.Menu, col *column, t *colTab, closing **colTab) {
 	if m.Item(locales.TabCloseAll()).Chosen() {
 		a.post(func() { a.closeTabs(slices.Clone(col.tabs), nil, nil) })
 	}
+	if t.group != nil && t.group.agent {
+		m.Separator()
+		a.tabGroupMenu(m, col, t.group)
+		return
+	}
+	m.Separator()
+	a.tabMembershipMenu(m, col, t)
 	m.Separator()
 	a.pluginMenuItems(m, "tab/context", t.path())
 	a.columnLockMenu(m, col)
