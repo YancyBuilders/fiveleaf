@@ -36,6 +36,7 @@ jobs:
         run: |
           files="$(gofmt -l .)"
           test -z "$files" || { echo "::error::not formatted with gofmt:"; echo "$files"; exit 1; }
+          grep -q 'GOFLAGS: -tags=fiveleaf_agents' .github/workflows/release.yml
       - run: go tool staticcheck ./...
       - run: sh scripts/test-homebrew.sh
 

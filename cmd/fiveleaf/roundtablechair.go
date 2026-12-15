@@ -92,7 +92,7 @@ func (w *roundtableWindow) chairBotPicker(c *ui.Context, choices []meetingSpeake
 	labels, ids, selected := chairBotOptions(choices, w.createChairBot)
 	ui.Row(c.Key("chair-bot")).FillWidth().AlignItems(ui.Center).Gap(12).Children(func() {
 		ui.Text(c, locales.RoundtableChairBot()).FontSize(13).FontWeight(600).TextColor(w.pal.text)
-		if ui.Select(c.Key("bot"), &selected, labels).Label(locales.RoundtableChairBot()+" · "+selected).Grow(1).MinWidth(0).Height(32).Radius(8).Changed() {
+		if ui.Select(c.Key("bot"), &selected, labels).Label(locales.RoundtableChairBot() + " · " + selected).Grow(1).MinWidth(0).Height(32).Radius(8).Changed() {
 			if index := slices.Index(labels, selected); index >= 0 {
 				w.createChairBot = ids[index]
 				delete(w.selected, w.createChairBot)

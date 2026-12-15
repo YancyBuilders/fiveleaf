@@ -3,6 +3,10 @@
 The update window shows the section of the version it offers. Every release
 needs a `## <version>` section here, or its build fails.
 
+## Unreleased
+
+- Release builds include Agent capabilities again.
+
 ## 0.1.5
 
 - Agent workspace tabs now read **Chat**, **Collaboration log**, **Activity** and **Usage details**.
