@@ -3,7 +3,7 @@
 The update window shows the section of the version it offers. Every release
 needs a `## <version>` section here, or its build fails.
 
-## Unreleased
+## 0.1.5
 
 - Agent workspace tabs now read **Chat**, **Collaboration log**, **Activity** and **Usage details**.
 - Built-in Bots keep one shared prompt across chat and collaboration, with clearer goals, evidence and handoff rules.
