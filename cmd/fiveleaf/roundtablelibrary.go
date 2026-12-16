@@ -8,7 +8,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"unicode/utf8"
 
 	"fiveleaf/internal/bg"
 	"fiveleaf/internal/roundtable"
@@ -41,7 +40,7 @@ func (w *roundtableWindow) newGroup() {
 	}
 	w.viewGeneration++
 	w.closeDrawer()
-	w.creating, w.topic, w.brief, w.err = true, "", "", ""
+	w.creating, w.topic, w.err = true, "", ""
 	w.templateBrief = ""
 	w.showSpecialists = false
 	w.welcome, w.templateWelcome = "", ""
@@ -49,10 +48,10 @@ func (w *roundtableWindow) newGroup() {
 	w.createHumanChair = false
 	w.createChairBot = w.a.settings.RoundtableChairBot
 	w.announcement = w.a.settings.RoundtableAnnouncement
-	w.autoRoundLimit = roundtable.DefaultAutoRoundLimit
-	if limit := w.a.settings.RoundtableAutoRoundLimit; limit > 0 && limit <= roundtable.MaxAutoRoundLimit {
-		w.autoRoundLimit = limit
-	}
+	w.autoRoundLimit = roundtable.UnlimitedAutoRounds
+	w.inviteQuery = ""
+	w.createAgents = nil
+	w.assignedAgents = map[string]string{}
 	w.focusTopic = true
 	w.selected = map[string]roundtable.Participant{}
 	w.playbook = nil
@@ -238,8 +237,16 @@ func stableRoleForMember(id string) string {
 	return id
 }
 
+func (w *roundtableWindow) groupTitle() string {
+	line, _, _ := strings.Cut(strings.TrimSpace(w.topic), "\n")
+	title := []rune(strings.Join(strings.Fields(line), " "))
+	return string(title[:min(roundtable.MaxTopicRunes, len(title))])
+}
+
 func (w *roundtableWindow) createGroup() {
-	choices := w.creationChoices(w.a.meetingInvitations())
+	choices := w.a.meetingInvitations()
+	agents := w.availableAgents(choices)
+	choices = w.creationChoices(choices)
 	members := w.invitations(choices)
 	if len(w.selected) != 0 && (len(members) == 0 || len(members) < seatCount(w.selected)) {
 		w.err = locales.RoundtableTargetUnavailable()
@@ -249,7 +256,7 @@ func (w *roundtableWindow) createGroup() {
 		w.err = locales.RoundtableInvitationsUnavailable()
 		return
 	}
-	if !w.validInvitations(members) {
+	if !w.validInvitations(members) || !w.assignBots(members, choices, agents) {
 		w.err = locales.RoundtableTargetUnavailable()
 		return
 	}
@@ -267,7 +274,7 @@ func (w *roundtableWindow) createGroup() {
 			return
 		}
 	}
-	group, err := lib.CreateWithSnapshot(w.topic, w.announcement, w.welcome, w.autoRoundLimit, members, bindings, w.createHumanChair, book)
+	group, err := lib.CreateWithSnapshot(w.groupTitle(), w.announcement, w.welcome, w.autoRoundLimit, members, bindings, w.createHumanChair, book)
 	if err == nil {
 		w.a.readSessionsNow()
 		var meeting *agentMeeting
@@ -336,6 +343,10 @@ func (w *roundtableWindow) createView(c *ui.Context) {
 	ui.Row(c.Key("create-header")).Height(54).FillWidth().Shrink(0).AlignItems(ui.Center).Gap(10).Padding(0, 16).BorderWidth(0, 0, 1, 0).BorderColor(p.border).Children(func() {
 		ui.Icon(c, iconMessageText).FontSize(19).TextColor(p.accent)
 		ui.Text(c, locales.RoundtableNew()).FontSize(15).FontWeight(600).TextColor(p.text).SingleLine().Grow(1).MinWidth(0)
+		w.templatePicker(c, w.a.meetingInvitations())
+		if text := w.generatedAnnouncement(); text != "" && text != w.announcement && actionButton(c.Key("generate-announcement"), locales.RoundtableAnnouncementGenerate(), iconSparkles).Clicked() {
+			w.announcement = text
+		}
 		if w.meeting != nil && ui.Button(c, locales.ButtonCancel()).Clicked() {
 			w.enter(w.meeting)
 		}
@@ -348,133 +359,15 @@ func (w *roundtableWindow) createView(c *ui.Context) {
 func (w *roundtableWindow) inviteForm(c *ui.Context) {
 	p := w.pal
 	choices := w.a.meetingInvitations()
-	if host := slices.IndexFunc(choices, func(s meetingSpeaker) bool { return s.ID == roundtable.ModeratorID }); host > 0 {
-		first := choices[host]
-		copy(choices[1:host+1], choices[:host])
-		choices[0] = first
-	}
-	for id := range w.selected {
-		if !slices.ContainsFunc(choices, func(speaker meetingSpeaker) bool { return speaker.ID == id }) {
-			delete(w.selected, id)
-			w.err = locales.RoundtableTargetUnavailable()
-		}
-	}
-	ui.Column(c.Key("invite-form")).Fill().MaxWidth(760).Gap(14).Children(func() {
-		ui.Row(c.Key("topic-heading")).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(8).Children(func() {
-			label := ui.Text(c, locales.RoundtableTopic()).FontSize(13).FontWeight(600).TextColor(p.text).Grow(1).MinWidth(0)
-			if label.Clicked() {
-				w.focusTopic = true
-			}
-			w.templatePicker(c, choices)
-		})
-		ui.Column(c.Key("task")).FillWidth().Border(1, p.border).Radius(10).Padding(5).Children(func() {
-			input := ui.TextInput(c.Key("topic"), &w.topic).FillWidth().Height(36).Border(0, p.border).FontSize(15).FontWeight(600).Label(locales.RoundtableTopic()).Placeholder(locales.RoundtableTopicExample())
-			if w.focusTopic {
-				input.Focus()
-				w.focusTopic = false
-			}
-			ui.TextArea(c.Key("brief"), &w.brief).FillWidth().Height(52).Border(0, p.border).FontSize(13).Label(locales.RoundtableBrief()).Placeholder(locales.RoundtableBrief())
-		})
-		ui.Row(c.Key("meeting-settings")).FillWidth().Wrap().AlignItems(ui.Center).Gap(8).Children(func() {
-			ui.Column(c).Grow(1).Children(func() { w.createHumanChair, _ = w.chairPicker(c, w.createHumanChair, false) })
-			generate := w.generatedAnnouncement()
-			if generate != "" && w.announcement != generate &&
-				actionButton(c.Key("generate-announcement"), locales.RoundtableAnnouncementGenerate(), iconSparkles).Clicked() {
-				w.announcement = generate
-			}
-			ui.Text(c, locales.RoundtableAutoRoundLimit()).FontSize(12).TextColor(p.muted).SingleLine()
-			ui.Text(c, strconv.Itoa(w.autoRoundLimit)).FontSize(14).FontWeight(600).TextColor(p.text)
-			limit := float64(w.autoRoundLimit)
-			if ui.Stepper(c, &limit, 1, roundtable.MaxAutoRoundLimit, 1).Label(locales.RoundtableAutoRoundLimit()).Changed() {
-				w.autoRoundLimit = int(limit)
-			}
-		})
-		if !w.createHumanChair {
-			w.chairBotPicker(c, choices)
-			choices = w.creationChoices(choices)
-		}
-		inviteLimit := roundtable.MaxMembers
-		if !w.createHumanChair {
-			inviteLimit--
-		}
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(12).Children(func() {
-			ui.Text(c, locales.RoundtableInvite()).FontSize(15).FontWeight(600).TextColor(p.text)
-			ui.Text(c, locales.RoundtableSelection(len(w.invitations(choices)))).FontSize(12).TextColor(p.muted).Grow(1)
-			searchInput(c.Key("invite-search"), &w.inviteQuery, locales.CmdEditFind(), iconSearch).Width(160).MaxWidthPercent(40).Height(30)
-		})
-		query := strings.ToLower(strings.TrimSpace(w.inviteQuery))
+	agents := w.availableAgents(choices)
+	form := ui.Column(c.Key("invite-form")).Fill().MaxWidth(1004).Gap(12)
+	form.Children(func() {
 		ui.Scroll(c.Key("invite-list")).TrackScroll(&w.inviteScroll).Grow(1).MinHeight(0).FillWidth().Children(func() {
-			ui.Column(c).Gap(2).FillWidth().Children(func() {
-				section := -1
-				for _, choice := range choices {
-					if query != "" && !strings.Contains(strings.ToLower(choice.Name+" "+choice.detail()), query) {
-						continue
-					}
-					kind := invitationSection(choice)
-					if kind != section {
-						section = kind
-						if kind == inviteSpecialists {
-							icon := iconChevronRight
-							if w.showSpecialists {
-								icon = iconChevronDown
-							}
-							if actionButton(c.Key("specialists"), locales.RoomSpecialists(), icon).Clicked() {
-								w.showSpecialists = !w.showSpecialists
-							}
-						} else if kind != inviteChair {
-							title := [...]string{inviteCore: locales.RoomCommon(), inviteCustom: locales.RoomCustom(), inviteDirect: locales.RoomDirect()}
-							ui.Text(c, title[kind]).FontSize(11).FontWeight(600).TextColor(p.muted).Padding(8, 8, 4, 8)
-						}
-					}
-					ref, selected := w.invitation(choice)
-					if kind == inviteSpecialists && !selected && !w.showSpecialists && query == "" {
-						continue
-					}
-					host := choice.ID == roundtable.ModeratorID
-					valid := choice.problem == "" && (!selected || ref.Provider == choice.Provider)
-					disabled := host || !selected && (!valid || seatCount(w.selected) >= inviteLimit)
-					row := ui.ButtonBase(c.Key(choice.ID)).Role(ui.RoleCheckBox).Checked(selected).Label(choice.Name).Description(choice.detail()).Disabled(disabled).
-						FillWidth().MinHeight(48).BorderWidth(0, 0, 1, 0).BorderColor(p.border).Padding(0, 9).AlignItems(ui.Center).Gap(10)
-					ink := p.text
-					if selected {
-						row.Background(p.accent.Alpha(0.10))
-					}
-					if !valid {
-						ink = p.muted
-					} else if !disabled {
-						row.Cursor(ui.CursorPointer)
-					}
-					if row.Hovered() || row.FocusVisible() {
-						row.Background(p.hover)
-					}
-					row.Children(func() {
-						color := meetingInk(p, choice)
-						ui.Box(c).Size(28, 28).Radius(8).Center().Background(color.Alpha(0.10)).Shrink(0).Children(func() {
-							ui.Icon(c, cmp.Or(choice.icon, iconSparkles)).FontSize(15).TextColor(color)
-						})
-						ui.Text(c, choice.Name).FontSize(13).SingleLine().MinWidth(0).Grow(1).TextColor(ink)
-						if role, ok := roundtable.LookupRoleExact(stableRoleForMember(choice.ID)); ok && role.Identity != "" && row.Bounds().W >= 480 {
-							ui.Text(c, role.Identity).WidthPercent(40).SingleLine().Ellipsis("…").Tooltip(role.Identity).FontSize(11).TextColor(p.muted)
-						}
-						detail := choice.detail()
-						if host && selected {
-							detail = locales.RoundtableAutoJoined()
-						}
-						ui.Text(c, detail).FontSize(11).SingleLine().WidthPercent(22).Ellipsis("…").TextColor(p.muted).Tooltip(choice.detail())
-						mark := ui.Box(c).Size(16, 16).Radius(4).Border(1, p.border).Center()
-						if selected {
-							mark.Background(p.accent).Children(func() { ui.Icon(c, iconCheck).FontSize(12).TextColor(p.editor) })
-						}
-					})
-					if !disabled && row.Clicked() {
-						w.playbook = nil
-						if selected {
-							delete(w.selected, choice.ID)
-						} else {
-							w.selected[choice.ID] = choice.Participant
-						}
-					}
-				}
+			ui.Column(c).FillWidth().Gap(14).Padding(10, 18, 10, 4).Children(func() {
+				w.createFields(c, choices)
+				w.agentGrid(c, agents, form.Bounds().W)
+				choices = w.creationChoices(choices)
+				w.botGrid(c, choices, agents, form.Bounds().W)
 			})
 		})
 		if w.err != "" {
@@ -484,10 +377,7 @@ func (w *roundtableWindow) inviteForm(c *ui.Context) {
 			members := w.invitations(choices)
 			validInvitations := w.validInvitations(members)
 			count := len(members)
-			label := ""
-			if w.a.root != "" {
-				label = filepath.Base(w.a.root)
-			}
+			label := locales.RoundtableAssignHint()
 			if count > roundtable.MaxMembers && len(members) != 0 {
 				label = locales.RoundtableSelection(count) + " / " + strconv.Itoa(roundtable.MaxMembers)
 			} else if !w.createHumanChair && (count == 0 || members[0].ID != roundtable.ModeratorID) {
@@ -499,16 +389,17 @@ func (w *roundtableWindow) inviteForm(c *ui.Context) {
 			}
 			if problem := w.unavailableSelection(); problem != "" {
 				label = problem
-			} else if length := utf8.RuneCountInString(w.topic); length > roundtable.MaxTopicRunes {
-				label = locales.RoundtableTopic() + "  " + strconv.Itoa(length) + " / " + strconv.Itoa(roundtable.MaxTopicRunes)
 			}
-			ui.Text(c, label).FontSize(12).TextColor(p.muted).Grow(1).MinWidth(0)
-			invalid := !roundtable.ValidTopic(w.topic) || !validInvitations
+			if len(w.createAgents) == 0 {
+				label = locales.RoundtableAgents()
+			}
+			ui.Text(c, label).FontSize(13).TextColor(p.muted).Grow(1).MinWidth(0)
+			invalid := !roundtable.ValidTopic(w.groupTitle()) || !validInvitations || len(w.createAgents) == 0
 			if ui.Button(c, locales.RoundtableCreate()).Disabled(invalid).Clicked() {
 				w.post(func() {
 					w.createGroup()
 					if !w.creating {
-						w.draft = w.brief
+						w.draft = strings.TrimSpace(w.topic)
 					}
 				})
 			}
@@ -516,7 +407,7 @@ func (w *roundtableWindow) inviteForm(c *ui.Context) {
 				w.post(func() {
 					w.createGroup()
 					if !w.creating && w.meeting != nil {
-						w.draft = cmp.Or(strings.TrimSpace(w.brief), w.meeting.group.Topic)
+						w.draft = cmp.Or(strings.TrimSpace(w.topic), w.meeting.group.Topic)
 						w.send()
 					}
 				})

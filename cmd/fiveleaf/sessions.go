@@ -66,7 +66,12 @@ type sessionsState struct {
 	row   int
 	// rowKey is the key of the session chosen, which the choice stays on
 	// as the sessions are read again and move.
-	rowKey string
+	rowKey                             string
+	activeSeen, activeKey, followedKey string
+	activeRows, activeFilter           sessionsKey
+	manualRow                          int
+	manualKey                          string
+	manualValid                        bool
 	// selection are the sessions Shift and Cmd choose with it, by their
 	// keys, none for the session chosen alone; anchor is the one Shift
 	// chooses from, and cursor the choice they were chosen with, which,
@@ -635,6 +640,9 @@ func (a *app) selectSessionRow(lines []sessionLine, i int, mods ui.Modifiers) {
 	st.row = i
 	st.noteChoice(lines)
 	st.cursor = st.rowKey
+	st.followedKey = ""
+	st.manualValid = false
+	st.activeKey = st.activeSeen
 }
 
 // selectAllSessions chooses every session of lines, the choice staying
@@ -651,6 +659,126 @@ func (a *app) selectAllSessions(lines []sessionLine) {
 	if st.selection.Len() > 0 && st.anchor == "" {
 		st.anchor = st.rowKey
 	}
+}
+
+func (a *app) activeSessionKey() (string, bool) {
+	t := a.activeTab()
+	if t == nil {
+		return "", false
+	}
+	if t.tool != nil && t.tool.chat != nil {
+		chat := t.tool.chat
+		if chat.continuation != nil && chat.continuation.source.ID != "" {
+			return chat.continuation.source.Key(), true
+		}
+		if chat.sessionID != "" {
+			providers := a.agentProviders()
+			for _, s := range a.sessions.sessions {
+				if s.ID == chat.sessionID && sessionProviderID(s.Harness, providers) == chat.provider {
+					return s.Key(), true
+				}
+			}
+		}
+		return "", false
+	}
+	if t.term != nil {
+		if t.term.resumed != "" {
+			return t.term.resumed, true
+		}
+		for lk, live := range a.sessions.running {
+			if live.term != t.term {
+				continue
+			}
+			for _, s := range a.sessions.sessions {
+				if liveKey(s.Harness, s.ID) == lk {
+					return s.Key(), true
+				}
+			}
+		}
+	}
+	return "", false
+}
+
+func (a *app) syncActiveSession(lines []sessionLine) bool {
+	st := &a.sessions
+	key, ok := a.activeSessionKey()
+	if !ok {
+		key = ""
+	}
+	filter := st.rowsKey
+	filter.version = 0
+	if filter != st.activeFilter {
+		st.activeKey = ""
+		st.activeFilter = filter
+	}
+	if st.activeSeen == key {
+		if key == "" && st.followedKey == "" || key != "" && (st.activeKey == key || st.activeRows == st.rowsKey) {
+			return false
+		}
+	}
+	st.activeSeen = key
+	st.activeRows = st.rowsKey
+	if key == "" {
+		st.activeKey = ""
+		if st.followedKey == "" {
+			return false
+		}
+		st.followedKey = ""
+		return a.restoreSessionChoice(lines)
+	}
+	for i, l := range lines {
+		if !l.session() || l.key() != key {
+			continue
+		}
+		st.activeKey = key
+		if st.rowKey == key {
+			return false
+		}
+		if st.followedKey == "" {
+			st.manualRow, st.manualKey, st.manualValid = st.row, st.rowKey, true
+		}
+		st.row = i
+		st.noteChoice(lines)
+		st.followedKey = key
+		return true
+	}
+	st.activeKey = ""
+	if st.followedKey == "" {
+		return false
+	}
+	st.followedKey = ""
+	return a.restoreSessionChoice(lines)
+}
+
+func (a *app) restoreSessionChoice(lines []sessionLine) bool {
+	st := &a.sessions
+	if len(lines) == 0 {
+		return false
+	}
+	target := -1
+	if st.manualValid {
+		if st.manualKey != "" {
+			for i, l := range lines {
+				if l.session() && l.key() == st.manualKey {
+					target = i
+					break
+				}
+			}
+		}
+		if target < 0 {
+			target = sessionAt(lines, min(max(st.manualRow, 0), len(lines)-1))
+		}
+		st.manualValid = false
+	}
+	if target < 0 {
+		target = sessionAt(lines, max(st.row, 0))
+	}
+	if target < 0 || (st.row == target && st.rowKey == lines[target].key()) {
+		return false
+	}
+	st.row = target
+	st.noteChoice(lines)
+	return true
 }
 
 // pickedSessions are the sessions of lines chosen with l, in their order,
@@ -772,6 +900,9 @@ func (a *app) sessionKeys(rows []sessionLine, shortcut func(ui.Modifiers, ui.Key
 	}
 	st.row = to
 	st.noteChoice(rows)
+	st.followedKey = ""
+	st.manualValid = false
+	st.activeKey = st.activeSeen
 	st.showChoice(rows, d)
 }
 
@@ -913,6 +1044,7 @@ func (a *app) sessionsView(c *ui.Context) {
 	}
 	now := c.Now()
 	rows := a.keepChoice(a.sessionLines(a.sessionRows(), now), now)
+	synced := a.syncActiveSession(rows)
 	a.sessionLooks()
 	queryKeys := false
 	ui.Column(c).Padding(4, 12, 6, 12).Gap(8).Children(func() {
@@ -929,6 +1061,7 @@ func (a *app) sessionsView(c *ui.Context) {
 		})
 		if in.Changed() {
 			st.row, st.rowKey = 0, ""
+			st.followedKey, st.manualValid, st.activeKey = "", false, ""
 		}
 		if in.Submitted() && len(rows) > 0 {
 			if i := sessionAt(rows, st.row); i >= 0 {
@@ -1033,6 +1166,9 @@ func (a *app) sessionsView(c *ui.Context) {
 		}
 	}).Grow(1).Padding(0, 6, 8, 6).Gap(sessionRowGap).FocusRing(false) // the choice rings itself
 	st.listH = out.Bounds().H
+	if synced {
+		st.showChoice(rows, 0)
+	}
 	if up || down {
 		a.sessionKeys(rows, func(m ui.Modifiers, k ui.Key) bool {
 			return m == 0 && (k == ui.KeyPageUp && up || k == ui.KeyPageDown && down)
@@ -1072,6 +1208,11 @@ func (a *app) sessionsView(c *ui.Context) {
 	}
 	c.SetTheme(base)
 	if out.Changed() {
+		if st.rowKey != st.followedKey {
+			st.followedKey = ""
+			st.manualValid = false
+			st.activeKey = st.activeSeen
+		}
 		st.noteChoice(rows)
 	}
 	if n := st.selection.Len(); n > 0 {
@@ -1776,6 +1917,8 @@ func (a *app) resumeSession(s agents.Session) {
 // their query.
 func (a *app) showSessions() {
 	a.window.SidebarClosed, a.window.SidebarView = false, "sessions"
+	a.sessions.activeSeen, a.sessions.activeKey = "", ""
+	a.sessions.activeRows, a.sessions.activeFilter = sessionsKey{}, sessionsKey{}
 	a.agent.focusNext = false
 	a.settings.Changed()
 	if window := a.activeRoundtableTab(); window != nil {

@@ -370,7 +370,7 @@ func (r *Room) discussionRoundLocked() int {
 }
 
 func (r *Room) autoRoundLimitLocked() int {
-	if r.archive != nil && r.archive.group.AutoRoundLimit > 0 {
+	if r.archive != nil && r.archive.group.AutoRoundLimit != 0 {
 		return r.archive.group.AutoRoundLimit
 	}
 	if r.roundLimit > 0 {
@@ -782,7 +782,7 @@ func (r *Room) dispatch() {
 		r.dispatchParallelLocked(c, work)
 		return
 	}
-	if c.discussion != nil && c.discussion.playbook == nil && c.discussion.stage == Direct && c.rounds >= c.roundLimit {
+	if c.discussion != nil && c.discussion.playbook == nil && c.discussion.stage == Direct && c.roundLimit > 0 && c.rounds >= c.roundLimit {
 		r.err = ErrRoundLimit.Error()
 		r.stopLocked()
 		r.notifyLocked()

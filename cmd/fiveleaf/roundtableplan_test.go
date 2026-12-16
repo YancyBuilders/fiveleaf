@@ -15,6 +15,7 @@ import (
 	"fiveleaf/internal/roundtable"
 	"fiveleaf/internal/settings"
 	"fiveleaf/locales"
+	"github.com/egoist/mygo/i18n"
 )
 
 func TestRoundtableViewOrderKeepsOldIndexes(t *testing.T) {
@@ -90,8 +91,7 @@ func TestShotRoundtableCreateWithoutAgents(t *testing.T) {
 	h := newRoundtableHarness(t, nil)
 	h.a.settings.AgentServers = map[string]settings.AgentServer{}
 	h.w.newGroup()
-	h.w.topic = "规划本地索引方案"
-	h.w.brief = "比较本地索引和服务端查询的取舍"
+	h.w.topic = "规划本地索引方案\n比较本地索引和服务端查询的取舍"
 	h.w.announcement = "谁协调、谁实现、谁验收，失败交给谁修"
 	h.tt.SetSize(1040, 780)
 	h.tt.SetDark(true)
@@ -118,17 +118,27 @@ func TestShotRoundtableCreateWithAgents(t *testing.T) {
 		t.Skip("SHOTS is not set")
 	}
 	h := newRoundtableHarness(t, nil)
-	h.a.settings.AgentServers["review-agent"] = roundtableTestServer(t, "Review Agent", "acp")
-	h.a.settings.AgentRolePresets = map[string]settings.AgentRoleOverride{
-		"review": {Agent: "review-agent"},
+	previous := i18n.Locale()
+	i18n.SetLocaleFunc(func() string { return "zh-Hans" })
+	t.Cleanup(func() { i18n.SetLocaleFunc(func() string { return previous }) })
+	h.tt.SetLocale("zh-Hans")
+	h.a.settings.AgentServers = map[string]settings.AgentServer{}
+	for _, name := range []string{"Codex", "Claude", "Pi", "OMP"} {
+		h.a.settings.AgentServers[strings.ToLower(name)] = roundtableTestServer(t, name, "acp")
 	}
 	h.w.newGroup()
-	h.w.createHumanChair = true
-	h.w.topic = "规划本地索引方案"
-	h.w.brief = "比较本地索引和服务端查询的取舍"
+	choices := h.a.meetingInvitations()
+	h.w.availableAgents(choices)
+	h.w.removeAgent("omp")
+	for _, choice := range choices {
+		if invitationSection(choice) == inviteCore && len(h.w.selected) < 3 {
+			h.w.selected[choice.ID] = choice.Participant
+		}
+	}
+	h.w.topic = "规划本地索引方案\n比较本地索引和服务端查询的取舍"
 	h.w.announcement = "谁协调、谁实现、谁验收，失败交给谁修"
 	h.tt.SetSize(1040, 900)
-	h.tt.SetDark(true)
+	h.tt.SetDark(false)
 	h.frames()
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)

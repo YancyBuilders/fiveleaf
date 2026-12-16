@@ -15,6 +15,59 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+func TestRoundtableCreateAgentPool(t *testing.T) {
+	t.Setenv("FIVELEAF_DATA_DIR", t.TempDir())
+	h := newRoundtableHarness(t, nil)
+	h.w.newGroup()
+	h.w.topic = "Agent pool"
+	h.frames()
+	const developer = "roundtable:role_engineering_implement_neutral_v1"
+	const reviewer = "roundtable:role_engineering_review_contrarian_v1"
+	for _, choice := range h.a.meetingInvitations() {
+		if choice.ID == developer || choice.ID == reviewer {
+			clickMeetingCreation(t, h, choice.Name)
+		}
+	}
+	pick := func() {
+		clickMeetingCreation(t, h, locales.RoundtableAutomatic())
+		if err := h.tt.ChooseMenuItem("Beta"); err != nil {
+			t.Fatal(err)
+		}
+		h.frames()
+		if h.w.assignedAgents[developer] != "beta" {
+			t.Fatal(h.w.assignedAgents)
+		}
+	}
+	pick()
+	clickMeetingCreation(t, h, locales.AgentChoose()+" · Beta")
+	if len(h.w.assignedAgents) != 0 || h.w.createAgents["beta"] {
+		t.Fatal("removed Agent still assigned")
+	}
+	clickMeetingCreation(t, h, locales.CmdEditSelectAll())
+	clickMeetingCreation(t, h, locales.LogClear())
+	clickMeetingCreation(t, h, locales.RoundtableCreate())
+	if !h.w.creating {
+		t.Fatal("created with empty pool")
+	}
+	clickMeetingCreation(t, h, locales.CmdEditSelectAll())
+	pick()
+	clickMeetingCreation(t, h, locales.RoundtableCreate())
+	if h.w.creating {
+		t.Fatal(h.w.err)
+	}
+	group, err := h.w.meeting.library.Group(h.w.meeting.group.ID)
+	if err != nil || group.AutoRoundLimit != roundtable.UnlimitedAutoRounds {
+		t.Fatal(err, group.AutoRoundLimit)
+	}
+	assigned := map[string]string{}
+	for _, binding := range group.Bindings {
+		assigned[binding.MemberID] = binding.AgentID
+	}
+	if assigned[developer] != "beta" || assigned[reviewer] != "alpha" {
+		t.Fatal(assigned)
+	}
+}
+
 func TestRoundtableCreateRoleHandoffAndResume(t *testing.T) {
 	t.Setenv("FIVELEAF_DATA_DIR", t.TempDir())
 	hs, logPath := agentRoleHarness(t, "roundtable")
@@ -48,21 +101,31 @@ func TestRoundtableCreateRoleHandoffAndResume(t *testing.T) {
 	if h.w.meeting != nil {
 		t.Fatal("created without a topic and invitations")
 	}
-	click(locales.RoundtableTopic())
+	click(locales.RoundtableBrief())
 	h.tt.Type("Release review")
-	click(locales.AgentRoleRoundtableModerator())
-	if !h.tt.HasText(locales.RoundtableAutoJoined()) || !h.tt.HasText(locales.RoundtableSelection(1)) {
+	h.frames()
+	h.w.topic += "\nCheck the rollout plan."
+	h.frames()
+	click(locales.RoundtableChairBot())
+	if err := h.tt.ChooseMenuItem(locales.AgentRoleRoundtableModerator()); err != nil {
+		t.Fatal(err)
+	}
+	h.frames()
+	if h.w.createHumanChair || !h.tt.HasText(locales.RoundtableSelection(0)) {
 		t.Fatal("moderator must stay invited before choosing other roles")
 	}
 	click("Planner")
 	h.frames()
 	click("Reviewer")
 	h.frames()
-	if !h.tt.HasText(locales.RoundtableSelection(3)) {
+	if !h.tt.HasText(locales.RoundtableSelection(2)) {
 		t.Fatal(h.tt.Texts())
 	}
 	click(locales.RoundtableCreate())
 	meeting := h.w.meeting
+	if meeting == nil || h.w.draft != "Release review\nCheck the rollout plan." {
+		t.Fatal("multiline task did not create a group with the full draft")
+	}
 	if meeting == nil || meeting.group.Topic != "Release review" || len(meeting.speakers) != 3 || meeting.speakers[0].ID != roundtable.ModeratorID || h.tt.HasText(locales.AgentRoleTester()) {
 		t.Fatal("the chat roster does not match the invitations", h.tt.Texts())
 	}
@@ -88,7 +151,7 @@ func TestRoundtableCreateRoleHandoffAndResume(t *testing.T) {
 	}
 	h.w.newGroup()
 	h.frames()
-	click(locales.RoundtableTopic())
+	click(locales.RoundtableBrief())
 	h.tt.Type("Next quarter")
 	click("Reviewer")
 	click(locales.RoundtableCreate())

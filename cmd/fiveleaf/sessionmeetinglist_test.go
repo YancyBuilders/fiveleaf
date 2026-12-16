@@ -169,7 +169,7 @@ func TestSessionMeetingListReactivatesWithTab(t *testing.T) {
 	if !hs.tt.Focused(locales.MeetingListFind()) {
 		t.Fatal("opening Sessions should focus the meeting search even while the invitation opens")
 	}
-	window.topic, window.brief = "Draft topic", "Draft brief"
+	window.topic = "Draft topic\nDraft brief"
 	if err := hs.tt.Click(locales.MeetingBackToSessions()); err != nil {
 		t.Fatal(err)
 	}
@@ -188,7 +188,7 @@ func TestSessionMeetingListReactivatesWithTab(t *testing.T) {
 		t.Fatal(err)
 	}
 	hs.settle()
-	if hs.a.activeRoundtableTab() != window || !hs.tt.HasText(locales.MeetingListTitle()) || !window.creating || window.topic != "Draft topic" || window.brief != "Draft brief" {
+	if hs.a.activeRoundtableTab() != window || !hs.tt.HasText(locales.MeetingListTitle()) || !window.creating || window.topic != "Draft topic\nDraft brief" {
 		t.Fatal("reactivating the tab should restore the meeting sidebar and preserve the draft invitation")
 	}
 }

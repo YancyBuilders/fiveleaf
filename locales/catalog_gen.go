@@ -24396,6 +24396,106 @@ func (msgs Messages) RoundtableInvite() string {
 	return Catalog.Format(msgs.locale, "roundtableInvite", nil)
 }
 
+// RoundtableAgents says "Choose Agents"
+// in the language the app shows.
+func RoundtableAgents() string { return In(i18n.Locale()).RoundtableAgents() }
+
+// RoundtableAgents says "Choose Agents"
+// in the language of msgs.
+func (msgs Messages) RoundtableAgents() string {
+	return Catalog.Format(msgs.locale, "roundtableAgents", nil)
+}
+
+// RoundtablePicked says "{count} selected"
+// in the language the app shows.
+func RoundtablePicked(count string) string { return In(i18n.Locale()).RoundtablePicked(count) }
+
+// RoundtablePicked says "{count} selected"
+// in the language of msgs.
+func (msgs Messages) RoundtablePicked(count string) string {
+	return Catalog.Format(msgs.locale, "roundtablePicked", map[string]any{"count": count})
+}
+
+// RoundtableBotHost says "Bot host"
+// in the language the app shows.
+func RoundtableBotHost() string { return In(i18n.Locale()).RoundtableBotHost() }
+
+// RoundtableBotHost says "Bot host"
+// in the language of msgs.
+func (msgs Messages) RoundtableBotHost() string {
+	return Catalog.Format(msgs.locale, "roundtableBotHost", nil)
+}
+
+// RoundtableUnlimited says "Unlimited rounds"
+// in the language the app shows.
+func RoundtableUnlimited() string { return In(i18n.Locale()).RoundtableUnlimited() }
+
+// RoundtableUnlimited says "Unlimited rounds"
+// in the language of msgs.
+func (msgs Messages) RoundtableUnlimited() string {
+	return Catalog.Format(msgs.locale, "roundtableUnlimited", nil)
+}
+
+// RoundtableRounds says "Rounds: {count}"
+// in the language the app shows.
+func RoundtableRounds(count string) string { return In(i18n.Locale()).RoundtableRounds(count) }
+
+// RoundtableRounds says "Rounds: {count}"
+// in the language of msgs.
+func (msgs Messages) RoundtableRounds(count string) string {
+	return Catalog.Format(msgs.locale, "roundtableRounds", map[string]any{"count": count})
+}
+
+// RoundtableExecutionAgent says "Agent"
+// in the language the app shows.
+func RoundtableExecutionAgent() string { return In(i18n.Locale()).RoundtableExecutionAgent() }
+
+// RoundtableExecutionAgent says "Agent"
+// in the language of msgs.
+func (msgs Messages) RoundtableExecutionAgent() string {
+	return Catalog.Format(msgs.locale, "roundtableExecutionAgent", nil)
+}
+
+// RoundtableAutomatic says "Auto-assign"
+// in the language the app shows.
+func RoundtableAutomatic() string { return In(i18n.Locale()).RoundtableAutomatic() }
+
+// RoundtableAutomatic says "Auto-assign"
+// in the language of msgs.
+func (msgs Messages) RoundtableAutomatic() string {
+	return Catalog.Format(msgs.locale, "roundtableAutomatic", nil)
+}
+
+// RoundtableResetAgents says "Auto-assign all"
+// in the language the app shows.
+func RoundtableResetAgents() string { return In(i18n.Locale()).RoundtableResetAgents() }
+
+// RoundtableResetAgents says "Auto-assign all"
+// in the language of msgs.
+func (msgs Messages) RoundtableResetAgents() string {
+	return Catalog.Format(msgs.locale, "roundtableResetAgents", nil)
+}
+
+// RoundtableAssignHint says "Bots are assigned to selected Agents when you create the group."
+// in the language the app shows.
+func RoundtableAssignHint() string { return In(i18n.Locale()).RoundtableAssignHint() }
+
+// RoundtableAssignHint says "Bots are assigned to selected Agents when you create the group."
+// in the language of msgs.
+func (msgs Messages) RoundtableAssignHint() string {
+	return Catalog.Format(msgs.locale, "roundtableAssignHint", nil)
+}
+
+// RoundtableAddBot says "Invite ＋"
+// in the language the app shows.
+func RoundtableAddBot() string { return In(i18n.Locale()).RoundtableAddBot() }
+
+// RoundtableAddBot says "Invite ＋"
+// in the language of msgs.
+func (msgs Messages) RoundtableAddBot() string {
+	return Catalog.Format(msgs.locale, "roundtableAddBot", nil)
+}
+
 // RoundtableInvitationsUnavailable says "Deselect unavailable members or update their Agent bindings."
 // in the language the app shows.
 func RoundtableInvitationsUnavailable() string {
@@ -24508,11 +24608,11 @@ func (msgs Messages) RoundtableStart() string {
 	return Catalog.Format(msgs.locale, "roundtableStart", nil)
 }
 
-// RoundtableBrief says "Question, constraints or expected result (optional)"
+// RoundtableBrief says "What should the group work on? Describe the goal, requirements and expected outcome."
 // in the language the app shows.
 func RoundtableBrief() string { return In(i18n.Locale()).RoundtableBrief() }
 
-// RoundtableBrief says "Question, constraints or expected result (optional)"
+// RoundtableBrief says "What should the group work on? Describe the goal, requirements and expected outcome."
 // in the language of msgs.
 func (msgs Messages) RoundtableBrief() string {
 	return Catalog.Format(msgs.locale, "roundtableBrief", nil)

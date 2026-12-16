@@ -122,6 +122,7 @@ func (w *roundtableWindow) applyMeetingTemplate(template meetingTemplate, choice
 		selected[id] = choices[index].Participant
 	}
 	w.selected = selected
+	clear(w.assignedAgents)
 	w.err = ""
 	if missing {
 		w.err = locales.AgentRoleUnavailable()
@@ -143,9 +144,9 @@ func (w *roundtableWindow) applyMeetingTemplate(template meetingTemplate, choice
 		w.templateAnnouncement = template.announcement()
 		w.announcement = w.templateAnnouncement
 	}
-	if w.brief == w.templateBrief {
+	if strings.TrimSpace(w.topic) == "" || w.topic == w.templateBrief {
 		w.templateBrief = template.brief()
-		w.brief = w.templateBrief
+		w.topic = w.templateBrief
 	}
 	if strings.TrimSpace(w.welcome) == "" || w.welcome == w.templateWelcome {
 		w.templateWelcome = template.welcome()

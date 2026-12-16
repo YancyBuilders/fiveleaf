@@ -1190,3 +1190,145 @@ func TestSessionsReturningRowResumes(t *testing.T) {
 		}
 	}
 }
+
+func TestSessionsHighlightFollowsActiveTab(t *testing.T) {
+	hs := newHarness(t, true)
+	st := sessionsOfToday(t, hs, 4)
+	a := hs.a
+	now := time.Now()
+	for i := range st.sessions {
+		st.sessions[i].Title = "Same title"
+		st.sessions[i].Updated = now.Add(-time.Duration(i) * time.Second)
+	}
+	st.version++
+	hs.settle()
+	sourceA, sourceB := st.sessions[1], st.sessions[3]
+	chatA := &agentChat{provider: "codex", continuation: &sessionContinuation{source: sourceA, loaded: true}, contextMessages: 10}
+	chatB := &agentChat{provider: "codex", continuation: &sessionContinuation{source: sourceB, loaded: true}, contextMessages: 10}
+	a.openChatPage(chatA)
+	hs.settle()
+	if got := chosenID(st); got != sourceA.ID {
+		t.Fatalf("opening a chat highlighted %q, want %q", got, sourceA.ID)
+	}
+	a.openChatPage(chatB)
+	hs.settle()
+	if got := chosenID(st); got != sourceB.ID {
+		t.Fatalf("switching chats highlighted %q, want %q", got, sourceB.ID)
+	}
+	if st.query != "" || st.harness != "" || st.all != 1 {
+		t.Fatalf("following the active tab changed filters: query=%q harness=%q all=%d", st.query, st.harness, st.all)
+	}
+	a.showSessions()
+	hs.settle()
+	col, index := a.chatTab(chatA)
+	a.activate(col, index, false)
+	hs.settle()
+	if got := chosenID(st); got != sourceA.ID {
+		t.Fatalf("switching back to a chat highlighted %q, want %q", got, sourceA.ID)
+	}
+	if !hs.tt.Focused(locales.SessionsFind()) {
+		t.Fatal("following the active tab stole keyboard focus from the search field")
+	}
+}
+
+func TestSessionsHighlightFollowsCloseFallbackAndFocus(t *testing.T) {
+	hs := newHarness(t, true)
+	st := sessionsOfToday(t, hs, 4)
+	a := hs.a
+	sourceA, sourceB := st.sessions[1], st.sessions[3]
+	chatA := &agentChat{provider: "codex", continuation: &sessionContinuation{source: sourceA, loaded: true}, contextMessages: 10}
+	chatB := &agentChat{provider: "codex", continuation: &sessionContinuation{source: sourceB, loaded: true}, contextMessages: 10}
+	a.openChatPage(chatA)
+	a.openChatPage(chatB)
+	hs.settle()
+	col, index := a.chatTab(chatB)
+	tabB := col.tabs[index]
+	a.closeTab(tabB, nil, nil)
+	hs.settle()
+	if got := chosenID(st); got != sourceA.ID {
+		t.Fatalf("closing a chat fell back to %q, want %q", got, sourceA.ID)
+	}
+	a.splitRight()
+	hs.settle()
+	a.openChatPage(chatB)
+	hs.settle()
+	if got := chosenID(st); got != sourceB.ID {
+		t.Fatalf("opening a chat in the new column highlighted %q, want %q", got, sourceB.ID)
+	}
+	a.focusColumnBy(-1)
+	hs.settle()
+	if got := chosenID(st); got != sourceA.ID {
+		t.Fatalf("moving focus to the left chat highlighted %q, want %q", got, sourceA.ID)
+	}
+	a.focusColumnBy(1)
+	hs.settle()
+	if got := chosenID(st); got != sourceB.ID {
+		t.Fatalf("moving focus to the right chat highlighted %q, want %q", got, sourceB.ID)
+	}
+}
+
+func TestSessionsHighlightIgnoresNonSessionTabsAndKeepsManualChoice(t *testing.T) {
+	hs := newHarness(t, true)
+	st := sessionsOfToday(t, hs, 3)
+	a := hs.a
+	source := st.sessions[1]
+	chat := &agentChat{provider: "codex", continuation: &sessionContinuation{source: source, loaded: true}, contextMessages: 10}
+	a.openChatPage(chat)
+	hs.settle()
+	if got := chosenID(st); got != source.ID {
+		t.Fatalf("active chat highlighted %q, want %q", got, source.ID)
+	}
+	if err := hs.tt.Click("fix s2"); err != nil {
+		t.Fatal(err)
+	}
+	hs.settle()
+	if got := chosenID(st); got != "s2" {
+		t.Fatalf("manual choice changed to %q, want s2", got)
+	}
+	a.openFile(hs.path("main.go"), true)
+	hs.settle()
+	if got := chosenID(st); got != "s2" {
+		t.Fatalf("a file tab changed the manual choice to %q, want s2", got)
+	}
+	a.showSessions()
+	hs.settle()
+	if err := hs.tt.Click("fix s2"); err != nil {
+		t.Fatal(err)
+	}
+	hs.settle()
+	a.activate(a.cols[0], 0, false)
+	hs.settle()
+	if got := chosenID(st); got != "s1" {
+		t.Fatalf("switching back to the chat highlighted %q, want s1", got)
+	}
+}
+
+func TestSessionsHighlightRetriesAfterFilterAndScrollsIntoView(t *testing.T) {
+	hs := newHarness(t, true)
+	st := sessionsOfToday(t, hs, 40)
+	a := hs.a
+	source := st.sessions[35]
+	chat := &agentChat{provider: "codex", continuation: &sessionContinuation{source: source, loaded: true}, contextMessages: 10}
+	a.openChatPage(chat)
+	hs.settle()
+	if got := chosenID(st); got != source.ID {
+		t.Fatalf("active chat highlighted %q, want %q", got, source.ID)
+	}
+	row, ok := hs.tt.Find("fix " + source.ID)
+	if !ok || row.Y < 0 || row.Y+row.H > 760 {
+		t.Fatalf("active row not scrolled into view: %+v (found=%v)", row, ok)
+	}
+	st.sessions[2].Title = "unique-filter-target"
+	st.version++
+	hs.settle()
+	st.query = "unique-filter-target"
+	hs.settle()
+	if got := chosenID(st); got == source.ID {
+		t.Fatalf("filtered-out active session stayed highlighted: %q", got)
+	}
+	st.query = ""
+	hs.settle()
+	if got := chosenID(st); got != source.ID {
+		t.Fatalf("clearing the filter did not restore active session %q, got %q", source.ID, got)
+	}
+}

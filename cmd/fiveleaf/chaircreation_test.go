@@ -66,8 +66,36 @@ func checkChairRoster(t *testing.T, meeting *agentMeeting, human bool, want ...r
 func TestChairCreationCoordinatorBot(t *testing.T) {
 	view := chairCreationForm(t)
 	chairCreationClick(t, view, "Observer")
-	chairCreationClick(t, view, locales.RoundtableChairBot()+" · "+locales.AgentRoleRoundtableModerator())
-	chairCreationClick(t, view, "Observer · Local")
+	chairCreationClick(t, view, locales.RoundtableChairBot())
+	if err := view.tt.ChooseMenuItem("Observer"); err != nil {
+		t.Fatal(err)
+	}
+	view.frames()
+	selectedLabel := locales.RoundtableChairBot() + " · Observer"
+	if !view.tt.HasText(selectedLabel) {
+		t.Fatal("selected coordinator Bot is not shown")
+	}
+	botRect, ok := view.tt.Find(selectedLabel)
+	if !ok {
+		t.Fatal("selected coordinator Bot has no bounds")
+	}
+	chairCreationClick(t, view, locales.RoundtableHumanChair())
+	humanRect, ok := view.tt.Find(selectedLabel)
+	if !ok || humanRect != botRect {
+		t.Fatalf("coordinator Bot control moved or vanished while a human hosts: before=%+v after=%+v", botRect, humanRect)
+	}
+	if err := view.tt.Click(selectedLabel); err != nil {
+		t.Fatal(err)
+	}
+	view.frames()
+	if len(view.tt.Menu()) != 0 {
+		t.Fatal("disabled coordinator Bot menu opened while a human hosts")
+	}
+	chairCreationClick(t, view, locales.RoundtableBotHost())
+	restoredRect, ok := view.tt.Find(selectedLabel)
+	if view.w.createChairBot == "" || !ok || restoredRect != botRect {
+		t.Fatal("returning to a Bot host lost the selected coordinator")
+	}
 	view.w.topic = "Coordinator selection"
 	view.frames()
 	chairCreationClick(t, view, locales.RoundtableCreate())
@@ -79,24 +107,57 @@ func TestChairCreationCoordinatorBot(t *testing.T) {
 
 func TestChairCreationToggleKeepsInvitations(t *testing.T) {
 	view := chairCreationForm(t)
-	check := func(count int, autoJoined bool) {
+	check := func(count int) {
 		t.Helper()
-		if !view.tt.HasText(locales.RoundtableSelection(count)) || view.tt.HasText(locales.RoundtableAutoJoined()) != autoJoined {
-			t.Fatalf("want %d invitations, auto-joined=%t; form: %v", count, autoJoined, view.tt.Texts())
+		if !view.tt.HasText(locales.RoundtableSelection(count)) || len(view.w.selected) != count {
+			t.Fatalf("want %d invitations; selected=%v; form: %v", count, view.w.selected, view.tt.Texts())
 		}
 	}
-	check(1, true)
+	check(0)
 	chairCreationClick(t, view, "Observer")
-	check(2, true)
+	check(1)
 	chairCreationClick(t, view, locales.RoundtableHumanChair())
-	check(1, false)
-	chairCreationClick(t, view, locales.AgentRoleRoundtableModerator())
-	check(2, true)
+	check(1)
+	if !view.w.createHumanChair {
+		t.Fatal("I'll chair did not switch the host")
+	}
+	chairCreationClick(t, view, locales.RoundtableBotHost())
+	check(1)
+	if view.w.createHumanChair {
+		t.Fatal("Bot host did not switch the host")
+	}
 	chairCreationClick(t, view, locales.RoundtableHumanChair())
+	check(1)
 	view.w.topic = "Observed review"
 	view.frames()
 	chairCreationClick(t, view, locales.RoundtableCreate())
 	checkChairRoster(t, view.w.meeting, true, roundtable.Participant{ID: "role:Observer", Name: "Observer", Provider: "local"})
+}
+
+func TestChairCreationHidesCoordinatorBotWithoutAgentsOrCandidates(t *testing.T) {
+	view := chairCreationForm(t)
+	if _, ok := view.tt.Find(locales.RoundtableChairBot()); !ok {
+		t.Fatal("coordinator Bot menu should be offered with a Bot host and available candidates")
+	}
+	view.w.createAgents = map[string]bool{}
+	view.frames()
+	if _, ok := view.tt.Find(locales.RoundtableChairBot()); ok {
+		t.Fatal("coordinator Bot menu stayed visible without a selected Agent")
+	}
+	view.w.createAgents = map[string]bool{"local": true}
+	choices := view.a.meetingInvitations()
+	for index := range choices {
+		if choices[index].ID != roundtable.ModeratorID {
+			choices[index].problem = locales.AgentRoleUnavailable()
+		}
+	}
+	if got := chairBotChoices(choices); len(got) != 0 {
+		t.Fatalf("unavailable choices remained: %+v", got)
+	}
+	view.frames()
+	if _, ok := view.tt.Find(locales.RoundtableChairBot()); !ok {
+		t.Fatal("coordinator Bot menu did not return after Agents became available")
+	}
 }
 
 func TestChairCreationHumanOnlyReopensAndRefreshes(t *testing.T) {
@@ -266,7 +327,10 @@ func TestChairCreationFullRosterKeepsEveryInvitee(t *testing.T) {
 		want = append(want, ref)
 	}
 	view.frames()
-	chairCreationClick(t, view, locales.AgentRoleRoundtableModerator())
+	chairCreationClick(t, view, locales.RoundtableBotHost())
+	if view.w.createHumanChair || len(view.w.selected) != len(want) {
+		t.Fatal("the chair change dropped a guest")
+	}
 	chairCreationClick(t, view, locales.RoundtableCreate())
 	if !view.w.creating || len(view.w.selected) != len(want) {
 		t.Fatal("the chair change dropped a guest or created an oversized meeting")

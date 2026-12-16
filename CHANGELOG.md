@@ -3,6 +3,17 @@
 The update window shows the section of the version it offers. Every release
 needs a `## <version>` section here, or its build fails.
 
+## Unreleased
+
+- New groups take their name from the first line of the task.
+- Switch hosts with a clearer control and pick a Bot host from a compact menu.
+- Keep the Bot host picker in place, greyed out while you host.
+- Expand specialist roles to see available bots.
+- Highlight the session open in the active tab in the Sessions sidebar.
+- Group setup keeps host, round and bot search controls clear of the scrollbar.
+- Choose Agents for a new group and assign bots automatically or individually.
+- New groups default to unlimited automatic rounds.
+
 ## 0.1.6
 
 - Release builds include Agent capabilities again.

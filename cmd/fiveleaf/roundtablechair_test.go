@@ -94,8 +94,8 @@ func TestMeetingChairCreationStartsHumanAndDefaultsEachNewForm(t *testing.T) {
 		h.frames()
 	}
 	click(locales.RoundtableHumanChair())
-	click(locales.RoundtableTopic())
-	h.tt.Type("Human-led review")
+	click(locales.RoundtableBrief())
+	h.tt.Type("Human-led review\nReview the release plan")
 	h.frames()
 	click(locales.RoundtableStart())
 	group := h.w.meeting.group
@@ -103,7 +103,7 @@ func TestMeetingChairCreationStartsHumanAndDefaultsEachNewForm(t *testing.T) {
 		t.Fatal("wrong chair at first turn", h.tt.Texts())
 	}
 	snapshot := h.w.meeting.room.Snapshot()
-	if snapshot.Busy || !snapshot.HumanChair || len(snapshot.Messages) != 1 || snapshot.Messages[0].Text != group.Topic {
+	if snapshot.Busy || !snapshot.HumanChair || len(snapshot.Messages) != 1 || snapshot.Messages[0].Text != "Human-led review\nReview the release plan" {
 		t.Fatal(snapshot)
 	}
 	h.w.newGroup()

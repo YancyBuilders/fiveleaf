@@ -62,7 +62,9 @@ type roundtableWindow struct {
 	creating, focusTopic, confirmClear bool
 	createHumanChair                   bool
 	createChairBot                     string
-	topic, brief, templateBrief        string
+	createAgents                       map[string]bool
+	assignedAgents                     map[string]string
+	topic, templateBrief               string
 	welcome                            string
 	announcement, templateAnnouncement string
 	autoRoundLimit                     int

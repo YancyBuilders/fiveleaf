@@ -193,6 +193,9 @@ func (w *roundtableWindow) groupBasics(c *ui.Context, snapshot roundtable.Snapsh
 		}
 		if editable && announcement != snapshot.Announcement && !snapshot.Busy {
 			if actionButton(c.Key("save-group"), locales.ButtonSave(), nil).Clicked() {
+				if snapshot.AutoRoundLimit == roundtable.UnlimitedAutoRounds {
+					limit = roundtable.UnlimitedAutoRounds
+				}
 				w.saveGroupSettings(announcement, int(limit))
 			}
 		}

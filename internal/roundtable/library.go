@@ -22,6 +22,7 @@ const MaxTopicRunes = 120
 
 const (
 	MaxAnnouncementBytes  = 8000
+	UnlimitedAutoRounds   = -1
 	DefaultAutoRoundLimit = 4
 	MaxAutoRoundLimit     = 10
 )
@@ -189,7 +190,7 @@ func (group Group) validate() error {
 		limit++
 	}
 	if !validGroupID(group.ID) || !ValidTopic(group.Topic) || len(group.Members) == 0 && !group.Options.HumanChair || len(group.Members) > limit || len(group.SystemPrompt) > MaxSystemPromptBytes ||
-		len(group.Announcement) > MaxAnnouncementBytes || len(group.Welcome) > MaxAnnouncementBytes || group.AutoRoundLimit < 0 || group.AutoRoundLimit > MaxAutoRoundLimit {
+		len(group.Announcement) > MaxAnnouncementBytes || len(group.Welcome) > MaxAnnouncementBytes || group.AutoRoundLimit < UnlimitedAutoRounds || group.AutoRoundLimit > MaxAutoRoundLimit {
 		return errors.New("invalid roundtable topic or invitations")
 	}
 	seen := make(map[string]bool, len(group.Members))
@@ -665,7 +666,7 @@ func (room *Room) SetRoomSettings(announcement string, autoRoundLimit int) (Grou
 	if len(announcement) > MaxAnnouncementBytes {
 		return Group{}, errors.New("roundtable announcement is too long")
 	}
-	if autoRoundLimit < 1 || autoRoundLimit > MaxAutoRoundLimit {
+	if autoRoundLimit != UnlimitedAutoRounds && (autoRoundLimit < 1 || autoRoundLimit > MaxAutoRoundLimit) {
 		return Group{}, errors.New("roundtable round limit must be between 1 and 10")
 	}
 	room.mu.Lock()
