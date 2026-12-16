@@ -3,7 +3,7 @@
 The update window shows the section of the version it offers. Every release
 needs a `## <version>` section here, or its build fails.
 
-## Unreleased
+## 0.1.7
 
 - New groups take their name from the first line of the task.
 - Switch hosts with a clearer control and pick a Bot host from a compact menu.
