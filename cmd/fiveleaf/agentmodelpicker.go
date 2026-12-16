@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"fiveleaf/internal/acp"
-	"fiveleaf/internal/settings"
 	"fiveleaf/locales"
 	"github.com/egoist/mygo/ui"
 )
@@ -341,10 +340,6 @@ func (a *app) agentModelPopover(c *ui.Context, s *agentChat, toggle, usage ui.El
 					if action(locales.WorkspaceMode(), current, iconChevronRight) {
 						k.showModes = true
 					}
-				}
-				if action(locales.WorkspaceManageModels(), "", iconArrowRight) {
-					k.open = false
-					a.post(func() { a.host.showSettings(settings.CatAgent, "agentServers") })
 				}
 			}
 			if showTeam {

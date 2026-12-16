@@ -119,6 +119,9 @@ func (a *app) agentMessageView(c *ui.Context, chat *agentChat, message *agentMes
 				open = message.expanded
 			}
 			label := locales.AgentThought()
+			if message.historical && message.startedAt.IsZero() {
+				label = locales.AgentThoughtHistory()
+			}
 			if elapsed := agentMessageElapsed(message); elapsed != "" {
 				label += " " + elapsed
 			}

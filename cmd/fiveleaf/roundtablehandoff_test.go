@@ -71,7 +71,11 @@ func TestRoundtableConclusionHandoffUsesSelectedRoundAndRole(t *testing.T) {
 	if err := hs.tt.Click(locales.RoundtableContinueWith()); err != nil {
 		t.Fatal(err)
 	}
-	if err := hs.tt.ChooseMenuItem(locales.AgentRoles(), locales.RoomDeveloper()); err != nil {
+	developer, ok := roundtable.BuiltinRoleByKey("implement")
+	if !ok {
+		t.Fatal("missing implementation role")
+	}
+	if err := hs.tt.ChooseMenuItem(locales.AgentRoles(), developer.RoomName); err != nil {
 		t.Fatal(err)
 	}
 	hs.until("archived conclusion continuation", func() bool { return a.agent != originalChat && !a.agent.connecting })

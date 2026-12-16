@@ -132,9 +132,6 @@ func (a *app) agentUsageFooter(c *ui.Context, chat *agentChat, width float32) {
 	if usage.rate <= 0 {
 		rate = ""
 	}
-	if a.settings.AgentUsage != "detailed" {
-		speed = ""
-	}
 	iconSize, groupGap := metrics.textSmall+2, 4*metrics.gap
 	remaining := width - 2*metrics.pad
 	fits := func(text string, padding float32) bool {

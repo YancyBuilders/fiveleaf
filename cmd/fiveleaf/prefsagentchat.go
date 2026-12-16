@@ -7,7 +7,7 @@ import (
 
 func agentSettingsSection(key string) string {
 	switch key {
-	case "agentDefaultPermission", "agentSteps", "agentStepCollapse", "agentRecommendations", "agentCodeView", "agentUsage", "agentFilePreview":
+	case "agentDefaultPermission", "agentSteps", "agentStepCollapse", "agentRecommendations", "agentCodeView", "agentUsage", "agentFilePreview", "agentSimulateTyping":
 		return "agentChat"
 	case "agentBusySend":
 		return "agentInteraction"

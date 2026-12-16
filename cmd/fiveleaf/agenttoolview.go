@@ -453,7 +453,7 @@ func (a *app) agentToolCard(c *ui.Context, tool *agentTool, p *palette, grouped,
 	if trace {
 		disclosure := ui.Local(container, "trace-disclosure", func() agentToolRunDisclosure { return agentToolRunDisclosure{} })
 		expanded, chosen = &disclosure.open, &disclosure.chosen
-		open = kindLabel == "Bash" || len(tool.changes) > 0 || tool.status == "failed"
+		open = false
 		if *chosen {
 			open = *expanded
 		}

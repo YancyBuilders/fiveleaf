@@ -22,6 +22,20 @@ func replayThoughtChunk(id, text string) sdk.SessionUpdate {
 	return sdk.SessionUpdate{AgentThoughtChunk: &sdk.SessionUpdateAgentThoughtChunk{MessageId: &id, Content: TextBlock(text)}}
 }
 
+func TestACPSessionReplayToolUpdates(t *testing.T) {
+	var replay sessionReplay
+	replay.record(replayUserChunk("question"))
+	replay.record(replayThoughtChunk("one", "checking"))
+	replay.record(sdk.SessionUpdate{ToolCall: &sdk.SessionUpdateToolCall{ToolCallId: "a", Title: "Read"}})
+	status := sdk.ToolCallStatus("completed")
+	replay.record(sdk.SessionUpdate{ToolCallUpdate: &sdk.SessionToolCallUpdate{ToolCallId: "a", Status: &status, RawOutput: "result"}})
+	replay.record(replayThoughtChunk("one", "next"))
+	replay.record(sdk.SessionUpdate{ToolCall: &sdk.SessionUpdateToolCall{ToolCallId: "b", Title: "Search"}})
+	if len(replay.messages) != 5 || replay.messages[2].Tool.Status != "completed" || replay.messages[2].Tool.Output != "result" || replay.messages[4].Tool.Status != "incomplete" {
+		t.Fatal("incorrect ACP tool history")
+	}
+}
+
 func TestACPSessionReplayPreservesDeliveredThought(t *testing.T) {
 	var replay sessionReplay
 	for _, chunk := range []sdk.SessionUpdate{

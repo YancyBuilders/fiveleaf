@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"unicode/utf8"
+
+	"github.com/klauspost/compress/zstd"
 )
 
 func handoffFixture(t *testing.T, harness Harness, transcript string) Session {
@@ -177,6 +179,87 @@ func TestHandoffReadableMessages(t *testing.T) {
 			want := []HandoffMessage{{Role: "user", Text: "Fix it"}, {Role: "assistant", Text: "Fixed it"}}
 			if err != nil || got.Truncated || !slices.Equal(got.Messages, want) {
 				t.Fatalf("history = %#v, %v; want %#v", got, err, want)
+			}
+		})
+	}
+}
+
+func TestDSHHistoryScanAndReplay(t *testing.T) {
+	home := t.TempDir()
+	path := filepath.Join(home, ".dsh", "sessions", "project", "session-test", "session.v4.jsonl.zstd")
+	encoder, err := zstd.NewWriter(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer encoder.Close()
+	data := `{"type":"session","id":"session-test","cwd":"/work"}
+{"type":"user/message","data":{"role":"user","content":[{"type":"text","text":"question"}]}}
+{"type":"assistant/message","data":{"message":{"role":"assistant","content":[{"type":"reasoning","text":"checking"},{"type":"tool-call","name":"read","id":"one"}]}}}
+{"type":"tool/call","time":1000,"data":{"callId":"one","name":"read"}}
+{"type":"tool/result","time":2000,"data":{"message":{"role":"tool","toolCallId":"one","content":[{"type":"text","text":"result"}]}}}`
+	write(t, path, string(encoder.EncodeAll([]byte(data), nil)))
+	sessions := NewScanner().Scan(&Env{Home: home})
+	if len(sessions) != 1 || sessions[0].Harness != DSH || sessions[0].Prompt != "question" {
+		t.Fatalf("unexpected sessions: %+v", sessions)
+	}
+	history, err := ReadHistory(sessions[0])
+	if err != nil || len(history.Activities) != 2 || history.Activities[0].Thought != "checking" || history.Activities[1].Output != "result" {
+		t.Fatalf("incorrect history: %+v %v", history, err)
+	}
+}
+
+func TestHistoryAndHandoffHaveSeparateLimits(t *testing.T) {
+	data := `{"role":"user","content":"goal"}` + "\n" + strings.Repeat(`{"role":"assistant","content":"step"}`+"\n", 120) + `{"role":"assistant","content":"last"}`
+	history, err := ReadHistory(handoffFixture(t, Codex, data))
+	if err != nil || len(history.Messages) != 122 || history.Truncated {
+		t.Fatal("history was shortened")
+	}
+	context := history.Context()
+	if !context.Truncated || len(context.Messages) != handoffMessageLimit || context.Messages[0].Text != "goal" || context.Messages[handoffMessageLimit-1].Text != "last" {
+		t.Fatal("incorrect continuation limits")
+	}
+}
+
+func TestHandoffHistoricalTools(t *testing.T) {
+	for _, sample := range []struct {
+		source Harness
+		data   string
+	}{
+		{Codex, `{"type":"response_item","payload":{"type":"function_call","call_id":"one","name":"read"}}
+{"type":"response_item","payload":{"type":"function_call_output","call_id":"one","output":"result"}}`},
+		{Claude, `{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"one","name":"read"}]}}
+{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"one","content":[{"type":"text","text":"result"}]}]}}`},
+		{"omp", `{"type":"message","message":{"role":"assistant","content":[{"type":"toolCall","id":"one","name":"read"}]}}
+{"type":"message","message":{"role":"toolResult","toolCallId":"one","content":[{"type":"text","text":"result"}]}}`},
+	} {
+		t.Run(string(sample.source), func(t *testing.T) {
+			history, err := ReadHandoff(handoffFixture(t, sample.source, `{"role":"user","content":"start"}`+"\n"+sample.data))
+			if err != nil || len(history.Messages) != 1 || len(history.Activities) != 1 || history.Activities[0].Status != "completed" || history.Activities[0].Output != "result" {
+				t.Fatalf("unexpected history: %+v %v", history, err)
+			}
+		})
+	}
+}
+
+func TestHandoffSavedThoughts(t *testing.T) {
+	for _, sample := range []struct {
+		source Harness
+		data   string
+	}{
+		{Codex, `{"type":"event_msg","payload":{"type":"agent_reasoning","text":"visible"}}
+{"type":"response_item","payload":{"type":"reasoning","summary":[{"type":"summary_text","text":"visible"}],"encrypted_content":"hidden"}}
+{"type":"response_item","payload":{"type":"reasoning","summary":[],"content":[{"type":"reasoning_text","text":"hidden"}]}}`},
+		{Codex, `{"type":"response_item","payload":{"type":"reasoning","summary":[{"type":"summary_text","text":"visible"}]}}`},
+		{Codex, `{"type":"event_msg","payload":{"type":"agent_reasoning","text":"visible"}}`},
+		{Claude, `{"type":"assistant","message":{"role":"assistant","content":[{"type":"thinking","thinking":"visible"},{"type":"redacted_thinking","data":"hidden"}]}}`},
+		{Qoder, `{"type":"assistant","message":{"content":[{"type":"thinking","thinking":"visible"}]}}`},
+		{Grok, `{"role":"assistant","content":[{"type":"thinking","thinking":"visible"}]}`},
+		{"omp", `{"type":"message","message":{"role":"assistant","content":[{"type":"thinking","thinking":"visible"}]}}`},
+	} {
+		t.Run(string(sample.source), func(t *testing.T) {
+			history, err := ReadHandoff(handoffFixture(t, sample.source, `{"role":"user","content":"question"}`+"\n"+sample.data+"\n"+`{"role":"assistant","content":"answer"}`))
+			if err != nil || len(history.Messages) != 2 || len(history.Activities) != 1 || history.Activities[0].Thought != "visible" || history.Activities[0].After != 1 {
+				t.Fatalf("unexpected replay: %+v %v", history, err)
 			}
 		})
 	}

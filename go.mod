@@ -14,6 +14,7 @@ require (
 	github.com/ebitengine/purego v0.11.1
 	github.com/egoist/mygo v0.7.1
 	github.com/fsnotify/fsnotify v1.10.1
+	github.com/klauspost/compress v1.19.2
 	github.com/go-text/typesetting v0.3.5
 	github.com/smallnest/uix v0.2.3
 	github.com/yuin/goldmark v1.8.6

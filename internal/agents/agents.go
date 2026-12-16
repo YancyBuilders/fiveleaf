@@ -26,6 +26,8 @@ const (
 	Codex  Harness = "codex"
 	Grok   Harness = "grok"
 	Pi     Harness = "pi"
+	OMP    Harness = "omp"
+	DSH    Harness = "dsh"
 )
 
 // Agent is what is known of an agent: its id, its names, its mark, how
@@ -163,6 +165,17 @@ var Known = []Agent{
 			return profileFiles(transcripts(filepath.Join(env.PiRoot(), "sessions")), env.PiRoot(), filepath.Join(env.Home, ".pi", "agent"))
 		},
 		Read: readPi,
+	},
+	{
+		ID: OMP, Name: "OMP", App: "omp", Icon: `<circle cx="12" cy="12" r="8"/>`,
+		Resume: ResumeTemplate("omp --resume {id}"),
+		Files:  func(env *Env) []File { return files(transcripts(filepath.Join(env.Home, ".omp", "agent", "sessions"))) },
+		Read:   readPi,
+	},
+	{
+		ID: DSH, Name: "DSH", App: "dsh", Icon: `<path d="M6 4h5a8 8 0 0 1 0 16H6z"/>`,
+		Resume: ResumeTemplate("dsh tui --resume {id}"),
+		Files:  dshFiles, Read: readDSH,
 	},
 }
 

@@ -7,6 +7,22 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+func TestIslandNoticeCopy(t *testing.T) {
+	owner := newHarness(t, true).a
+	island := agentIsland{expanded: true, inbox: true}
+	for index, toast := range []ui.Toast{{Title: "没有插件为 go 提供语言服务器"}, {Title: "Build", Description: "first\nsecond"}} {
+		receipt := owner.rememberNotice("FiveLeaf", toast)
+		island.enqueue(owner, nil, toast, receipt, time.Now())
+		island.click(-4 - 2*index)
+		if got := owner.services.ReadClipboard(); got != []string{"没有插件为 go 提供语言服务器", "Build\nfirst\nsecond"}[index] {
+			t.Fatalf("copied %q", got)
+		}
+		if !receipt.unread() || !island.expanded || !island.inbox {
+			t.Fatal("copy changed notification state")
+		}
+	}
+}
+
 func TestIslandNoticeReadPreservesApproval(t *testing.T) {
 	owner := newHarness(t, true).a
 	var island agentIsland

@@ -322,6 +322,72 @@ func TestSessionContinuationMissingTranscriptCanRetry(t *testing.T) {
 	assertContinuationIdle(t, chat)
 }
 
+func TestSessionContinuationPiThinking(t *testing.T) {
+	source := continuationSource(t, t.TempDir())
+	source.Harness = agents.Pi
+	transcript := `{"type":"message","id":"u","message":{"role":"user","content":"start"}}
+{"type":"message","id":"a","parentId":"u","message":{"role":"assistant","content":[{"type":"thinking","thinking":"saved-step"},{"type":"thinking","redacted":true,"thinking":"hidden"},{"type":"text","text":"checking"},{"type":"toolCall","name":"read","id":"one"}]}}`
+	if err := os.WriteFile(source.Transcript, []byte(transcript), 0600); err != nil {
+		t.Fatal(err)
+	}
+	history, err := agents.ReadHandoff(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	chat := &agentChat{continuation: &sessionContinuation{source: source}}
+	chat.importContinuation(history)
+	if len(chat.messages) != 4 || chat.messages[2].text != "checking" || chat.messages[3].tool == nil || strings.Contains(chat.continuation.context, "saved-step") {
+		t.Fatal("incorrect history order or context")
+	}
+	step := chat.messages[1]
+	if step.role != "thought" || step.text != "saved-step" || !agentMessageVisible(step) || !step.expansionSet || step.expanded || agentMessageElapsed(step) != "" {
+		t.Fatal("expected collapsed thinking without a live timer")
+	}
+	hs := agentWorkspaceHarness(t)
+	hs.a.agent.messages = chat.messages
+	hs.a.agent.tools = chat.tools
+	hs.settle()
+	hs.clickDetail(locales.AgentThoughtHistory())
+	if !hs.tt.HasText(step.text) {
+		t.Fatal("saved thinking did not expand")
+	}
+	hs.clickDetail(locales.AgentThoughtHistory())
+	if hs.tt.HasText(step.text) {
+		t.Fatal("saved thinking did not collapse")
+	}
+}
+
+func TestSessionContinuationPiTools(t *testing.T) {
+	source := continuationSource(t, t.TempDir())
+	source.Harness = agents.Pi
+	transcript := `{"type":"message","id":"u","message":{"role":"user","content":"start"}}
+{"type":"message","id":"a","parentId":"u","timestamp":"2026-01-01T00:00:00Z","message":{"role":"assistant","content":[{"type":"text","text":"checking"},{"type":"toolCall","name":"read","id":"one"}]}}
+{"type":"message","id":"old","parentId":"a","message":{"role":"toolResult","toolCallId":"one","content":[{"type":"text","text":"wrong"}]}}
+{"type":"message","id":"r","parentId":"a","timestamp":"2026-01-01T00:00:02Z","message":{"role":"toolResult","toolCallId":"one","isError":true,"content":[{"type":"text","text":"result-marker"}]}}
+{"type":"message","id":"next","parentId":"r","message":{"role":"user","content":"continue"}}
+{"type":"message","id":"last","parentId":"next","message":{"role":"assistant","content":[{"type":"toolCall","name":"bash","id":"two"}]}}`
+	if err := os.WriteFile(source.Transcript, []byte(transcript), 0600); err != nil {
+		t.Fatal(err)
+	}
+	history, err := agents.ReadHandoff(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	chat := &agentChat{continuation: &sessionContinuation{source: source}}
+	chat.importContinuation(history)
+	if len(chat.tools) != 2 || len(chat.messages) != 5 || chat.messages[2].tool != chat.tools[0] || chat.messages[4].tool != chat.tools[1] {
+		t.Fatalf("tools=%d messages=%d", len(chat.tools), len(chat.messages))
+	}
+	first, last := chat.tools[0], chat.tools[1]
+	if first.status != "failed" || first.text != "result-marker" || first.finishedAt.Sub(first.startedAt) != 2*time.Second || last.status != "incomplete" || strings.Contains(chat.continuation.context, "result-marker") {
+		t.Fatal("incorrect Pi tool replay or context")
+	}
+	turns, _, _, _ := traceEntries(chat, "", time.Now())
+	if len(turns) != 2 || turns[1].title != "continue" || turns[1].running {
+		t.Fatal("incorrect Pi trace")
+	}
+}
+
 func TestSessionContinuationContextKeepsHistoryOnce(t *testing.T) {
 	history := agents.Handoff{Messages: []agents.HandoffMessage{
 		{Role: "user", Text: "original-task-marker"},

@@ -22094,6 +22094,16 @@ func (msgs Messages) AgentStatusFailed() string {
 	return Catalog.Format(msgs.locale, "agentStatusFailed", nil)
 }
 
+// AgentStatusIncomplete says "Incomplete"
+// in the language the app shows.
+func AgentStatusIncomplete() string { return In(i18n.Locale()).AgentStatusIncomplete() }
+
+// AgentStatusIncomplete says "Incomplete"
+// in the language of msgs.
+func (msgs Messages) AgentStatusIncomplete() string {
+	return Catalog.Format(msgs.locale, "agentStatusIncomplete", nil)
+}
+
 // AgentStatusCancelled says "Cancelled"
 // in the language the app shows.
 func AgentStatusCancelled() string { return In(i18n.Locale()).AgentStatusCancelled() }
@@ -22152,6 +22162,16 @@ func AgentThought() string { return In(i18n.Locale()).AgentThought() }
 // in the language of msgs.
 func (msgs Messages) AgentThought() string {
 	return Catalog.Format(msgs.locale, "agentThought", nil)
+}
+
+// AgentThoughtHistory says "Thinking"
+// in the language the app shows.
+func AgentThoughtHistory() string { return In(i18n.Locale()).AgentThoughtHistory() }
+
+// AgentThoughtHistory says "Thinking"
+// in the language of msgs.
+func (msgs Messages) AgentThoughtHistory() string {
+	return Catalog.Format(msgs.locale, "agentThoughtHistory", nil)
 }
 
 // AgentThinkingLive says "Thinking…"
@@ -22314,14 +22334,94 @@ func (msgs Messages) WorkspaceAll() string {
 	return Catalog.Format(msgs.locale, "workspaceAll", nil)
 }
 
-// WorkspaceTimeline says "Execution timeline"
+// WorkspaceTimeline says "Timeline"
 // in the language the app shows.
 func WorkspaceTimeline() string { return In(i18n.Locale()).WorkspaceTimeline() }
 
-// WorkspaceTimeline says "Execution timeline"
+// WorkspaceTimeline says "Timeline"
 // in the language of msgs.
 func (msgs Messages) WorkspaceTimeline() string {
 	return Catalog.Format(msgs.locale, "workspaceTimeline", nil)
+}
+
+// TraceTree says "Tree"
+// in the language the app shows.
+func TraceTree() string { return In(i18n.Locale()).TraceTree() }
+
+// TraceTree says "Tree"
+// in the language of msgs.
+func (msgs Messages) TraceTree() string {
+	return Catalog.Format(msgs.locale, "traceTree", nil)
+}
+
+// TraceSearch says "Search steps"
+// in the language the app shows.
+func TraceSearch() string { return In(i18n.Locale()).TraceSearch() }
+
+// TraceSearch says "Search steps"
+// in the language of msgs.
+func (msgs Messages) TraceSearch() string {
+	return Catalog.Format(msgs.locale, "traceSearch", nil)
+}
+
+// TraceSteps says "Steps"
+// in the language the app shows.
+func TraceSteps() string { return In(i18n.Locale()).TraceSteps() }
+
+// TraceSteps says "Steps"
+// in the language of msgs.
+func (msgs Messages) TraceSteps() string {
+	return Catalog.Format(msgs.locale, "traceSteps", nil)
+}
+
+// TraceElapsed says "Time"
+// in the language the app shows.
+func TraceElapsed() string { return In(i18n.Locale()).TraceElapsed() }
+
+// TraceElapsed says "Time"
+// in the language of msgs.
+func (msgs Messages) TraceElapsed() string {
+	return Catalog.Format(msgs.locale, "traceElapsed", nil)
+}
+
+// TraceFailed says "{n} failed"
+// in the language the app shows.
+func TraceFailed(n string) string { return In(i18n.Locale()).TraceFailed(n) }
+
+// TraceFailed says "{n} failed"
+// in the language of msgs.
+func (msgs Messages) TraceFailed(n string) string {
+	return Catalog.Format(msgs.locale, "traceFailed", map[string]any{"n": n})
+}
+
+// TraceOutput says "View output"
+// in the language the app shows.
+func TraceOutput() string { return In(i18n.Locale()).TraceOutput() }
+
+// TraceOutput says "View output"
+// in the language of msgs.
+func (msgs Messages) TraceOutput() string {
+	return Catalog.Format(msgs.locale, "traceOutput", nil)
+}
+
+// TraceCollapse says "Collapse all"
+// in the language the app shows.
+func TraceCollapse() string { return In(i18n.Locale()).TraceCollapse() }
+
+// TraceCollapse says "Collapse all"
+// in the language of msgs.
+func (msgs Messages) TraceCollapse() string {
+	return Catalog.Format(msgs.locale, "traceCollapse", nil)
+}
+
+// TraceExpand says "Expand all"
+// in the language the app shows.
+func TraceExpand() string { return In(i18n.Locale()).TraceExpand() }
+
+// TraceExpand says "Expand all"
+// in the language of msgs.
+func (msgs Messages) TraceExpand() string {
+	return Catalog.Format(msgs.locale, "traceExpand", nil)
 }
 
 // WorkspacePassed says "{n, plural, one {# test passed} other {# tests passed}}"
@@ -23466,6 +23566,26 @@ func PrefDescAgentFilePreview() string { return In(i18n.Locale()).PrefDescAgentF
 // in the language of msgs.
 func (msgs Messages) PrefDescAgentFilePreview() string {
 	return Catalog.Format(msgs.locale, "prefDescAgentFilePreview", nil)
+}
+
+// PrefTitleAgentSimulateTyping says "Simulate typing"
+// in the language the app shows.
+func PrefTitleAgentSimulateTyping() string { return In(i18n.Locale()).PrefTitleAgentSimulateTyping() }
+
+// PrefTitleAgentSimulateTyping says "Simulate typing"
+// in the language of msgs.
+func (msgs Messages) PrefTitleAgentSimulateTyping() string {
+	return Catalog.Format(msgs.locale, "prefTitleAgentSimulateTyping", nil)
+}
+
+// PrefDescAgentSimulateTyping says "Show Agent edits character by character in file previews. Turn off to show the final text immediately."
+// in the language the app shows.
+func PrefDescAgentSimulateTyping() string { return In(i18n.Locale()).PrefDescAgentSimulateTyping() }
+
+// PrefDescAgentSimulateTyping says "Show Agent edits character by character in file previews. Turn off to show the final text immediately."
+// in the language of msgs.
+func (msgs Messages) PrefDescAgentSimulateTyping() string {
+	return Catalog.Format(msgs.locale, "prefDescAgentSimulateTyping", nil)
 }
 
 // PrefTitleAgentBusySend says "Send while busy"

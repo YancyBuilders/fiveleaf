@@ -1,11 +1,14 @@
 package main
 
 import (
+	"context"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"fiveleaf/internal/roundtable"
 	"fiveleaf/locales"
 	"github.com/egoist/mygo/ui"
 	uiicons "github.com/smallnest/uix/components/lucide"
@@ -27,21 +30,102 @@ func (team *agentTeamState) toggle() {
 	team.enabled, team.selected = !team.enabled, true
 }
 
+func claudeTeamProvider(providers []agentProvider) agentProvider {
+	for _, provider := range providers {
+		if provider.config.Disabled || provider.config.EffectiveProtocol() != "cli" {
+			continue
+		}
+		if provider.id == "claude" || strings.EqualFold(provider.config.Command, "claude") ||
+			strings.Contains(strings.ToLower(provider.id+" "+provider.name), "claude") {
+			return provider
+		}
+	}
+	return agentProvider{}
+}
+
+func (a *app) startTeamMember(chat *agentChat, prompt string) *agentSubagent {
+	if !chat.team.enabled || prompt == "" || a.root == "" || a.conn != nil {
+		return nil
+	}
+	provider := claudeTeamProvider(a.agentProviders())
+	if provider.id == "" {
+		return nil
+	}
+	child := chat.ensureSubagent("claude:" + strconv.FormatInt(time.Now().UnixNano(), 36))
+	child.title = "Claude"
+	child.name = provider.name
+	child.description = locales.RoundtableCollaboration()
+	child.messages = append(child.messages, &agentMessage{role: "user", text: prompt})
+	tool := &agentTool{id: child.id, title: "Claude", kind: "other", status: "in_progress", startedAt: child.startedAt, subagent: child, turn: child.turn}
+	chat.tools = append(chat.tools, tool)
+	taskIndex := len(chat.team.tasks)
+	chat.team.tasks = append(chat.team.tasks, agentPlan{content: child.title + " · " + shortenTeamPrompt(prompt), status: "in_progress"})
+	h := a.chatHandler(chat)
+	adapter := cliAgentAdapter(a.root, provider)
+	adapter.Dir = filepath.Clean(a.root)
+	go func() {
+		timeout := time.Duration(provider.config.ReplyTimeoutSeconds()) * time.Second
+		ctx, cancel := context.WithTimeout(context.Background(), timeout)
+		defer cancel()
+		reply, err := adapter.Call(ctx, []roundtable.Message{{Role: "user", Text: prompt}})
+		h.post(func() {
+			child.finishThought()
+			if err != nil {
+				child.status, child.finishedAt = "failed", time.Now()
+				child.description = err.Error()
+				child.messages = append(child.messages, &agentMessage{role: "assistant", text: err.Error()})
+			} else {
+				child.status, child.finishedAt = "completed", time.Now()
+				child.messages = append(child.messages, &agentMessage{role: "assistant", text: boundedAgentText(reply.Text)})
+			}
+			if taskIndex < len(chat.team.tasks) && slices.Contains(chat.tools, tool) {
+				chat.team.tasks[taskIndex].status = child.status
+			}
+			tool.status, tool.finishedAt = child.status, child.finishedAt
+			tool.text = child.messages[len(child.messages)-1].text
+			h.workspace().gitChanged()
+		})
+	}()
+	return child
+}
+
+func shortenTeamPrompt(prompt string) string {
+	line, _, _ := strings.Cut(strings.TrimSpace(prompt), "\n")
+	if len([]rune(line)) > 40 {
+		line = string([]rune(line)[:40]) + "…"
+	}
+	return line
+}
+
+func (a *app) runTeamCollaboration(chat *agentChat, prompt string) bool {
+	if !chat.team.enabled {
+		return false
+	}
+	provider := claudeTeamProvider(a.agentProviders())
+	if provider.id == "" {
+		return false
+	}
+	child := a.startTeamMember(chat, prompt)
+	if child == nil {
+		return false
+	}
+	return true
+}
+
 func (a *app) agentTeamPickerRow(context *ui.Context, chat *agentChat) {
 	pal := a.pal
-	label, value := locales.AgentTeamCollaboration(), locales.AgentTeamOff()
-	if chat.team.enabled {
-		value = locales.AgentTeamOn()
-	}
-	row := ui.ButtonBase(context.Key("team-setting")).Label(label).Checked(chat.team.enabled).Tooltip(locales.AgentTeamHint()).
-		FillWidth().Height(36).Shrink(0).Padding(0, 16).Gap(6).AlignItems(ui.Center).Cursor(ui.CursorPointer)
+	label := locales.AgentTeamCollaboration()
+	row := ui.ButtonBase(context.Key("team-setting")).Label(label).Tooltip(locales.AgentTeamHint()).
+		FillWidth().Height(36).Shrink(0).Padding(0, 16).Gap(6).AlignItems(ui.Center)
 	if row.Hovered() || row.FocusVisible() {
 		row.Background(pal.hover)
 	}
 	row.Children(func() {
 		ui.Text(context, label).FontSize(14).TextColor(pal.text).SingleLine().Grow(1).MinWidth(0).Ellipsis("…")
-		ui.Text(context, value).FontSize(13).TextColor(pal.muted).Shrink(0)
-		ui.Icon(context, iconChevronRight).FontSize(14).TextColor(pal.muted).Shrink(0)
+		toggle := ui.Switch(context, &chat.team.enabled).Label(label).Size(40, 23).Radius(12).Shrink(0).Cursor(ui.CursorPointer)
+		if toggle.Changed() {
+			chat.team.selected = true
+		}
 	})
 	if row.Clicked() {
 		chat.team.toggle()

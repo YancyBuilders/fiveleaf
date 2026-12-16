@@ -55,6 +55,114 @@ func TestAgentInlineChanges(t *testing.T) {
 	}
 }
 
+func TestAgentTraceBeforeTools(t *testing.T) {
+	start := time.Unix(1000, 0)
+	chat := &agentChat{busy: true, turn: 2, turnStarted: start, messages: []*agentMessage{{role: "user", text: "check"}}}
+	turns, total, _, _ := traceEntries(chat, "", start.Add(3*time.Second))
+	if len(turns) != 1 || !turns[0].running || turns[0].title != "check" || total.label() != "3.00 s" {
+		t.Fatal("missing active turn before first tool")
+	}
+	chat.tools = []*agentTool{{turn: 2, status: "completed", startedAt: start, finishedAt: start.Add(time.Second)}}
+	turns, _, _, _ = traceEntries(chat, "", start.Add(4*time.Second))
+	if len(turns) != 1 || !turns[0].running || len(turns[0].children) != 1 || turns[0].label() != "4.00 s" {
+		t.Fatal("lost active turn after tool finished")
+	}
+	chat.busy = false
+	chat.turnFinished = start.Add(5 * time.Second)
+	turns, _, _, _ = traceEntries(chat, "", start.Add(time.Hour))
+	if turns[0].running || turns[0].label() != "5.00 s" {
+		t.Fatal("turn timer did not stop")
+	}
+}
+
+func TestAgentTraceOverlap(t *testing.T) {
+	start := time.Unix(1000, 0)
+	chat := &agentChat{tools: []*agentTool{
+		{turn: 1, kind: "read", status: "completed", startedAt: start, finishedAt: start.Add(8 * time.Second)},
+		{turn: 1, kind: "search", status: "completed", startedAt: start.Add(3 * time.Second), finishedAt: start.Add(10 * time.Second)},
+		{turn: 1, kind: "edit", status: "completed", startedAt: start},
+	}}
+	turns, total, _, _ := traceEntries(chat, "", start.Add(time.Hour))
+	if len(turns) != 1 || total.label() != "10.00 s" || turns[0].label() != "10.00 s" {
+		t.Fatal("parallel steps must share wall time and completed steps must not keep ticking")
+	}
+	left, size := traceBar(100, 10*time.Second, 3*time.Second, 7*time.Second)
+	if left != 30 || size != 70 {
+		t.Fatalf("unexpected parallel interval %v + %v", left, size)
+	}
+	filtered, span, _, _ := traceEntries(chat, "search", start.Add(time.Hour))
+	if len(filtered) != 1 || len(filtered[0].children) != 1 || span != total {
+		t.Fatal("search changed timeline scale or included unrelated steps")
+	}
+}
+
+func TestAgentTraceViews(t *testing.T) {
+	previous := i18n.Locale()
+	i18n.SetLocaleFunc(func() string { return "zh-Hans" })
+	t.Cleanup(func() { i18n.SetLocaleFunc(func() string { return previous }) })
+	hs := agentWorkspaceHarness(t)
+	hs.tt.SetLocale("zh-Hans")
+	hs.tt.SetSize(796, 880)
+	hs.a.settings.AgentCodeView = true
+	chat := hs.a.agent
+	chat.turn = 2
+	chat.usage.total, chat.usage.rate = 6200, 42.8
+	chat.tools = nil
+	chat.messages = nil
+	start := time.Now().Add(-time.Minute)
+	add := func(turn uint64, kind, title string, from, to int) {
+		tool := &agentTool{kind: kind, title: title, status: "completed", turn: turn,
+			startedAt: start.Add(time.Duration(from) * time.Millisecond), finishedAt: start.Add(time.Duration(to) * time.Millisecond)}
+		chat.tools = append(chat.tools, tool)
+		chat.messages = append(chat.messages, &agentMessage{role: "tool", tool: tool})
+	}
+	chat.messages = append(chat.messages, &agentMessage{role: "user", text: "定位问题"})
+	add(1, "search", "定位问题", 0, 8400)
+	chat.messages = append(chat.messages, &agentMessage{role: "user", text: "修复对话跳转与思考计时"})
+	add(2, "read", "读取文件", 8400, 11600)
+	add(2, "edit", "修改文件", 11600, 13050)
+	add(2, "read", "读取变更", 13050, 14250)
+	add(2, "think", "生成审查意见", 14250, 31350)
+	member := &agentSubagent{id: "review", title: "Claude Code", model: "Hy4", turn: 2, status: "completed", tools: chat.tools[3:5]}
+	for _, tool := range member.tools {
+		tool.subagent = member
+	}
+	chat.subagents = []*agentSubagent{member}
+	add(2, "execute", "运行测试", 31350, 37050)
+	failed := chat.tools[len(chat.tools)-1]
+	failed.status, failed.text = "failed", "思考结束后，计时器仍在更新\nTestTimer failed"
+	hs.settle()
+	hs.clickDetail(locales.WorkspaceTrace())
+	hs.shot("trace-tree")
+	if !hs.tt.HasText("37.05 s") || !hs.tt.HasText("生成审查意见") || !hs.tt.HasText("1 项失败") {
+		t.Fatalf("missing trace details: %v", hs.tt.Texts())
+	}
+	hs.clickDetail(locales.WorkspaceTimeline())
+	hs.shot("trace-timeline")
+	if !hs.tt.HasText("10s") || !hs.tt.HasText("37.05s") {
+		t.Fatal("missing timeline ticks")
+	}
+	hs.tt.SetDark(false)
+	hs.settle()
+	hs.shot("trace-timeline-light")
+	hs.clickDetail(locales.TraceTree())
+	hs.shot("trace-tree-light")
+	hs.clickDetail(locales.WorkspaceTimeline())
+	hs.clickDetail(locales.TraceOutput())
+	if hs.tt.HasText(locales.TraceOutput()) || !hs.tt.HasText("TestTimer failed") {
+		t.Fatalf("expected output on first click: %v", hs.tt.Texts())
+	}
+	hs.clickDetail(locales.TraceCollapse())
+	if hs.tt.HasText("生成审查意见") {
+		t.Fatal("collapse left child visible")
+	}
+	hs.clickDetail(locales.TraceExpand())
+	hs.clickDetail(locales.TraceTree())
+	if !hs.tt.HasText("生成审查意见") || hs.tt.HasText("37.05s") {
+		t.Fatal("tree did not restore child")
+	}
+}
+
 func TestAgentWorkspaceViews(t *testing.T) {
 	previous := i18n.Locale()
 	i18n.SetLocaleFunc(func() string { return "zh-Hans" })
@@ -126,6 +234,9 @@ func TestAgentWorkspaceViews(t *testing.T) {
 		t.Fatal("dismissed details reopened")
 	}
 	hs.clickDetail(locales.AgentChatDetails())
+	if hs.tt.HasText(locales.AgentContextComposition()) {
+		t.Fatal("usage details tab should be removed from the agent workspace")
+	}
 	for _, item := range []struct {
 		label string
 		page  agentWorkspacePage
@@ -133,7 +244,6 @@ func TestAgentWorkspaceViews(t *testing.T) {
 	}{
 		{locales.WorkspaceTrace(), workspaceTrace, "workspace-trace"},
 		{locales.AgentTeam(), workspaceTeam, "workspace-team"},
-		{locales.AgentContextComposition(), workspaceContext, "workspace-context"},
 		{locales.WorkspaceConversation(), workspaceChat, "workspace-return"},
 	} {
 		hs.clickDetail(item.label)
@@ -142,21 +252,25 @@ func TestAgentWorkspaceViews(t *testing.T) {
 		}
 		hs.shot(item.shot)
 		if item.page == workspaceTrace {
-			hs.clickDetail(locales.AgentToolCalls())
-			if !hs.tt.HasText("Read") || !hs.tt.HasText("Search") {
-				t.Fatal("timeline lookup group did not expand")
+			hs.clickDetail(locales.AgentTurnNumber("1"))
+			if hs.tt.HasText(read.title) {
+				t.Fatal("collapsed turn shows tools")
+			}
+			hs.clickDetail(locales.AgentTurnNumber("1"))
+			if !hs.tt.HasText(read.title) || !hs.tt.HasText(search.title) {
+				t.Fatal("trace turn did not expand")
 			}
 			if !hs.tt.HasText("Bash") || !hs.tt.HasText("pytest -q") {
 				t.Fatal("trace should show the test command")
 			}
 			hs.clickDetail(locales.WorkspaceTimeline() + " · " + locales.WorkspaceActivity())
 			hs.clickDetail(locales.AgentTools() + " · Read")
-			if chat.traceKind != "Read" || hs.tt.HasText(locales.WorkspaceInspect()) {
+			if chat.traceKind != "Read" || hs.tt.HasText(tool.title) || !hs.tt.HasText(read.title) {
 				t.Fatal("read filter should hide edits")
 			}
 			hs.clickDetail(locales.WorkspaceTimeline() + " · Read")
 			hs.clickDetail(locales.AgentTools() + " · " + locales.WorkspaceActivity())
-			if !hs.tt.HasText(locales.WorkspaceInspect()) {
+			if !hs.tt.HasText(tool.title) {
 				t.Fatal("clearing the activity filter should restore edits")
 			}
 		}

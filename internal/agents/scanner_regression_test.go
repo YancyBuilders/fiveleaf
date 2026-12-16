@@ -174,6 +174,20 @@ func TestCustomCodexAndPiHomes(t *testing.T) {
 	}
 }
 
+func TestPiHistoryUserEnvelope(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "pi.jsonl")
+	write(t, path, `{"type":"session","id":"pi","cwd":"/workspace"}
+{"type":"message","message":{"role":"user","content":[{"type":"text","text":"[user]\nReview\n\n"}]}}
+{"type":"message","message":{"role":"assistant","content":"[user]\nExample"}}
+`)
+	session, ok := readPi(path)
+	session.Transcript = path
+	history, err := ReadHandoff(session)
+	if !ok || err != nil || session.Prompt != "Review" || len(history.Messages) != 2 || history.Messages[0].Text != "Review" || history.Messages[1].Text != "[user]\nExample" {
+		t.Fatalf("prompt %q history %+v error %v", session.Prompt, history, err)
+	}
+}
+
 func TestPiReadsLateTitleAndIgnoresEmptySessions(t *testing.T) {
 	home := t.TempDir()
 	path := filepath.Join(home, ".pi", "agent", "sessions", "--workspace--", "session.jsonl")

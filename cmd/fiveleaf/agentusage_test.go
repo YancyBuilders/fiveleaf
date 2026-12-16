@@ -149,10 +149,10 @@ func TestAgentUsageFooterLayout(test *testing.T) {
 				sizeChatWorkspace(harness, 900)
 				harness.a.settings.AgentUsage = ""
 				harness.settle()
-				work, workVisible := harness.tt.Find(counts)
+				work, workVisible := harness.tt.Find(counts + " · 188 tok/s")
 				tokens, tokensVisible := harness.tt.Find("137M tok")
 				if !workVisible || !tokensVisible {
-					test.Fatalf("incorrect compact view: %v", harness.tt.Texts())
+					test.Fatalf("compact view hid token speed: %v", harness.tt.Texts())
 				}
 				checkCentered(work, tokens)
 			})

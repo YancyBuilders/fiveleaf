@@ -3,7 +3,15 @@ package agents
 import (
 	"encoding/json"
 	"os"
+	"strings"
 )
+
+func piUserText(text string) string {
+	if header, body, found := strings.Cut(text, "\n"); found && strings.TrimSuffix(header, "\r") == "[user]" && strings.TrimSpace(body) != "" {
+		return strings.TrimSpace(body)
+	}
+	return text
+}
 
 func readPi(path string) (Session, bool) {
 	session := Session{Harness: Pi}
@@ -40,7 +48,7 @@ func readPi(path string) (Session, bool) {
 			}
 		case "message":
 			if session.Prompt == "" && entry.Message.Role == "user" {
-				session.Prompt = promptOf(entry.Message.Content)
+				session.Prompt = session.firstPromptOf(entry.Message.Content)
 			}
 		}
 	}

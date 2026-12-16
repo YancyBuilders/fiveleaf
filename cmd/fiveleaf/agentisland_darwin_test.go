@@ -3,6 +3,8 @@ package main
 import (
 	"testing"
 	"time"
+
+	"fiveleaf/internal/settings"
 )
 
 func TestAgentIslandLifecycle(t *testing.T) {
@@ -48,11 +50,46 @@ func TestAgentIslandBackgroundProject(t *testing.T) {
 	}
 }
 
+func TestAgentIslandClickOpensTaskChat(t *testing.T) {
+	if !agentCapabilityEnabled {
+		t.Skip("requires fiveleaf_agents")
+	}
+	frame, projects, _ := railFixture(t, t.TempDir(), t.TempDir())
+	owner := projects[0].a
+	chat := owner.agent
+	owner.settings.AgentServers = map[string]settings.AgentServer{"fixture": {Name: "Fixture", Protocol: "cli", Command: "fixture"}}
+	owner.initChatTarget(chat)
+	var island agentIsland
+	island.change(owner, chat, agentTaskRunning, time.Now())
+	frame.active = projects[1]
+	island.showTask(0)
+	if owner.host.(*fakeHost).showed != owner || owner.agent != chat || !owner.chatShown(chat) {
+		t.Fatal("clicking a running island task did not show its conversation")
+	}
+}
+
 func TestAgentIslandFrame(t *testing.T) {
 	area := islandRect(-1440, 20, 1440, 880)
 	frame := islandFrame(area, railPoint{X: -10, Y: 40}, 380, 218)
 	if frame != islandRect(-380, 20, 380, 218) {
 		t.Fatalf("expanded panel escaped the secondary display: %v", frame)
+	}
+}
+
+func TestAgentIslandOverlap(t *testing.T) {
+	primary := islandRect(0, 0, 1920, 1080)
+	left := islandRect(-1440, 0, 1440, 900)
+	above := islandRect(0, 1080, 1440, 900)
+	crossing := islandRect(-500, 200, 600, 400)
+	if islandOverlap(crossing, left, 1080) <= islandOverlap(crossing, primary, 1080) || islandOverlap(islandRect(50, -300, 200, 100), above, 1080) != 20000 {
+		t.Fatal("wrong display overlap for Quartz coordinates")
+	}
+}
+
+func TestAgentIslandExternalFocus(t *testing.T) {
+	var island agentIsland
+	if !island.followDisplay() || island.display.Size.Width == 0 {
+		t.Fatal("no display selected without a focused FiveLeaf window")
 	}
 }
 

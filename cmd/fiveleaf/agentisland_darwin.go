@@ -83,10 +83,13 @@ func (island *agentIsland) watch(window *frame) {
 
 func (island *agentIsland) followDisplay() bool {
 	window := island.focused
-	if window == nil || window.win.IsDestroyed() {
-		return false
+	var screen objc.ID
+	if window != nil && !window.win.IsDestroyed() && window.win.IsFocused() {
+		screen = objc.ID(window.win.NativeHandle()).Send(sel("screen"))
 	}
-	screen := objc.ID(window.win.NativeHandle()).Send(sel("screen"))
+	if screen == 0 {
+		screen = islandFrontScreen()
+	}
 	if screen == 0 {
 		return false
 	}
@@ -204,6 +207,9 @@ func (island *agentIsland) collapse() {
 	island.previewUntil = time.Time{}
 	island.previewText = ""
 	island.expanded = false
+	if island.panel == 0 {
+		return
+	}
 	island.panel.Send(sel("resignKeyWindow"))
 	island.render()
 }
@@ -235,13 +241,23 @@ func (island *agentIsland) click(tag int) {
 	default:
 		index := tag - 3
 		if index >= 0 && index < len(island.tasks) {
-			task := island.tasks[index]
-			island.collapse()
-			task.owner.openNotifiedChat(task.chat)
+			island.showTask(index)
 		}
 		return
 	}
 	island.render()
+}
+
+func (island *agentIsland) showTask(index int) {
+	if index < 0 || index >= len(island.tasks) {
+		return
+	}
+	task := island.tasks[index]
+	island.collapse()
+	if task.owner != nil {
+		task.owner.host.showApp(task.owner)
+		task.owner.openNotifiedChat(task.chat)
+	}
 }
 
 func (island *agentIsland) tick() {

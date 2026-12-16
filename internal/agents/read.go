@@ -229,6 +229,9 @@ func (source Session) firstPromptOf(content json.RawMessage) string {
 	} else if decoded, ok := source.DecodeCodexFirstPrompt(text, 0); ok {
 		return oneLine(decoded)
 	}
+	if source.Harness == Pi {
+		text = piUserText(text)
+	}
 	return oneLine(promptText(text))
 }
 

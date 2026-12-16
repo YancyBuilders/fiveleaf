@@ -252,15 +252,31 @@ func sessionContinuationContext(source agents.Session, history agents.Handoff) s
 
 func (chat *agentChat) importContinuation(history agents.Handoff) {
 	historical := make([]*agentMessage, 0, len(history.Messages)+len(chat.messages))
-	for _, message := range history.Messages {
+	activities := history.Activities
+	for index, message := range history.Messages {
+		if message.Role == "user" && len(history.Activities) > 0 {
+			chat.turn++
+		}
 		role := message.Role
 		if role == "assistant" && message.Phase == "commentary" {
 			role = "commentary"
 		}
 		historical = append(historical, &agentMessage{role: role, text: message.Text, historical: true})
+		for len(activities) > 0 && activities[0].After == index+1 {
+			call := activities[0]
+			activities = activities[1:]
+			if call.Thought != "" {
+				historical = append(historical, &agentMessage{role: "thought", text: call.Thought, historical: true, turn: chat.turn, expansionSet: true})
+				continue
+			}
+			tool := &agentTool{id: "history:" + call.ID, title: call.Name, kind: strings.ToLower(call.Name), status: call.Status, text: call.Output,
+				turn: chat.turn, startedAt: call.Started, finishedAt: call.Finished, expansionSet: true}
+			chat.tools = append(chat.tools, tool)
+			historical = append(historical, &agentMessage{role: "tool", tool: tool, historical: true})
+		}
 	}
 	chat.messages = append(historical, chat.messages...)
-	chat.continuation.context = sessionContinuationContext(chat.continuation.source, history)
+	chat.continuation.context = sessionContinuationContext(chat.continuation.source, history.Context())
 	chat.continuation.loaded, chat.continuation.truncated = true, history.Truncated
 }
 
@@ -273,8 +289,13 @@ func (a *app) loadSessionContinuation(chat *agentChat) {
 	root, tree, generation := a.root, a.tree, chat.generation
 	h := a.chatHandler(chat)
 	source := chat.continuation.source
+	resume := chat.continuation.resume
 	go func() {
-		history, err := agents.ReadHandoff(source)
+		read := agents.ReadHandoff
+		if resume {
+			read = agents.ReadHistory
+		}
+		history, err := read(source)
 		h.dispatch(func(owner *app) {
 			chat.contextLoading = max(0, chat.contextLoading-1)
 			if owner.loadsClosed || owner.root != root || owner == a && owner.tree != tree || chat.generation != generation || owner.agentChats[agentChatKey(chat)] != chat {

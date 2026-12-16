@@ -70,6 +70,7 @@ var agentChatFields = []Field{
 	{Key: "agentCodeView", Category: CatAgent, Kind: KindBool},
 	{Key: "agentUsage", Category: CatAgent, Kind: KindEnum, Options: []string{"", "detailed"}},
 	{Key: "agentFilePreview", Category: CatAgent, Kind: KindBool},
+	{Key: "agentSimulateTyping", Category: CatAgent, Kind: KindBool},
 	{Key: "agentBusySend", Category: CatAgent, Kind: KindEnum, Options: []string{"", "interrupt"}},
 }
 

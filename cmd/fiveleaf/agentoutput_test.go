@@ -427,6 +427,27 @@ func TestAgentThoughtStopsTimingAfterReply(t *testing.T) {
 	}
 }
 
+func TestAgentThoughtStopsWhenToolStarts(t *testing.T) {
+	hs := newHarness(t, true)
+	agentViewFixture(hs)
+	chat := hs.a.agent
+	chat.sessionID, chat.busy = "tool-thought", true
+	agentOutputChunk(t, hs, "agent_thought_chunk", "Checking the tool result.")
+	thought := chat.messages[0]
+	if !thought.finishedAt.IsZero() {
+		t.Fatal("reasoning ended before the tool started")
+	}
+	agentOutputUpdate(t, hs, map[string]any{"sessionUpdate": "tool_call", "toolCallId": "read-1", "title": "Read main.go", "kind": "read", "status": "in_progress"})
+	if thought.finishedAt.IsZero() {
+		t.Fatal("reasoning kept timing after the tool call started")
+	}
+	stopped := agentMessageElapsed(thought)
+	time.Sleep(20 * time.Millisecond)
+	if got := agentMessageElapsed(thought); got != stopped {
+		t.Fatalf("reasoning timer moved after the tool started: %q -> %q", stopped, got)
+	}
+}
+
 func TestAgentThoughtUsesCompactDisclosureAndDistinctInk(t *testing.T) {
 	for _, dark := range []bool{false, true} {
 		t.Run(fmt.Sprintf("dark=%v", dark), func(t *testing.T) {

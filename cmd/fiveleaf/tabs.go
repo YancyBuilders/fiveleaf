@@ -85,9 +85,16 @@ func (a *app) tabStrip(c *ui.Context, col *column) {
 	var closing *colTab
 	// The column that has the keyboard shows it on its tab.
 	focused := col == a.column()
-	drop := func(e ui.Element, before *colTab) {
+	drop := func(e ui.Element, before *colTab, center bool) {
 		if it, ok := ui.Drop[dragItem](e); ok {
 			a.post(func() {
+				if center && col.canGroupDrop(it.tab, before) {
+					a.groupDroppedTab(col, it.tab, before)
+					return
+				}
+				if before == nil && col.canGroupDrop(it.tab, nil) && it.tab.group != nil {
+					a.setTabGroup(it.tab, nil)
+				}
 				at := len(col.tabs)
 				if _, i := a.locate(before); i >= 0 {
 					at = i
@@ -117,7 +124,7 @@ func (a *app) tabStrip(c *ui.Context, col *column) {
 		narrowed := viewport > 0 && viewport < col.tabViewport
 		col.tabViewport = viewport
 		// Past the last tab: there.
-		drop(strip, nil)
+		drop(strip, nil, false)
 		_, atEnd := a.dragOver(strip)
 		atEnd = atEnd || strip.FileDragOver()
 		strip.Children(func() {
@@ -140,7 +147,7 @@ func (a *app) tabStrip(c *ui.Context, col *column) {
 								ui.Box(c).Size(1, 14).Background(p.border.Alpha(0.65)).PassThrough()
 							})
 						}
-						drop(gap, t)
+						drop(gap, t, false)
 						_, gapOver = a.dragOver(gap)
 						gapOver = gapOver || gap.FileDragOver()
 						insertLeft = -m.gap/2 - 1
@@ -151,7 +158,7 @@ func (a *app) tabStrip(c *ui.Context, col *column) {
 						for end < len(col.tabs) && col.tabs[end].group == group {
 							end++
 						}
-						a.tabGroupHeader(c, col, group, end-i)
+						a.tabGroupHeader(c, col, t, end-i)
 						if group.collapsed && !active {
 							continue
 						}
@@ -191,8 +198,11 @@ func (a *app) tabStrip(c *ui.Context, col *column) {
 					if tab.Dragging() {
 						a.dragNow = true
 					}
-					drop(tab, t)
-					_, over := a.dragOver(tab)
+					pointer, _, _ := tab.PointerPosition()
+					center := box.W > 0 && pointer >= box.W*0.35 && pointer <= box.W*0.7
+					drop(tab, t, center)
+					item, over := a.dragOver(tab)
+					grouping := over && center && col.canGroupDrop(item.tab, t)
 					over = over || tab.FileDragOver() || gapOver
 					hovered := tab.Hovered()
 					under := p.strip
@@ -247,7 +257,9 @@ func (a *app) tabStrip(c *ui.Context, col *column) {
 						if group != nil && group.agent {
 							tip += "\n" + locales.TabGroupReadOnly(group.name)
 						}
-						if over {
+						if grouping {
+							ui.Box(c).Absolute().Top(2).Bottom(2).Left(2).Right(2).Radius(6).BorderWidth(2).BorderColor(p.accent).Background(p.accent.Alpha(0.14)).PassThrough()
+						} else if over {
 							// Where the tab dragged goes: before this one.
 							ui.Box(c).Absolute().Top(0).Bottom(0).Left(insertLeft).Width(2).Radius(1).Background(p.accent)
 						}

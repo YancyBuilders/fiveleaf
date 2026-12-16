@@ -1,11 +1,11 @@
 package main
 
 import (
-	"slices"
 	"strconv"
 
 	"fiveleaf/locales"
 	"github.com/egoist/mygo/ui"
+	icons "github.com/smallnest/uix/components/lucide"
 )
 
 type agentWorkspacePage int
@@ -14,14 +14,13 @@ const (
 	workspaceChat agentWorkspacePage = iota
 	workspaceTeam
 	workspaceTrace
-	workspaceContext
 )
 
 func (a *app) workspaceTabs(context *ui.Context, chat *agentChat) {
 	pal := a.pal
 	ui.ScrollHorizontal(context.Key("workspace-tabs")).Height(39).FillWidth().Shrink(0).BorderWidth(0, 0, 1, 0).BorderColor(pal.border).Children(func() {
 		ui.Row(context).Height(38).Padding(0, 24).Gap(32).Children(func() {
-			for index, label := range []string{locales.WorkspaceConversation(), locales.AgentTeam(), locales.WorkspaceTrace(), locales.AgentContextComposition()} {
+			for index, label := range []string{locales.WorkspaceConversation(), locales.AgentTeam(), locales.WorkspaceTrace()} {
 				page := agentWorkspacePage(index)
 				if !a.settings.AgentCodeView && page == workspaceTrace {
 					continue
@@ -58,7 +57,6 @@ func (a *app) workspaceTabs(context *ui.Context, chat *agentChat) {
 }
 
 func (a *app) workspacePage(context *ui.Context, chat *agentChat) {
-	pal := a.pal
 	pane := ui.Column(context.Key("workspace").Key(int(chat.page))).Grow(1).FillWidth().MinHeight(0).MinWidth(0)
 	pane.Children(func() {
 		width := pane.LayoutBounds().W
@@ -70,155 +68,47 @@ func (a *app) workspacePage(context *ui.Context, chat *agentChat) {
 			}
 			return
 		}
-		ui.Scroll(context).FillWidth().Grow(1).MinHeight(0).Children(func() {
-			ui.Column(context).FillWidth().MaxWidth(940).AlignSelf(ui.Center).Padding(22, 18).Gap(16).Children(func() {
-				switch chat.page {
-				case workspaceContext:
-					snapshot := a.contextSnapshot(chat)
-					ui.Text(context, locales.AgentContextComposition()).FontSize(19).FontWeight(600).TextColor(pal.text)
-					a.agentContextInsights(context, chat, snapshot, min(width, 940))
-					a.chatDetailsSources(context, chat)
-				case workspaceTrace:
-					a.traceHeader(context, chat)
-					if len(chat.tools) == 0 {
-						ui.Text(context, locales.WorkspaceTraceEmpty()).TextColor(pal.muted).FontSize(14)
-					}
-					var visible [][]*agentTool
-					for _, tool := range chat.tools {
-						if tool != nil && (chat.traceKind == "" || agentToolKindLabel(tool) == chat.traceKind) {
-							last := len(visible) - 1
-							if last >= 0 && agentLookup(tool) && tool.status == "completed" && agentLookup(visible[last][0]) && visible[last][0].status == "completed" && visible[last][0].turn == tool.turn {
-								visible[last] = append(visible[last], tool)
-							} else {
-								visible = append(visible, []*agentTool{tool})
-							}
-						}
-					}
-					for index, group := range visible {
-						tool := group[0]
-						row := ui.Row(context.Key(tool)).FillWidth().MinWidth(0).Gap(12).AlignItems(ui.Start)
-						if width >= 540 && index+1 < len(visible) {
-							row.Draw(func(painter *ui.Painter, bounds ui.Rect) {
-								painter.Fill(ui.Rect{X: bounds.X + 16, Y: bounds.Y + 38, W: 1, H: bounds.H - 16}, pal.border, 0)
-							})
-						}
-						row.Children(func() {
-							if width >= 540 {
-								ui.Row(context).Width(116).Padding(6, 0).AlignItems(ui.Center).Gap(10).Children(func() {
-									icon := iconActivity
-									switch agentToolKindLabel(tool) {
-									case "Edit":
-										icon = iconPencil
-									case "Read":
-										icon = iconFileText
-									case "Search":
-										icon = iconSearch
-									case "Bash":
-										icon = iconTerminal
-									}
-									ui.Box(context).Size(32, 32).Radius(16).Center().Background(pal.accent.Alpha(0.1)).Children(func() {
-										ui.Icon(context, icon).FontSize(16).TextColor(pal.accent)
-									})
-									if !tool.startedAt.IsZero() {
-										ui.Text(context, tool.startedAt.Format("15:04:05")).FontSize(12).FontFeatures("tnum").TextColor(pal.muted)
-									}
-								})
-							}
-							ui.Column(context).Grow(1).Basis(0).MinWidth(0).Children(func() {
-								if len(group) > 1 {
-									open := ui.Local(row, "lookup-open", func() bool { return false })
-									if agentToolRunHeader(context, pal, group, "", *open, true).Clicked() {
-										*open = !*open
-									}
-									if !*open {
-										return
-									}
-								}
-								for _, entry := range group {
-									a.agentToolCard(context, entry, pal, false, chat.busy && entry.turn == chat.turn, true, true)
-								}
-							})
-						})
-					}
-				}
-			})
-		})
+		a.traceView(context, chat, pane)
 	})
 }
 
-func (a *app) traceHeader(context *ui.Context, chat *agentChat) {
+func (a *app) traceFilter(context *ui.Context, chat *agentChat, kinds []string) {
 	pal := a.pal
-	kinds := []string{""}
-	files := make(map[string]bool)
-	steps, passed := 0, 0
-	for _, tool := range chat.tools {
-		if tool == nil {
-			continue
+	label := func(kind string) string {
+		if kind == "" {
+			return locales.WorkspaceActivity()
 		}
-		kind := agentToolKindLabel(tool)
-		if !slices.Contains(kinds, kind) {
-			kinds = append(kinds, kind)
-		}
-		steps++
-		passed += passedTests(tool)
-		if tool.status == "completed" && tool.kind != "read" {
-			for _, change := range tool.changes {
-				if change.path != "" && change.path != "/dev/null" && (!change.existed || change.oldText != change.newText) {
-					files[change.path] = true
-				}
-			}
-		}
+		return kind
 	}
-	if !slices.Contains(kinds, chat.traceKind) {
-		chat.traceKind = ""
+	button := ui.ButtonBase(context.Key("filter")).Label(locales.WorkspaceTimeline() + " · " + label(chat.traceKind)).Padding(8).Gap(6).Radius(8).AlignItems(ui.Center).Cursor(ui.CursorPointer)
+	open := ui.Local(button, "open", func() bool { return false })
+	if button.Clicked() {
+		*open = !*open
 	}
-	ui.Row(context.Key("trace-header")).FillWidth().Wrap().AlignItems(ui.Center).Gap(10).Children(func() {
-		ui.Column(context).Grow(1).Gap(10).Children(func() {
-			ui.Text(context, locales.WorkspaceTimeline()).FontSize(23).FontWeight(600).TextColor(pal.text)
-			summary := locales.WorkspaceSteps(steps) + "   ·   " + locales.WorkspaceFiles(len(files))
-			if passed > 0 {
-				summary += "   ·   " + locales.WorkspacePassed(passed)
-			}
-			ui.Text(context, summary).FontSize(14).TextColor(pal.muted)
-		})
-		if steps == 0 {
-			return
-		}
-		label := func(kind string) string {
-			if kind == "" {
-				return locales.WorkspaceActivity()
-			}
-			return kind
-		}
-		button := ui.ButtonBase(context.Key("filter")).Label(locales.WorkspaceTimeline() + " · " + label(chat.traceKind)).Padding(8).Gap(6).Radius(8).AlignItems(ui.Center).Cursor(ui.CursorPointer)
-		open := ui.Local(button, "open", func() bool { return false })
-		if button.Clicked() {
-			*open = !*open
-		}
-		if button.Hovered() || button.FocusVisible() || *open {
-			button.Background(pal.hover)
-		}
-		button.Expanded(*open).Children(func() {
-			ui.Text(context, label(chat.traceKind)).FontSize(14).TextColor(pal.accent)
-			ui.Icon(context, iconChevronDown).FontSize(12).TextColor(pal.accent)
-		})
-		if *open {
-			ui.PopoverBase(context.Key("kinds"), button, open, func(panel ui.Element) {
-				a.floating(context, panel.Width(162).Padding(6).Radius(12), false).Children(func() {
-					for _, kind := range kinds {
-						item := ui.ButtonBase(context.Key("filter-" + kind)).Label(locales.AgentTools() + " · " + label(kind)).FillWidth().Padding(8).Radius(6).Cursor(ui.CursorPointer)
-						if item.Hovered() || item.FocusVisible() || chat.traceKind == kind {
-							item.Background(pal.hover)
-						}
-						item.Children(func() { ui.Text(context, label(kind)).FontSize(14).TextColor(pal.text) })
-						if item.Clicked() {
-							chat.traceKind, *open = kind, false
-						}
-					}
-				})
-			})
-		}
+	if button.Hovered() || button.FocusVisible() || *open {
+		button.Background(pal.hover)
+	}
+	button.Expanded(*open).Children(func() {
+		ui.Icon(context, icons.ListFilter()).FontSize(15).TextColor(pal.muted)
+		ui.Text(context, label(chat.traceKind)).FontSize(13).TextColor(pal.muted)
+		ui.Icon(context, iconChevronDown).FontSize(11).TextColor(pal.muted)
 	})
+	if *open {
+		ui.PopoverBase(context.Key("kinds"), button, open, func(panel ui.Element) {
+			a.floating(context, panel.Width(162).Padding(6).Radius(12), false).Children(func() {
+				for _, kind := range kinds {
+					item := ui.ButtonBase(context.Key("filter-" + kind)).Label(locales.AgentTools() + " · " + label(kind)).FillWidth().Padding(8).Radius(6).Cursor(ui.CursorPointer)
+					if item.Hovered() || item.FocusVisible() || chat.traceKind == kind {
+						item.Background(pal.hover)
+					}
+					item.Children(func() { ui.Text(context, label(kind)).FontSize(14).TextColor(pal.text) })
+					if item.Clicked() {
+						chat.traceKind, *open = kind, false
+					}
+				}
+			})
+		})
+	}
 }
 
 func (a *app) workspaceMember(context *ui.Context, chat *agentChat, child *agentSubagent) {

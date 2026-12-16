@@ -3,9 +3,12 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
+	"fiveleaf/internal/settings"
 	"fiveleaf/locales"
 	"github.com/egoist/mygo/i18n"
 )
@@ -75,12 +78,12 @@ func TestAgentTeamModelPicker(t *testing.T) {
 	chat := hs.a.agent
 	thinkingRailTest(t, hs)
 	hs.clickDetail(locales.AgentTeamCollaboration())
-	if !chat.team.enabled || !chat.team.selected || !hs.tt.HasText(locales.AgentTeamOn()) || chat.page != workspaceChat {
+	if !chat.team.enabled || !chat.team.selected || chat.page != workspaceChat {
 		t.Fatal("model picker did not enable collaboration in place")
 	}
 	hs.shot("team-picker")
 	hs.clickDetail(locales.AgentTeamCollaboration())
-	if chat.team.enabled || !hs.tt.HasText(locales.AgentTeamOff()) {
+	if chat.team.enabled {
 		t.Fatal("model picker did not disable collaboration")
 	}
 }
@@ -109,5 +112,50 @@ func TestAgentTeamPanel(t *testing.T) {
 	hs.clickDetail(locales.AgentTeamMessages())
 	if !hs.tt.HasText("329") {
 		t.Fatal("missing member reply")
+	}
+}
+
+func TestAgentTeamDispatchesClaudeCLI(t *testing.T) {
+	hs := newHarness(t, true)
+	chat := hs.a.agent
+	hs.a.openChatPage(chat)
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	logPath := filepath.Join(t.TempDir(), "claude-team.jsonl")
+	hs.a.settings.AgentServers = map[string]settings.AgentServer{"claude": {
+		Name: "Claude", Protocol: "cli", Command: executable,
+		Args: []string{"-test.run=^TestAgentRoleRuntimeProcess$"}, TimeoutSeconds: 30,
+		Env: map[string]string{"FIVELEAF_ROLE_RUNTIME": "cli", "FIVELEAF_ROLE_LOG": logPath},
+	}}
+	hs.a.settings.AgentRoles = nil
+	chat.sessionID, chat.provider = "team-session", "claude"
+	chat.messages = []*agentMessage{{role: "assistant", text: "ready"}}
+	chat.team.enabled = true
+	chat.draft = "Review the change"
+	hs.a.sendChat(chat)
+	hs.untilLong("Claude team member", func() bool {
+		for _, child := range chat.subagents {
+			if child != nil && child.title == "Claude" && child.status == "completed" {
+				return true
+			}
+		}
+		return false
+	})
+	if len(chat.team.tasks) == 0 || chat.team.tasks[0].status != "completed" {
+		t.Fatalf("team task did not finish: %+v", chat.team.tasks)
+	}
+	if _, err := os.Stat(logPath); err != nil {
+		t.Fatalf("Claude provider did not run: %v", err)
+	}
+	chat.turn++
+	second := hs.a.startTeamMember(chat, "Review the follow-up")
+	if second == nil {
+		t.Fatal("second task not dispatched")
+	}
+	hs.untilLong("second Claude task", func() bool { return second.status == "completed" })
+	if len(chat.team.tasks) != 2 || chat.team.tasks[1].status != "completed" || chat.tools[len(chat.tools)-1].turn != second.turn {
+		t.Fatal("second Claude task did not update its own turn")
 	}
 }

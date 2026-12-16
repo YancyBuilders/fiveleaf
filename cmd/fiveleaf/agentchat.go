@@ -762,13 +762,22 @@ func (a *app) updateChatSession(s *agentChat, session acp.Session, notice bool) 
 			firstUser := true
 			for _, message := range session.Replay {
 				text := message.Text
+				if message.Role == "user" {
+					s.turn++
+				}
+				if call := message.Tool; call != nil {
+					tool := &agentTool{id: "history:" + call.ID, title: call.Title, kind: call.Kind, status: call.Status, text: call.Output, turn: s.turn, expansionSet: true}
+					s.tools = append(s.tools, tool)
+					historical = append(historical, &agentMessage{role: "tool", tool: tool, historical: true})
+					continue
+				}
 				if firstUser && message.Role == "user" {
 					firstUser = false
 					if decoded, ok := s.continuation.source.DecodeCodexFirstPrompt(text, message.FirstChunkBytes); ok {
 						text = decoded
 					}
 				}
-				historical = append(historical, &agentMessage{role: message.Role, text: text, historical: true})
+				historical = append(historical, &agentMessage{role: message.Role, text: text, turn: s.turn, historical: true, expansionSet: message.Role == "thought"})
 			}
 			s.messages = append(historical, s.messages...)
 			s.continuation.loaded, s.continuation.truncated = true, session.PartialReplay
@@ -898,11 +907,18 @@ func (a *app) sendChat(s *agentChat) {
 	if s.sources.draft.promptSize(s.draft) > s.chatDraftLimit() {
 		s.err = locales.AgentContextTooLarge()
 	} else if s.client == nil || s.sessionID == "" {
-		a.beginChat(s, s.draftPrompt())
+		text := s.draftPrompt()
+		a.beginChat(s, text)
+		if s.err == "" && s.team.enabled {
+			a.runTeamCollaboration(s, text)
+		}
 	} else {
 		text := s.draftPrompt()
 		s.stageDetailSources()
 		a.promptChat(s, text)
+		if s.err == "" && s.team.enabled {
+			a.runTeamCollaboration(s, text)
+		}
 	}
 	if s.err != "" {
 		s.lastTask = agentTaskFailed
@@ -1490,6 +1506,8 @@ func (h *agentHandler) appendOutput(session, subagentID, role string, messageID 
 			}
 			if child != nil {
 				child.finishThought()
+			} else if role == "tool" {
+				chat.finishReasoning()
 			}
 			message = &agentMessage{role: role, streamID: id, startedAt: time.Now(), subagent: child, turn: chat.turn}
 			*messages = append(*messages, message)

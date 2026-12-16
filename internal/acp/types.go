@@ -62,11 +62,18 @@ type Session struct {
 }
 
 type ReplayMessage struct {
+	Tool            *ReplayTool
 	Role, Text      string
 	FirstChunkBytes int
 }
 
+type ReplayTool struct {
+	ID, Title, Kind, Status, Output string
+}
+
 type sessionReplay struct {
+	tools             map[string]*ReplayTool
+	toolBytes         int
 	messages          []ReplayMessage
 	public, thought   replayStream
 	partial           bool
@@ -87,6 +94,24 @@ func (replay *sessionReplay) record(update sdk.SessionUpdate) {
 	var block ContentBlock
 	var messageID *string
 	switch {
+	case update.ToolCall != nil:
+		call := update.ToolCall
+		replay.recordTool(string(call.ToolCallId), call.Title, string(call.Kind), string(call.Status), call.Content, call.RawOutput)
+		return
+	case update.ToolCallUpdate != nil:
+		patch := update.ToolCallUpdate
+		var title, kind, status string
+		if patch.Title != nil {
+			title = *patch.Title
+		}
+		if patch.Kind != nil {
+			kind = string(*patch.Kind)
+		}
+		if patch.Status != nil {
+			status = string(*patch.Status)
+		}
+		replay.recordTool(string(patch.ToolCallId), title, kind, status, patch.Content, patch.RawOutput)
+		return
 	case update.UserMessageChunk != nil:
 		block = update.UserMessageChunk.Content
 		messageID = update.UserMessageChunk.MessageId
@@ -160,6 +185,61 @@ func (replay *sessionReplay) record(update sdk.SessionUpdate) {
 	stream.current.WriteString(separator)
 	stream.current.WriteString(text)
 	message.Text = stream.current.String()
+}
+
+func (replay *sessionReplay) recordTool(id, title, kind, status string, content []sdk.ToolCallContent, raw any) {
+	if id == "" || replay.public.full {
+		return
+	}
+	tool := replay.tools[id]
+	if tool == nil {
+		if len(replay.tools) >= 256 {
+			replay.partial = true
+			return
+		}
+		if replay.tools == nil {
+			replay.tools = make(map[string]*ReplayTool)
+		}
+		tool = &ReplayTool{ID: id, Status: "incomplete"}
+		replay.tools[id] = tool
+		replay.messages = append(replay.messages, ReplayMessage{Role: "tool", Tool: tool})
+		replay.public.last, replay.thought.last = 0, 0
+	}
+	if title != "" {
+		tool.Title = title
+	}
+	if kind != "" {
+		tool.Kind = kind
+	}
+	switch status {
+	case "completed", "failed", "cancelled":
+		tool.Status = status
+	}
+	var output strings.Builder
+	for _, part := range content {
+		if part.Content != nil && part.Content.Content.Text != nil {
+			if output.Len() > 0 {
+				output.WriteByte('\n')
+			}
+			output.WriteString(part.Content.Content.Text.Text)
+		}
+	}
+	text := output.String()
+	if text == "" {
+		text, _ = raw.(string)
+	}
+	if text != "" {
+		replay.toolBytes -= len(tool.Output)
+		room := (2 << 20) - replay.toolBytes
+		if len(text) > room {
+			for room > 0 && !utf8.RuneStart(text[room]) {
+				room--
+			}
+			text, replay.partial = strings.Clone(text[:room]), true
+		}
+		tool.Output = text
+		replay.toolBytes += len(text)
+	}
 }
 
 type SessionModelState struct {

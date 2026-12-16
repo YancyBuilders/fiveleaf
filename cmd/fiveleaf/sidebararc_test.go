@@ -37,8 +37,7 @@ func TestSidebarEdgeMotion(test *testing.T) {
 }
 
 func TestSidebarRailArcs(t *testing.T) {
-	frame, hosts, tester := railFixture(t, workspaceFixture(t))
-	project := hosts[0].a
+	frame, _, tester := railFixture(t, workspaceFixture(t))
 	frame.m.s.WindowOpacity = 0.6
 	frame.m.s.MicaAnimation = false
 	tester.SetVibrancy(true)
@@ -53,9 +52,10 @@ func TestSidebarRailArcs(t *testing.T) {
 			if !pinned || !present {
 				t.Fatal("missing rail controls")
 			}
-			bottom := height
-			if !mica {
-				bottom -= int(project.pal.metricsOr().pad)
+			bottom := height - int(railInset)
+			background := image.RGBAAt(160, height-1).A
+			if image.RGBAAt(160, bottom-1).A <= background || image.RGBAAt(160, bottom).A != background {
+				t.Errorf("Mica %v at %d: sidebar bottom gap differs from rail inset", mica, height)
 			}
 			center := float64(pin.X + pin.W/2)
 			upper, lower := float64(pin.Y+pin.H/2), float64(add.Y+add.H/2)

@@ -296,6 +296,7 @@ type Prefs struct {
 	AgentCodeView           bool     `json:"agentCodeView"`
 	AgentUsage              string   `json:"agentUsage,omitempty"`
 	AgentFilePreview        bool     `json:"agentFilePreview"`
+	AgentSimulateTyping     bool     `json:"agentSimulateTyping"`
 	AgentBusySend           string   `json:"agentBusySend,omitempty"`
 	// AgentServers are the ACP and CLI agents available in the Agent view. Only
 	// user settings may supply programs; folder settings cannot override them.
@@ -614,6 +615,7 @@ func Default() *Settings {
 			TerminalButtonRight: true,
 			AgentCodeView:       true,
 			AgentFilePreview:    true,
+			AgentSimulateTyping: true,
 			AgentServers:        map[string]AgentServer{},
 			AgentRoles:          map[string]AgentRole{},
 			AgentRolePresets:    map[string]AgentRoleOverride{},

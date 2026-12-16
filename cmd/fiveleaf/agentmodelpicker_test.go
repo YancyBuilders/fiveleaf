@@ -41,9 +41,8 @@ func TestAgentModelPickerWorkspaceActions(t *testing.T) {
 	if !chat.modelPicker.open {
 		hs.clickDetail(locales.AgentModel())
 	}
-	hs.clickDetail(locales.WorkspaceManageModels())
-	if !slices.Contains(hs.h.settingsShown, "agent:agentServers") || chat.modelPicker.open {
-		t.Fatal("model management should open agent settings and dismiss the picker")
+	if hs.tt.HasText(locales.WorkspaceManageModels()) {
+		t.Fatal("manage models should not be shown in the model picker")
 	}
 }
 

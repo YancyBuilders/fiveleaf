@@ -8,6 +8,36 @@ import (
 	"fiveleaf/locales"
 )
 
+func TestTabGroupsDrag(t *testing.T) {
+	hs := newHarness(t, true)
+	hs.a.toggleSidebar()
+	for _, name := range []string{"main.go", "README.md", "go.mod"} {
+		hs.a.openFile(hs.path(name), true)
+	}
+	hs.settle()
+	col := hs.a.column()
+	first, second, last := col.tabs[0], col.tabs[1], col.tabs[2]
+	drag := func(name string, x, y float32) { start, top := hs.tabCenter(name); hs.drag(start, top, x, y) }
+	center, top := hs.tabCenter("main.go")
+	drag("go.mod", center, top)
+	group := first.group
+	if group == nil || last.group != group {
+		t.Fatal("center drop did not create group")
+	}
+	header, ok := hs.tt.Find(group.name + " · 2")
+	if !ok {
+		t.Fatal("missing group header")
+	}
+	drag("README.md", header.X+header.W/2, header.Y+header.H/2)
+	if second.group != group {
+		t.Fatal("header drop did not join group")
+	}
+	drag("go.mod", center+470, top)
+	if last.group != nil || first.group != group || second.group != group {
+		t.Fatal("blank strip drop did not remove just one tab")
+	}
+}
+
 func TestTabGroupsKeepMembersTogether(t *testing.T) {
 	first, second := &tabGroup{name: "Initial"}, &tabGroup{name: "Later"}
 	left, right := &colTab{group: first}, &colTab{group: first}

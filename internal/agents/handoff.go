@@ -1,6 +1,7 @@
 package agents
 
 import (
+	"bufio"
 	"bytes"
 	"crypto/sha256"
 	"encoding/json"
@@ -10,6 +11,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
@@ -25,11 +27,26 @@ type HandoffMessage struct {
 }
 
 type Handoff struct {
-	Messages  []HandoffMessage
-	Truncated bool
+	Messages   []HandoffMessage
+	Activities []HandoffActivity
+	Truncated  bool
+}
+
+type HandoffActivity struct {
+	Thought                  string
+	After                    int
+	ID, Name, Status, Output string
+	Started, Finished        time.Time
 }
 
 type handoffEnvelope struct {
+	CallID                           string `json:"call_id"`
+	Name, Status                     string
+	Output                           json.RawMessage
+	Summary                          json.RawMessage
+	Timestamp                        json.RawMessage
+	ToolCallID                       string
+	IsError                          bool
 	Type, Role, Channel, Text, Phase string
 	ID, ParentID                     string
 	Content, Message, Payload        json.RawMessage
@@ -38,6 +55,7 @@ type handoffEnvelope struct {
 }
 
 type handoffEntry struct {
+	activity *HandoffActivity
 	HandoffMessage
 	origin           byte
 	digest           [32]byte
@@ -58,6 +76,14 @@ type handoffReader struct {
 }
 
 func ReadHandoff(session Session) (Handoff, error) {
+	return readHistory(session, false)
+}
+
+func ReadHistory(session Session) (Handoff, error) {
+	return readHistory(session, true)
+}
+
+func readHistory(session Session, display bool) (Handoff, error) {
 	if session.Transcript == "" {
 		return Handoff{}, errors.New("this session has no transcript")
 	}
@@ -80,8 +106,17 @@ func ReadHandoff(session Session) (Handoff, error) {
 	if !info.Mode().IsRegular() {
 		return Handoff{}, errors.New("the session transcript is not a regular file")
 	}
-	reader := handoffReader{pi: string(session.Harness) == "pi", parents: map[string]string{}, source: session}
-	if info.Size() <= handoffReadLimit {
+	reader := handoffReader{pi: session.Harness == Pi || session.Harness == OMP, parents: map[string]string{}, source: session}
+	if session.Harness == DSH {
+		decoder, err := dshDecoder(file)
+		if err != nil {
+			return Handoff{}, err
+		}
+		defer decoder.Close()
+		if err := reader.readLines(decoder); err != nil {
+			return Handoff{}, err
+		}
+	} else if info.Size() <= handoffReadLimit {
 		data, readErr := io.ReadAll(io.LimitReader(file, handoffReadLimit+1))
 		if readErr != nil {
 			return Handoff{}, fmt.Errorf("read session transcript: %w", readErr)
@@ -92,6 +127,10 @@ func ReadHandoff(session Session) (Handoff, error) {
 			data = handoffCompleteHead(data)
 		}
 		reader.read(data)
+	} else if display && info.Size() <= historyReadLimit && (session.Harness == Codex || session.Harness == Claude || reader.pi) {
+		if err := reader.readLines(file); err != nil {
+			return Handoff{}, err
+		}
 	} else {
 		reader.truncated = true
 		head := make([]byte, handoffReadLimit/2-1)
@@ -119,11 +158,49 @@ func ReadHandoff(session Session) (Handoff, error) {
 			reader.read(tail[newline+1:])
 		}
 	}
-	result := reader.finish()
+	result := reader.finish(display)
 	if len(result.Messages) == 0 {
 		return result, errors.New("the transcript contains no readable conversation messages")
 	}
 	return result, nil
+}
+
+const historyReadLimit = 32 << 20
+
+func (reader *handoffReader) readLines(input io.Reader) error {
+	limited := &io.LimitedReader{R: input, N: historyReadLimit + 1}
+	stream := bufio.NewReader(limited)
+	var line []byte
+	for {
+		part, err := stream.ReadSlice('\n')
+		if len(line) <= handoffReadLimit {
+			line = append(line, part...)
+		}
+		if err == bufio.ErrBufferFull {
+			continue
+		}
+		if limited.N == 0 {
+			reader.truncated = true
+			break
+		}
+		if err != nil && err != io.EOF {
+			return err
+		}
+		if len(line) > handoffReadLimit {
+			reader.truncated = true
+		} else if len(bytes.TrimSpace(line)) != 0 {
+			if reader.source.Harness == DSH {
+				reader.dshRecord(line)
+			} else {
+				reader.read(line)
+			}
+		}
+		line = line[:0]
+		if err == io.EOF {
+			break
+		}
+	}
+	return nil
 }
 
 func handoffCompleteHead(data []byte) []byte {
@@ -188,16 +265,55 @@ func (reader *handoffReader) record(data []byte, depth int) {
 		}
 	case "response_item":
 		var message handoffEnvelope
-		if json.Unmarshal(envelope.Payload, &message) == nil && message.Type == "message" {
+		if json.Unmarshal(envelope.Payload, &message) != nil {
+			return
+		}
+		if message.Type == "message" {
 			reader.message(message, 'r', "")
+			return
+		}
+		if reader.source.Harness != Codex || message.Channel != "" || message.IsMeta || message.IsSidechain {
+			return
+		}
+		var timestamp time.Time
+		_ = json.Unmarshal(envelope.Timestamp, &timestamp)
+		switch message.Type {
+		case "function_call", "custom_tool_call":
+			reader.startTool("", message.CallID, message.Name, timestamp)
+		case "function_call_output", "custom_tool_call_output":
+			output := handoffOutput(message.Output)
+			failed := message.Status == "failed"
+			for _, line := range strings.SplitN(output, "\n", 7) {
+				if line == "Output:" {
+					break
+				}
+				if code, ok := strings.CutPrefix(line, "Process exited with code "); ok {
+					failed = code != "0"
+					break
+				}
+			}
+			reader.endTool("", message.CallID, output, failed, timestamp)
+		case "reasoning":
+			var summary []transcriptTextPart
+			if json.Unmarshal(message.Summary, &summary) == nil {
+				for _, part := range summary {
+					if part.Type == "summary_text" {
+						reader.addThought(part.Text, 'r', "")
+					}
+				}
+			}
 		}
 	case "event_msg":
-		var event struct{ Type, Message string }
+		var event struct{ Type, Message, Text string }
 		if json.Unmarshal(envelope.Payload, &event) != nil {
 			return
 		}
 		role := ""
 		switch event.Type {
+		case "agent_reasoning":
+			if reader.source.Harness == Codex {
+				reader.addThought(event.Text, 'e', "")
+			}
 		case "user_message":
 			role = "user"
 		case "agent_message":
@@ -217,6 +333,7 @@ func (reader *handoffReader) record(data []byte, depth int) {
 				if message.Role == "" && (envelope.Type == "user" || envelope.Type == "assistant") {
 					message.Role = envelope.Type
 				}
+				message.Timestamp = envelope.Timestamp
 				reader.message(message, 0, envelope.ID)
 			}
 		} else {
@@ -231,8 +348,121 @@ func (reader *handoffReader) record(data []byte, depth int) {
 	}
 }
 
+func (reader *handoffReader) addThought(text string, origin byte, id string) {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return
+	}
+	if origin != 0 {
+		for index := len(reader.entries) - 1; index >= 0; index-- {
+			previous := &reader.entries[index]
+			if previous.activity == nil {
+				break
+			}
+			if previous.origin != 0 && previous.origin != origin && previous.activity.Thought == text {
+				previous.origin = 0
+				return
+			}
+		}
+	}
+	reader.entries = append(reader.entries, handoffEntry{id: id, origin: origin, activity: &HandoffActivity{Thought: text}})
+}
+
+func handoffOutput(content json.RawMessage) string {
+	var text string
+	if json.Unmarshal(content, &text) == nil {
+		return text
+	}
+	var parts []transcriptTextPart
+	if json.Unmarshal(content, &parts) != nil {
+		return ""
+	}
+	var output []string
+	for _, part := range parts {
+		if part.Type == "text" || part.Type == "output_text" {
+			output = append(output, part.Text)
+		}
+	}
+	return strings.Join(output, "\n")
+}
+
+func (reader *handoffReader) startTool(id, callID, name string, timestamp time.Time) {
+	if callID == "" || name == "" {
+		return
+	}
+	call := &HandoffActivity{ID: callID, Name: name, Started: timestamp, Status: "incomplete"}
+	reader.entries = append(reader.entries, handoffEntry{id: id, activity: call})
+}
+
+func (reader *handoffReader) endTool(id, callID, output string, failed bool, timestamp time.Time) {
+	if callID == "" {
+		return
+	}
+	result := &HandoffActivity{ID: callID, Finished: timestamp, Status: "completed", Output: output}
+	if failed {
+		result.Status = "failed"
+	}
+	reader.entries = append(reader.entries, handoffEntry{id: id, activity: result})
+}
+
+func (reader *handoffReader) activities(message handoffEnvelope, id string) bool {
+	if message.Role != "assistant" && message.Role != "user" && message.Role != "toolResult" {
+		return false
+	}
+	var timestamp time.Time
+	_ = json.Unmarshal(message.Timestamp, &timestamp)
+	if message.Role == "toolResult" {
+		reader.endTool(id, message.ToolCallID, handoffOutput(message.Content), message.IsError, timestamp)
+		return true
+	}
+	type activityPart struct {
+		ToolUseID                      string `json:"tool_use_id"`
+		IsError                        bool   `json:"is_error"`
+		Content                        json.RawMessage
+		Type, ID, Name, Text, Thinking string
+		Redacted                       bool
+	}
+	var parts []activityPart
+	if json.Unmarshal(message.Content, &parts) != nil {
+		return false
+	}
+	if message.Role == "user" {
+		for _, part := range parts {
+			if part.Type == "tool_result" || part.Type == "advisor_tool_result" {
+				reader.endTool(id, part.ToolUseID, handoffOutput(part.Content), part.IsError, timestamp)
+			}
+		}
+		return false
+	}
+	if reader.source.Harness != DSH && !slices.ContainsFunc(parts, func(part activityPart) bool {
+		return part.Type == "thinking" || part.Type == "toolCall" || part.Type == "tool_use" || part.Type == "server_tool_use"
+	}) {
+		return false
+	}
+	for _, part := range parts {
+		switch part.Type {
+		case "text", "input_text", "output_text":
+			reader.add(HandoffMessage{Role: "assistant", Text: part.Text}, 0, id, "")
+		case "thinking":
+			if !part.Redacted {
+				reader.addThought(part.Thinking, 0, id)
+			}
+		case "reasoning":
+			if reader.source.Harness == DSH && !part.Redacted {
+				reader.addThought(part.Text, 0, id)
+			}
+		case "toolCall", "tool_use", "server_tool_use":
+			reader.startTool(id, part.ID, part.Name, timestamp)
+		}
+	}
+	return true
+}
+
 func (reader *handoffReader) message(message handoffEnvelope, origin byte, id string) {
 	if message.IsMeta || message.IsSidechain || message.Channel == "analysis" || message.Channel == "summary" {
+		return
+	}
+	if origin == 0 && message.Channel == "" && reader.source.Harness != Codex && reader.activities(message, id) {
 		return
 	}
 	if message.Role != "user" && message.Role != "assistant" {
@@ -304,6 +534,9 @@ func handoffCleanText(text string) string {
 
 func (reader *handoffReader) add(message HandoffMessage, origin byte, id, decoded string) {
 	role, text := message.Role, message.Text
+	if reader.source.Harness == Pi && role == "user" {
+		text = piUserText(text)
+	}
 	cleaned := handoffCleanText(text)
 	if cleaned == "" {
 		return
@@ -368,7 +601,7 @@ func handoffShorten(text string, limit int) string {
 	return text[:start] + gap + text[end:]
 }
 
-func (reader *handoffReader) finish() Handoff {
+func (reader *handoffReader) finish(display bool) Handoff {
 	var active map[string]bool
 	if reader.pi && reader.leaf != "" {
 		active = map[string]bool{}
@@ -377,6 +610,8 @@ func (reader *handoffReader) finish() Handoff {
 		}
 	}
 	var messages []HandoffMessage
+	var activities []HandoffActivity
+	pending := map[string]int{}
 	for _, entry := range reader.entries {
 		if entry.dropped {
 			continue
@@ -386,10 +621,49 @@ func (reader *handoffReader) finish() Handoff {
 				continue
 			}
 		}
+		if activity := entry.activity; activity != nil {
+			if activity.Name != "" || activity.Thought != "" {
+				activity.After = len(messages)
+				if activity.Name != "" {
+					pending[activity.ID] = len(activities)
+				}
+				activities = append(activities, *activity)
+			} else if index, ok := pending[activity.ID]; ok {
+				call := &activities[index]
+				call.Output, call.Status, call.Finished = activity.Output, activity.Status, activity.Finished
+				delete(pending, activity.ID)
+			}
+			continue
+		}
 		messages = append(messages, entry.HandoffMessage)
 	}
 	firstUser := slices.IndexFunc(messages, func(message HandoffMessage) bool { return message.Role == "user" })
-	result := Handoff{Truncated: reader.truncated}
+	if display && firstUser >= 0 {
+		result := Handoff{Messages: messages[firstUser:], Truncated: reader.truncated}
+		for _, activity := range activities {
+			if activity.After > firstUser {
+				activity.After -= firstUser
+				result.Activities = append(result.Activities, activity)
+			}
+		}
+		return result
+	}
+	result := (Handoff{Messages: messages, Truncated: reader.truncated}).Context()
+	removed := len(messages) - len(result.Messages)
+	for _, activity := range activities {
+		if activity.After <= removed {
+			continue
+		}
+		activity.After -= removed
+		result.Activities = append(result.Activities, activity)
+	}
+	return result
+}
+
+func (history Handoff) Context() Handoff {
+	messages := history.Messages
+	firstUser := slices.IndexFunc(messages, func(message HandoffMessage) bool { return message.Role == "user" })
+	result := Handoff{Truncated: history.Truncated}
 	remaining := handoffTextLimit
 	if firstUser >= 0 {
 		remaining -= len(messages[firstUser].Text)

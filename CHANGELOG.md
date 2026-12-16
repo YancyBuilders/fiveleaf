@@ -3,6 +3,39 @@
 The update window shows the section of the version it offers. Every release
 needs a `## <version>` section here, or its build fails.
 
+## Unreleased
+
+- Sidebar buttons line up with the workspace tabs.
+
+- The sidebar now leaves the same gap along the bottom and outer side of the window.
+
+- Open local OMP and DSH conversations from the history sidebar.
+
+- Track each Claude collaboration task in its own turn, even with repeated requests.
+
+- Reopen saved tool calls and results in chat, the execution tree and the timeline.
+- Expand saved Codex summaries and thinking steps in Claude, Pi and compatible chat histories.
+
+- Copy a notification from the Mac island’s history without opening it or marking it as read.
+
+- Turn off **Settings → Agent → Simulate typing** to show file edits immediately in previews.
+
+- Drag tabs onto each other to create or join groups, or onto empty strip space to leave.
+
+- Pi history hides the leading `[user]` role marker in session previews and messages.
+
+- Execution history shows the running turn and elapsed time before the first tool call.
+
+- The Agent island follows the frontmost app’s window across Mac displays.
+
+- `scripts/dev.sh` now loads local FiveLeaf settings and plugin preferences on startup.
+
+- Clicking a running task in the Agent island opens its conversation.
+- Thinking duration stops when the Agent starts a tool or finishes replying.
+- Team collaboration starts independent Claude CLI members and shows their results.
+- Activity keeps tool details folded until expanded, and the Usage details tab is removed.
+- Switch between a step tree and a timeline in **Activity** to see where each turn spent time.
+
 ## 0.1.7
 
 - New groups take their name from the first line of the task.

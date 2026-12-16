@@ -42,12 +42,8 @@ func (a *app) sidebar(c *ui.Context, sidebarWidth float32) {
 	}
 	besideRail := a.railBesideSidebar()
 	left, right, bottom := sideInset, sideInset, sideInset
-	if besideRail {
-		bottom = m.pad
-	}
 	material := materialOf(c)
 	if material.mica() {
-		bottom = 0
 		if a.settings.SidebarRight {
 			left = 0
 		} else {
@@ -57,6 +53,7 @@ func (a *app) sidebar(c *ui.Context, sidebarWidth float32) {
 	mirror := besideRail && a.settings.SidebarRight
 	shoulder := float32(0)
 	if besideRail {
+		bottom = sidebarRailGap
 		if mirror {
 			right = sidebarRailGap
 		} else {
@@ -114,9 +111,7 @@ func (a *app) sidebar(c *ui.Context, sidebarWidth float32) {
 				ui.Box(c.Key("sidebar-outline")).Absolute().Top(0).Left(0).Right(0).Bottom(0).
 					Radius(m.radiusCard).Border(1, p.text.Alpha(0.08)).PassThrough()
 			}
-			const badgeInset = 7
-			headerHeight := float32(tabStripH + 2*badgeInset)
-			header := ui.Row(c).Height(headerHeight).Shrink(0).AlignItems(ui.Center).Justify(ui.Center)
+			header := ui.Row(c).Height(tabStripH).Shrink(0).AlignItems(ui.Center).Justify(ui.Center)
 			gap := m.gap / 2
 			if inline {
 				header.Padding(0, m.pad, 0, 2*m.gap).Gap(m.gap)
@@ -135,8 +130,8 @@ func (a *app) sidebar(c *ui.Context, sidebarWidth float32) {
 				if inline {
 					a.sidebarProject(c)
 				}
-				ui.ScrollHorizontal(c.Key("sidebar-activities")).Height(headerHeight).Shrink(1).MinWidth(0).ScrollbarInsets(0, m.gap).Children(func() {
-					ui.Row(c).Height(tabStripH).Margin(badgeInset, 0).Padding(0, m.gap).Gap(gap).AlignItems(ui.Center).Shrink(0).
+				ui.ScrollHorizontal(c.Key("sidebar-activities")).Height(tabStripH).Shrink(1).MinWidth(0).ScrollbarInsets(0, m.gap).Children(func() {
+					ui.Row(c).Height(tabStripH).Padding(0, m.gap).Gap(gap).AlignItems(ui.Center).Shrink(0).
 						Radius(m.radiusCard + 2).Background(p.text.Alpha(0.035)).Children(func() {
 						var gitButton, sessionsButton ui.Element
 						if a.root != "" {
@@ -402,10 +397,12 @@ func (a *app) activityCount(c *ui.Context, button ui.Element, count int) {
 	if count > 99 {
 		label = "99+"
 	}
-	ui.Text(c, label).AttachTo(button, ui.AnchorTopRight, ui.AnchorTopRight).Top(-7).Left(4).PassThrough().
-		FontSize(m.textMicro).FontWeight(m.weightBold).FontFeatures("tnum").Padding(0, 2).Radius(m.radiusFull).
-		MinWidth(15).TextAlign(ui.Center).Background(legible(sidebarAmber(p), false, white)).Border(1, p.chrome).TextColor(white).
-		ContentTransition(ui.ContentTransition{Numeric: true}).Transition(dotPop)
+	button.Children(func() {
+		ui.Text(c, label).Absolute().Top(-1).Right(-4).PassThrough().
+			FontSize(m.textMicro).FontWeight(m.weightBold).FontFeatures("tnum").Padding(0, 2).Radius(m.radiusFull).
+			MinWidth(15).TextAlign(ui.Center).Background(legible(sidebarAmber(p), false, white)).Border(1, p.chrome).TextColor(white).
+			ContentTransition(ui.ContentTransition{Numeric: true}).Transition(dotPop)
+	})
 }
 
 func (a *app) noFolder(c *ui.Context) {

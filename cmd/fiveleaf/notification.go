@@ -87,15 +87,18 @@ func notificationCard(c *ui.Context, palette *palette, notice ui.Toast, receipt 
 	})
 }
 
+func notificationCopyText(title, description string) string {
+	if title != "" && description != "" {
+		return title + "\n" + description
+	}
+	return title + description
+}
+
 func notificationCopyButton(c *ui.Context, palette *palette, title, description string) {
 	button := ui.ButtonBase(c.Key("copy"))
 	copiedUntil := ui.Local(button, "copied", func() time.Time { return time.Time{} })
 	if button.Clicked() {
-		text := title
-		if title != "" && description != "" {
-			text += "\n"
-		}
-		c.WriteClipboard(text + description)
+		c.WriteClipboard(notificationCopyText(title, description))
 		*copiedUntil = c.Now().Add(motionCopyFeedback)
 		c.Announce(locales.LogCopied())
 	}

@@ -105,6 +105,23 @@ func (col *column) gatherTabGroups() {
 	}
 }
 
+func (col *column) canGroupDrop(tab, target *colTab) bool {
+	return tab != nil && tab != target && slices.Contains(col.tabs, tab) && (tab.group == nil || !tab.group.agent) && (target == nil || slices.Contains(col.tabs, target) && (target.group == nil || !target.group.agent && target.group != tab.group))
+}
+
+func (a *app) groupDroppedTab(col *column, tab, target *colTab) {
+	if !col.canGroupDrop(tab, target) || !slices.Contains(a.cols, col) {
+		return
+	}
+	group := target.group
+	if group == nil {
+		group = &tabGroup{name: target.name(), color: target.id, owner: col}
+		a.setTabGroup(target, group)
+	}
+	a.setTabGroup(tab, group)
+	a.activate(col, slices.Index(col.tabs, tab), true)
+}
+
 func (a *app) setTabGroup(tab *colTab, group *tabGroup) {
 	col, _ := a.locate(tab)
 	if col == nil || tab.group != nil && tab.group.agent || group != nil && (group.agent || group.owner != col) {
@@ -182,7 +199,8 @@ func (a *app) tabGroupMenu(menu *ui.Menu, col *column, group *tabGroup) {
 	}
 }
 
-func (a *app) tabGroupHeader(context *ui.Context, col *column, group *tabGroup, count int) {
+func (a *app) tabGroupHeader(context *ui.Context, col *column, first *colTab, count int) {
+	group := first.group
 	pal := a.pal
 	metrics := pal.metricsOr()
 	tint := group.tint(pal)
@@ -201,6 +219,14 @@ func (a *app) tabGroupHeader(context *ui.Context, col *column, group *tabGroup, 
 	header.Draw(func(painter *ui.Painter, bounds ui.Rect) {
 		group.paint(painter, bounds, pal, false, true, last, false, false)
 	})
+	if !group.agent {
+		if item, ok := ui.Drop[dragItem](header); ok {
+			a.post(func() { a.groupDroppedTab(col, item.tab, first) })
+		}
+		if item, ok := a.dragOver(header); ok && col.canGroupDrop(item.tab, first) {
+			tint = tint.Mix(ink, 0.3)
+		}
+	}
 	if header.Hovered() || header.FocusVisible() {
 		tint = tint.Mix(ink, 0.10)
 	}

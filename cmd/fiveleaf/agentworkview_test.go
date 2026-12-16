@@ -23,15 +23,21 @@ func TestAgentWorkPreferences(test *testing.T) {
 	harness.pt.SetDark(false)
 	harness.pt.SetLocale("zh-Hans")
 	harness.pt.SetSize(980, 850)
+	harness.w.settingsTab = "safety"
+	harness.frames()
+	if !harness.pt.HasText(prefTitle("agentDefaultPermission")) {
+		test.Fatal("missing default permission in safety settings")
+	}
+	harness.w.settingsTab = "chat"
 	harness.frames()
 	values := map[string]string{
 		"agentDefaultPermission": `"read-only"`, "agentSteps": `"verbose"`, "agentStepCollapse": `"nextInput"`,
 		"agentRecommendations": "true", "agentCodeView": "false", "agentUsage": `"detailed"`,
-		"agentFilePreview": "false", "agentBusySend": `"interrupt"`,
+		"agentFilePreview": "false", "agentSimulateTyping": "false", "agentBusySend": `"interrupt"`,
 	}
 	for key, value := range values {
 		field, ok := settings.FieldOf(key)
-		if !ok || field.Folder || !harness.pt.HasText(prefTitle(key)) {
+		if !ok || field.Folder || key != "agentDefaultPermission" && !harness.pt.HasText(prefTitle(key)) {
 			test.Fatalf("missing or project-scoped chat setting %s", key)
 		}
 		for _, option := range field.Options {
@@ -54,7 +60,7 @@ func TestAgentWorkPreferences(test *testing.T) {
 			test.Fatalf("reset %s failed", key)
 		}
 	}
-	if !loaded.AgentCodeView || !loaded.AgentFilePreview || loaded.AgentRecommendations {
+	if !loaded.AgentCodeView || !loaded.AgentFilePreview || !loaded.AgentSimulateTyping || loaded.AgentRecommendations {
 		test.Fatal("existing chat behavior changed on reset")
 	}
 	harness.pt.SetSize(530, 680)

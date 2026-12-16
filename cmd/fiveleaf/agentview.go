@@ -663,6 +663,8 @@ func agentStatusLabel(status string) string {
 		return locales.AgentStatusCompleted()
 	case "failed":
 		return locales.AgentStatusFailed()
+	case "incomplete":
+		return locales.AgentStatusIncomplete()
 	case "cancelled":
 		return locales.AgentStatusCancelled()
 	default:

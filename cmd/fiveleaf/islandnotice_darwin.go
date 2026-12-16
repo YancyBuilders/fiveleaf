@@ -14,6 +14,7 @@ import (
 )
 
 type islandNotice struct {
+	copiedUntil                time.Time
 	receipt                    notificationReceipt
 	owner                      *app
 	chat                       *agentChat
@@ -90,6 +91,14 @@ func (island *agentIsland) refreshNotices(now time.Time) bool {
 		return task.state == agentTaskCompleted && task.chat.taskReceipt.store != nil && !task.chat.taskReceipt.unread()
 	})
 	before := len(island.notices)
+	changed := false
+	for index := range island.notices {
+		entry := &island.notices[index]
+		if !entry.copiedUntil.IsZero() && !now.Before(entry.copiedUntil) {
+			entry.copiedUntil = time.Time{}
+			changed = true
+		}
+	}
 	if before > 0 {
 		latest := island.notices[before-1].receipt
 		if latest.store.NotificationIndex(latest.id) < 0 {
@@ -111,7 +120,7 @@ func (island *agentIsland) refreshNotices(now time.Time) bool {
 		island.previewUntil = time.Time{}
 		return true
 	}
-	return before != len(island.notices) || beforeTasks != len(island.tasks)
+	return changed || before != len(island.notices) || beforeTasks != len(island.tasks)
 }
 
 func (island *agentIsland) rowCount() int {
@@ -138,11 +147,23 @@ func (island *agentIsland) noticeClick(tag int) {
 		}
 		island.collapse()
 	default:
-		index := -tag - 3
-		if index < 0 || index >= len(island.notices) {
+		action := -tag - 3
+		index := action / 2
+		if action < 0 || index >= len(island.notices) {
 			return
 		}
 		entry := island.notices[index]
+		if action%2 == 1 {
+			if entry.owner == nil {
+				return
+			}
+			entry.owner.services.WriteClipboard(notificationCopyText(entry.title, entry.detail))
+			island.notices[index].copiedUntil = time.Now().Add(motionCopyFeedback)
+			if island.panel != 0 {
+				island.render()
+			}
+			return
+		}
 		entry.receipt.read()
 		island.collapse()
 		if entry.owner != nil && !entry.owner.loadsClosed {
@@ -184,8 +205,18 @@ func (island *agentIsland) noticeRow(view objc.ID, index int, width, bottom floa
 	islandSymbol(view, icon, color, islandRect(14, bottom+18, 20, 20))
 	islandLabel(view, entry.title, theme.text, 14, islandRect(42, bottom+27, width-118, 20), false)
 	islandLabel(view, entry.stamp, theme.muted, 12, islandRect(width-70, bottom+27, 52, 20), true)
-	islandLabel(view, entry.detail, theme.muted, 12, islandRect(42, bottom+7, width-60, 18), false)
-	island.button(view, -index-3, entry.title+" "+entry.detail, islandRect(0, bottom, width, 56))
+	rowWidth := width
+	if island.expanded {
+		rowWidth -= 44
+		glyph, label, tint := "doc.on.doc", locales.CopyLabel(), theme.muted
+		if !entry.copiedUntil.IsZero() {
+			glyph, label, tint = "checkmark", locales.LogCopied(), theme.accent
+		}
+		islandSymbol(view, glyph, tint, islandRect(width-34, bottom+8, 16, 16))
+		island.button(view, -4-2*index, label+" "+entry.title, islandRect(rowWidth, bottom, 40, 30))
+	}
+	islandLabel(view, entry.detail, theme.muted, 12, islandRect(42, bottom+7, rowWidth-60, 18), false)
+	island.button(view, -3-2*index, entry.title+" "+entry.detail, islandRect(0, bottom, rowWidth, 56))
 }
 
 func (island *agentIsland) noticeFooter(view objc.ID, width float64) {

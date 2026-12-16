@@ -85,7 +85,7 @@ func (source *agentSource) frame(now time.Time, skip bool) (*ui.TextBuffer, int)
 
 func (a *app) agentSourceView(context *ui.Context, source *agentSource) {
 	pal, font := a.pal, a.font
-	buffer, at := source.frame(context.Now(), context.Preferences().ReduceMotion)
+	buffer, at := source.frame(context.Now(), !a.settings.AgentSimulateTyping || context.Preferences().ReduceMotion)
 	if source.replay != nil {
 		context.After(motionMicaFrame)
 	}

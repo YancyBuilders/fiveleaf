@@ -60,6 +60,9 @@ func (h *agentHandler) patchAgentTool(session, childID string, patch *sdk.Sessio
 		if chat.sessionID != "" && chat.sessionID != session {
 			return
 		}
+		if childID == "" {
+			chat.finishReasoning()
+		}
 		child := chat.ensureSubagent(cmp.Or(childID, agentUpdateMetaString(patch.Meta, "fiveleaf_subagent")))
 		var tool *agentTool
 		tools := chat.tools
